@@ -38,18 +38,25 @@ func TestWalkAndProbe(t *testing.T) {
 		put(t, r, fmt.Sprintf("Show/Season 01/%d.%s", i+1, ext), ext)
 	}
 	parse := sc.Parse
-	sc.Parse = func(name string, dirs []string) parser.Result {
+	var folders int
+	sc.Parse = func(names, dirs []string) []parser.Result {
+		folders++
+		if len(names) != len(exts) {
+			t.Fatal(names)
+		}
 		if !slices.Equal(dirs, []string{"Show", "Season 01"}) {
 			t.Errorf("dirs %v", dirs)
 		}
-		return parse(name, dirs)
+		return parse(names, dirs)
 	}
+	var missing atomic.Int32
 	sc.Prober = probeFunc(func(context.Context, string) (domain.MediaInfo, error) {
+		missing.Add(1)
 		return domain.MediaInfo{}, domain.E(domain.CodeBackendUnavailable, "missing", nil)
 	})
 	report, err := sc.Scan(ctx, r.ID, nil)
 	check(t, err)
-	if report.Processed != len(exts) || len(report.Problems) == 0 {
+	if report.Processed != len(exts) || len(report.Problems) != 1 || missing.Load() != 1 || domain.CodeOf(report.Problems[0].Err) != domain.CodeBackendUnavailable {
 		t.Fatal(report)
 	}
 	var calls atomic.Int32
@@ -57,9 +64,12 @@ func TestWalkAndProbe(t *testing.T) {
 		calls.Add(1)
 		return domain.MediaInfo{Height: 1080}, nil
 	})
-	sc.Parse = func(string, []string) parser.Result { t.Error("reparsed"); return parser.Result{} }
+
 	scan(t, sc, r)
 	scan(t, sc, r)
+	if folders != 3 {
+		t.Fatal(folders)
+	}
 	if int(calls.Load()) != len(exts) {
 		t.Fatal(calls.Load())
 	}
@@ -190,7 +200,7 @@ func TestKindsAndAmbiguity(t *testing.T) {
 		_, err := s.CreateSeries(ctx, title, domain.SeriesTV)
 		check(t, err)
 	}
-	sc.Parse = func(name string, _ []string) parser.Result {
+	sc.Parse = byName(func(name string, _ []string) parser.Result {
 		p := parser.Result{Title: "Show", Confidence: 1, Kind: domain.EpisodeSpecial}
 		switch name {
 		case "movie.mkv":
@@ -211,7 +221,7 @@ func TestKindsAndAmbiguity(t *testing.T) {
 			p.Kind = domain.EpisodeRegular
 		}
 		return p
-	}
+	})
 	for _, name := range []string{"movie.mkv", "[A] Bonus.mkv", "[B] Bonus.mkv", "multi.mkv", "amb.mkv", "low.mkv", "unknown.mkv"} {
 		put(t, r, name, name)
 	}
@@ -308,7 +318,10 @@ func TestWorkerCancellation(t *testing.T) {
 	defer cancel()
 	var started, finished atomic.Int32
 	sc.Prober = probeFunc(func(ctx context.Context, path string) (domain.MediaInfo, error) {
-		if started.Add(1) == 2 {
+		switch started.Add(1) {
+		case 1:
+			return domain.MediaInfo{}, nil
+		case 3:
 			cancel()
 		}
 		<-ctx.Done()
@@ -316,7 +329,7 @@ func TestWorkerCancellation(t *testing.T) {
 		return domain.MediaInfo{}, ctx.Err()
 	})
 	_, err := sc.Scan(ctx, r.ID, nil)
-	if domain.CodeOf(err) != domain.CodeCanceled || started.Load() != 2 || finished.Load() != 2 || asset(t, s, old).Path == "" {
+	if domain.CodeOf(err) != domain.CodeCanceled || started.Load() != 3 || finished.Load() != 2 || asset(t, s, old).Path == "" {
 		t.Fatal(err, started.Load(), finished.Load())
 	}
 }
@@ -340,14 +353,14 @@ func TestLateCoverAndNullSeason(t *testing.T) {
 	s, r, sc := fixture(t)
 	put(t, r, "Show/1.mkv", "one")
 	parse := sc.Parse
-	sc.Parse = func(name string, dirs []string) parser.Result {
-		p := parse(name, dirs)
+	sc.Parse = byName(func(name string, dirs []string) parser.Result {
+		p := parse([]string{name}, dirs)[0]
 		if name == "1.mkv" {
 			n := 1
 			p.Season = &n
 		}
 		return p
-	}
+	})
 	scan(t, sc, r)
 	cover := put(t, r, "Show/folder.jpeg", "image")
 	scan(t, sc, r)

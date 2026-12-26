@@ -95,6 +95,14 @@ func ensure(ctx context.Context, tx *sql.Tx, e domain.Episode, season *int) (dom
 		}
 	}
 	id, err := slot(ctx, tx, e)
+	// Prefer an exact slot. Only automatic regular matches may cross the
+	// boundary between unseasoned and first-season numbering.
+	if errors.Is(err, sql.ErrNoRows) && e.Origin == domain.OriginAuto && e.Kind == domain.EpisodeRegular && e.Number != nil && (season == nil || *season == 1) {
+		err = tx.QueryRowContext(ctx, `SELECT id FROM episodes WHERE series_id=?1
+ AND ifnull(season_id,0)=CASE WHEN ?2 THEN (SELECT id FROM seasons WHERE series_id=?1 AND number=1) ELSE 0 END
+ AND kind='regular' AND number=?3
+ AND NOT EXISTS(SELECT 1 FROM seasons WHERE series_id=?1 AND number>1)`, e.SeriesID, season == nil, e.Number).Scan(&id)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = tx.QueryRowContext(ctx, `INSERT INTO episodes(series_id,season_id,kind,number,absolute,title,air_date,origin) VALUES(?,?,?,?,?,?,?,?) RETURNING id`, e.SeriesID, e.SeasonID, e.Kind, e.Number, e.Absolute, e.Title, e.AirDate, e.Origin).Scan(&id)
 	} else if err == nil && e.Origin == domain.OriginManual {

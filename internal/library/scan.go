@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"utsuri/internal/domain"
@@ -25,6 +26,7 @@ type Known struct {
 	Source domain.MediaSource
 	Hash   string
 	Probed bool
+	Match  domain.MatchState
 }
 
 type File struct {
@@ -45,10 +47,10 @@ type Store interface {
 
 type Options struct{ Workers int }
 
-// Scanner calls Parse and Prober concurrently. A nil Prober disables probing.
+// Scanner parses whole folders before probing files concurrently. A nil Prober disables probing.
 type Scanner struct {
 	Store   Store
-	Parse   func(string, []string) parser.Result
+	Parse   func(names, dirs []string) []parser.Result
 	Prober  probe.Prober
 	Options Options
 }
@@ -177,6 +179,10 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 		r.Offline = true
 		return r, s.Store.FinishScan(ctx, id, false, nil)
 	}
+	if err := s.parseFolders(ctx, jobs); err != nil {
+		return r, err
+	}
+	probes := scanProbe{backend: s.Prober}
 	workers := s.Options.Workers
 	if workers <= 0 {
 		workers = min(4, runtime.NumCPU())
@@ -203,7 +209,7 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 					if ctx.Err() != nil {
 						return
 					}
-					s.inspect(ctx, j)
+					inspect(ctx, j, &probes)
 				}
 			})
 		}
@@ -264,16 +270,87 @@ func canceled(ctx context.Context) error {
 	return domain.E(domain.CodeCanceled, "scan", ctx.Err())
 }
 
-func (s *Scanner) inspect(ctx context.Context, j *job) {
+func (s *Scanner) parseFolders(ctx context.Context, jobs []job) error {
+	// WalkDir can visit a subtree between two files of the same directory.
+	folders := make(map[string][]int)
+	var order []string
+	for i := range jobs {
+		dir := filepath.Dir(jobs[i].file.Source.RelPath)
+		if len(folders[dir]) == 0 {
+			order = append(order, dir)
+		}
+		folders[dir] = append(folders[dir], i)
+	}
+	for _, dir := range order {
+		if ctx.Err() != nil {
+			return canceled(ctx)
+		}
+		indices := folders[dir]
+		names := make([]string, len(indices))
+		for i, k := range indices {
+			names[i] = filepath.Base(jobs[k].path)
+		}
+		var dirs []string
+		if dir != "." {
+			dirs = strings.Split(filepath.ToSlash(dir), "/")
+		}
+		results := s.Parse(names, dirs)
+		if len(results) != len(names) {
+			return domain.E(domain.CodeInvalidState, "folder parse result count", nil)
+		}
+		for i, k := range indices {
+			j := &jobs[k]
+			src, old := j.file.Source, j.old.Source
+			j.file.Unchanged = old.Size == src.Size && old.ModTime.Equal(src.ModTime)
+			if !j.file.Unchanged || j.old.Match == domain.MatchPending {
+				j.file.Parsed = results[i]
+			}
+		}
+	}
+	return nil
+}
+
+// Only the first probe checks availability alone. Once it returns, workers
+// can probe in parallel without each launching a missing executable.
+type scanProbe struct {
+	backend     probe.Prober
+	first       sync.Once
+	unavailable atomic.Bool
+}
+
+func (p *scanProbe) run(ctx context.Context, j *job) {
+	probeFile := func() {
+		info, err := p.backend.Probe(ctx, j.path)
+		if err != nil {
+			if domain.CodeOf(err) == domain.CodeBackendUnavailable && p.unavailable.Swap(true) {
+				return
+			}
+			j.probeErr = err
+			return
+		}
+		if info.ProbedAt == nil {
+			now := time.Now().UTC()
+			info.ProbedAt = &now
+		}
+		j.file.Info = info
+	}
+	first := false
+	p.first.Do(func() { first = true; probeFile() })
+	if !first && !p.unavailable.Load() && ctx.Err() == nil {
+		probeFile()
+	}
+}
+
+func inspect(ctx context.Context, j *job, p *scanProbe) {
 	f := &j.file
 	src := f.Source
 	old := j.old.Source
-	f.Unchanged = old.Size == src.Size && old.ModTime.Equal(src.ModTime)
+
 	if f.Unchanged {
 		f.Hash = j.old.Hash
 		f.Source.ID = old.ID
 		f.Source.AssetID = old.AssetID
-		if j.old.Probed || s.Prober == nil {
+		if j.old.Probed || p.backend == nil || p.unavailable.Load() {
 			return
 		}
 	} else {
@@ -281,20 +358,9 @@ func (s *Scanner) inspect(ctx context.Context, j *job) {
 		if j.err != nil {
 			return
 		}
-		dirs := strings.Split(src.RelPath, "/")
-		f.Parsed = s.Parse(filepath.Base(j.path), dirs[:len(dirs)-1])
 	}
-	if s.Prober != nil {
-		info, err := s.Prober.Probe(ctx, j.path)
-		if err == nil {
-			if info.ProbedAt == nil {
-				now := time.Now().UTC()
-				info.ProbedAt = &now
-			}
-			f.Info = info
-		} else {
-			j.probeErr = err
-		}
+	if p.backend != nil {
+		p.run(ctx, j)
 	}
 	st, err := os.Lstat(j.path)
 	if err != nil {
