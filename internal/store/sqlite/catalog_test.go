@@ -99,7 +99,7 @@ func TestContinueAndCheckpoint(t *testing.T) {
 func TestSharedAndVersions(t *testing.T) {
 	ctx := t.Context()
 	s, r, sc := fixture(t)
-	sc.Parse = func(n string, _ []string) parser.Result {
+	sc.Parse = byName(func(n string, _ []string) parser.Result {
 		p := parser.Result{Title: "A", Confidence: 1, Episodes: []float64{1, 2}, Release: domain.Release{Resolution: "720p"}}
 		switch n {
 		case "2.mkv":
@@ -112,7 +112,7 @@ func TestSharedAndVersions(t *testing.T) {
 			p.Episodes = []float64{1}
 		}
 		return p
-	}
+	})
 	for _, n := range []string{"1.mkv", "2.mkv", "3.mkv", "4.mkv"} {
 		put(t, r, n, n)
 	}
@@ -167,10 +167,10 @@ func TestSharedAndVersions(t *testing.T) {
 func TestCorrections(t *testing.T) {
 	ctx := t.Context()
 	s, r, sc := fixture(t)
-	sc.Parse = func(name string, _ []string) parser.Result {
+	sc.Parse = byName(func(name string, _ []string) parser.Result {
 		n := 1
 		return parser.Result{Title: name[:1], Confidence: 1, Season: &n, Episodes: []float64{float64(name[1] - '0')}}
-	}
+	})
 	for _, n := range []string{"A1", "B1", "B2", "C1"} {
 		put(t, r, n+".mkv", n)
 	}
