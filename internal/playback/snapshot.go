@@ -37,7 +37,7 @@ type Snapshot struct {
 	Volume     float64
 	Muted      bool
 	Speed      float64
-	Err        error
+	Err        error // why the item failed, or, on one update only, why a control did
 }
 
 // UpdateKind enumerates session updates.
