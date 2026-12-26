@@ -110,7 +110,7 @@ func TestOfflineAndMove(t *testing.T) {
 	check(t, os.Rename(other, newPath))
 	scan(t, sc, r)
 	b := asset(t, s, newPath)
-	if b.Asset.ID != id || b.Path != newPath || b.Progress.Position != time.Second || b.Asset.OriginalName != "1.mkv" {
+	if b.Asset.ID != id || b.Path != newPath || b.Progress.Position != 20*time.Second || b.Asset.OriginalName != "1.mkv" {
 		t.Fatal(b)
 	}
 	linked, err := s.EpisodesOfAsset(ctx, id)
@@ -262,9 +262,9 @@ func checkpoint(t *testing.T, s *Store, id domain.AssetID, eid *domain.EpisodeID
 	check(t, err)
 	h.Played = time.Second
 	h.EndPos = time.Second
-	c := watch.Checkpoint{At: now, History: h, Progress: domain.PlaybackProgress{AssetID: id, Position: time.Second, Duration: time.Minute, Completed: completed, Coverage: []domain.Span{{End: time.Second}}}}
+	c := watch.Checkpoint{At: now, History: h, Progress: domain.PlaybackProgress{AssetID: id, Position: 20 * time.Second, Duration: time.Minute, Completed: completed, Coverage: []domain.Span{{End: time.Second}}}}
 	if completed {
-		c.Completed = []domain.EpisodeID{*eid}
+		c.Completed = true
 		c.History.EndedAt = &now
 		c.History.Reason = domain.EndEOF
 	}

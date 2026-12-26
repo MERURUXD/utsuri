@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -32,6 +33,12 @@ type job struct {
 	finish func(error)
 }
 
+// Limits accepted by SetSpeed.
+const (
+	MinSpeed = 0.1
+	MaxSpeed = 16
+)
+
 type session struct {
 	Snapshot
 	opts          Options
@@ -42,7 +49,9 @@ type session struct {
 	timer         *time.Timer
 	lastPosition  time.Time
 	target, sent  time.Duration
-	mode          SeekMode
+	mode, using   SeekMode
+	tracks        bool // reported before the item could answer Tracks
+	unsent        bool // Position is newer than the last update
 	life, itemCtx context.Context
 	cancel        context.CancelFunc
 	queue         []job
@@ -259,6 +268,7 @@ func (s *session) open(index int) error {
 	s.itemCtx, s.cancel = context.WithCancel(s.life)
 	s.timer = time.NewTimer(s.opts.OpenTimeout)
 	s.paused = false
+	s.tracks, s.unsent = false, false
 	s.lastPosition = time.Time{}
 	s.emit(UpdateState)
 	req := OpenRequest{Generation: s.Generation, Path: item.Path, Start: item.Start}
@@ -303,6 +313,7 @@ func (s *session) end(out Outcome, err error) {
 	if !s.active() {
 		return
 	}
+	s.flush()
 	s.cancel()
 	if s.timer != nil {
 		s.timer.Stop()
@@ -329,9 +340,20 @@ func (s *session) end(out Outcome, err error) {
 	s.publish(Update{Kind: UpdateItemEnded, Snapshot: s.Snapshot, Outcome: out})
 }
 
+// shutdown reports a dead engine even between items: every later command fails.
 func (s *session) shutdown() {
+	if s.dead {
+		return
+	}
 	s.dead = true
-	s.end(OutcomeError, domain.E(domain.CodeBackendUnavailable, "engine shutdown", nil))
+	err := domain.E(domain.CodeBackendUnavailable, "engine shutdown", nil)
+	if s.active() {
+		s.end(OutcomeError, err)
+		return
+	}
+	s.State = StateFailed
+	s.Err = err
+	s.emit(UpdateState)
 }
 
 func (s *session) event(e Event) {
@@ -362,17 +384,12 @@ func (s *session) event(e Event) {
 		s.setPauseState(s.paused)
 		v, m, r, paused := s.Volume, s.Muted, s.Speed, s.paused
 		s.enqueue(func(ctx context.Context) error {
-			if err := s.backend.SetVolume(ctx, v); err != nil {
-				return err
-			}
-			if err := s.backend.SetMuted(ctx, m); err != nil {
-				return err
-			}
-			if err := s.backend.SetSpeed(ctx, r); err != nil {
-				return err
-			}
-			return s.backend.SetPaused(ctx, paused)
+			return errors.Join(s.backend.SetVolume(ctx, v), s.backend.SetMuted(ctx, m), s.backend.SetSpeed(ctx, r), s.backend.SetPaused(ctx, paused))
 		}, s.warn)
+		if s.tracks {
+			s.tracks = false
+			s.emit(UpdateTracks)
+		}
 		if s.Seeking {
 			s.target = s.clamp(s.target)
 			s.seek()
@@ -385,25 +402,34 @@ func (s *session) event(e Event) {
 		s.Buffering = e.Flag
 		s.emit(UpdateState)
 	case EventTracksChanged:
-		s.emit(UpdateTracks)
+		if s.tracks = !s.loaded(); !s.tracks {
+			s.emit(UpdateTracks)
+		}
 	case EventPosition:
 		if !s.loaded() || s.Seeking {
 			return
 		}
 		s.Position = s.clamp(e.Position)
+		s.unsent = true
 		if time.Since(s.lastPosition) >= 200*time.Millisecond {
-			s.lastPosition = time.Now()
-			s.emit(UpdatePosition)
+			s.flush()
+		}
+	case EventJumped:
+		// A seek of the engine's own making has no request to complete. Announce
+		// it anyway, or watching up to here would count as reaching the new place.
+		if s.loaded() && !s.Seeking {
+			s.unsent = false
+			s.emit(UpdateSeeked)
 		}
 	case EventSeeked:
 		if !s.loaded() || !s.Seeking {
 			return
 		}
 		s.Position = s.sent
-		if e.Position > 0 {
+		if e.Position >= 0 {
 			s.Position = s.clamp(e.Position)
 		}
-		if s.sent != s.target {
+		if s.sent != s.target || s.using != s.mode {
 			s.seek()
 			return
 		}
@@ -412,7 +438,18 @@ func (s *session) event(e Event) {
 	}
 }
 
+// flush publishes a position held back by the update rate, so that pausing and
+// stopping never lose the last moments.
+func (s *session) flush() {
+	if s.unsent && s.loaded() && !s.Seeking {
+		s.unsent = false
+		s.lastPosition = time.Now()
+		s.emit(UpdatePosition)
+	}
+}
+
 func (s *session) setPauseState(v bool) {
+	s.flush()
 	s.paused = v
 	s.State = StatePlaying
 	if v {
@@ -450,7 +487,7 @@ func (s *session) clamp(v time.Duration) time.Duration {
 }
 
 func (s *session) seek() {
-	s.sent = s.target
+	s.sent, s.using = s.target, s.mode
 	target, mode := s.sent, s.mode
 	s.enqueue(func(ctx context.Context) error { return s.backend.Seek(ctx, target, mode) }, func(err error) {
 		// Unseekable media keeps playing from where it is.
@@ -524,7 +561,7 @@ func (p *Player) SetMuted(ctx context.Context, v bool) error {
 
 func (p *Player) SetSpeed(ctx context.Context, v float64) error {
 	return p.call(ctx, func(s *session) error {
-		if !(v > 0) || math.IsInf(v, 0) {
+		if !(v >= MinSpeed && v <= MaxSpeed) {
 			return badArg()
 		}
 		s.Speed = v
@@ -537,11 +574,11 @@ func (p *Player) SetSpeed(ctx context.Context, v float64) error {
 }
 
 // engine waits for a result without tying up the session loop.
-func engine[T any](ctx context.Context, p *Player, fn func(context.Context, Backend) (T, error)) (T, error) {
+func engine[T any](ctx context.Context, p *Player, g Generation, fn func(context.Context, Backend) (T, error)) (T, error) {
 	var zero, value T
 	done := make(chan error, 1)
 	err := p.call(ctx, func(s *session) error {
-		if !s.loaded() {
+		if !s.loaded() || g != 0 && g != s.Generation {
 			return invalid()
 		}
 		item := s.itemCtx
@@ -577,27 +614,52 @@ func engine[T any](ctx context.Context, p *Player, fn func(context.Context, Back
 	}
 }
 
-func (p *Player) Tracks(ctx context.Context) ([]Track, error) {
-	return engine(ctx, p, func(c context.Context, b Backend) ([]Track, error) { return b.Tracks(c) })
+// Controls act on one opened item. They fail with CodeInvalidState once another
+// item has replaced it, so a choice made for one file never lands on the next.
+type Controls struct {
+	p *Player
+	g Generation
 }
 
-func (p *Player) Stats(ctx context.Context) (Stats, error) {
-	return engine(ctx, p, func(c context.Context, b Backend) (Stats, error) { return b.Stats(c) })
+// For binds item controls to a generation; the same methods on Player act on
+// whatever is current.
+func (p *Player) For(g Generation) Controls { return Controls{p, g} }
+
+func (c Controls) Tracks(ctx context.Context) ([]Track, error) {
+	return engine(ctx, c.p, c.g, func(ctx context.Context, b Backend) ([]Track, error) { return b.Tracks(ctx) })
 }
 
-func (p *Player) control(ctx context.Context, f func(context.Context, Backend) error) error {
-	_, err := engine(ctx, p, func(c context.Context, b Backend) (struct{}, error) { return struct{}{}, f(c, b) })
+func (c Controls) do(ctx context.Context, f func(context.Context, Backend) error) error {
+	_, err := engine(ctx, c.p, c.g, func(ctx context.Context, b Backend) (struct{}, error) { return struct{}{}, f(ctx, b) })
 	return err
 }
 
+func (c Controls) SelectTrack(ctx context.Context, k TrackKind, id TrackID) error {
+	return c.do(ctx, func(ctx context.Context, b Backend) error { return b.SelectTrack(ctx, k, id) })
+}
+
+func (c Controls) AddSubtitle(ctx context.Context, path, title, lang string, selected bool) error {
+	return c.do(ctx, func(ctx context.Context, b Backend) error { return b.AddSubtitle(ctx, path, title, lang, selected) })
+}
+
+func (c Controls) SetSubtitleDelay(ctx context.Context, d time.Duration) error {
+	return c.do(ctx, func(ctx context.Context, b Backend) error { return b.SetSubtitleDelay(ctx, d) })
+}
+
+func (p *Player) Tracks(ctx context.Context) ([]Track, error) { return p.For(0).Tracks(ctx) }
+
+func (p *Player) Stats(ctx context.Context) (Stats, error) {
+	return engine(ctx, p, 0, func(ctx context.Context, b Backend) (Stats, error) { return b.Stats(ctx) })
+}
+
 func (p *Player) SelectTrack(ctx context.Context, k TrackKind, id TrackID) error {
-	return p.control(ctx, func(c context.Context, b Backend) error { return b.SelectTrack(c, k, id) })
+	return p.For(0).SelectTrack(ctx, k, id)
 }
 
 func (p *Player) AddSubtitle(ctx context.Context, path, title, lang string, selected bool) error {
-	return p.control(ctx, func(c context.Context, b Backend) error { return b.AddSubtitle(c, path, title, lang, selected) })
+	return p.For(0).AddSubtitle(ctx, path, title, lang, selected)
 }
 
-func (p *Player) SetSubtitleDelay(ctx context.Context, v time.Duration) error {
-	return p.control(ctx, func(c context.Context, b Backend) error { return b.SetSubtitleDelay(c, v) })
+func (p *Player) SetSubtitleDelay(ctx context.Context, d time.Duration) error {
+	return p.For(0).SetSubtitleDelay(ctx, d)
 }

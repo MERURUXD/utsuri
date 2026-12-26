@@ -61,6 +61,7 @@ type api struct {
 	initialize func(uintptr) int32
 	option     func(uintptr, string, string) int32
 	command    func(uintptr, **byte, *node) int32
+	async      func(uintptr, uint64, **byte) int32
 	freeNode   func(*node)
 	get        func(uintptr, string, int32, unsafe.Pointer) int32
 	set        func(uintptr, string, string) int32
@@ -80,6 +81,14 @@ func setLocale(h uintptr, category int32) error {
 	}
 	var set func(int32, string) uintptr
 	purego.RegisterFunc(&set, ptr)
+	// Writing the locale is unsafe while other native threads read it, so leave
+	// it alone when an earlier engine or the host already chose "C". The second
+	// form queries without changing anything.
+	var query func(int32, uintptr) *byte
+	purego.RegisterFunc(&query, ptr)
+	if cstring(query(category, 0)) == "C" {
+		return nil
+	}
 	if set(category, "C") == 0 {
 		return errors.New("cannot set LC_NUMERIC")
 	}
@@ -137,7 +146,7 @@ func bind(path string) (a *api, err error) {
 	a = &api{lib: h}
 	for name, dst := range map[string]any{
 		"client_api_version": &a.version, "create": &a.create, "initialize": &a.initialize,
-		"set_option_string": &a.option, "command_ret": &a.command, "free_node_contents": &a.freeNode,
+		"set_option_string": &a.option, "command_ret": &a.command, "command_async": &a.async, "free_node_contents": &a.freeNode,
 		"get_property": &a.get, "set_property_string": &a.set, "observe_property": &a.observe,
 		"request_log_messages": &a.log, "wait_event": &a.wait, "wakeup": &a.wake,
 		"terminate_destroy": &a.destroy, "free": &a.free, "error_string": &a.message,
@@ -184,13 +193,32 @@ func (b *Backend) check(code int32, op string) error {
 	return nil
 }
 
-func (b *Backend) command(args ...string) (node, error) {
+func vector(args []string) ([]*byte, error) {
 	argv := make([]*byte, len(args)+1)
 	for i, arg := range args {
 		if strings.ContainsRune(arg, 0) {
-			return node{}, domain.E(domain.CodeInvalidArgument, args[0], nil)
+			return nil, domain.E(domain.CodeInvalidArgument, args[0], nil)
 		}
 		argv[i] = &[]byte(arg + "\x00")[0]
+	}
+	return argv, nil
+}
+
+// commandAsync replies with a COMMAND_REPLY event carrying id.
+func (b *Backend) commandAsync(id uint64, args ...string) error {
+	argv, err := vector(args)
+	if err != nil {
+		return err
+	}
+	rc := b.a.async(b.h, id, &argv[0])
+	runtime.KeepAlive(argv)
+	return b.check(rc, args[0])
+}
+
+func (b *Backend) command(args ...string) (node, error) {
+	argv, err := vector(args)
+	if err != nil {
+		return node{}, err
 	}
 	var result node
 	rc := b.a.command(b.h, &argv[0], &result)

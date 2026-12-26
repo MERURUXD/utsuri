@@ -62,4 +62,7 @@ type Update struct {
 	Kind     UpdateKind
 	Snapshot Snapshot
 	Outcome  Outcome // UpdateItemEnded only
+	// At is when the session published the update. Measure playback with it,
+	// since a busy subscriber receives updates late and in bursts.
+	At time.Time
 }

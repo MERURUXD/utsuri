@@ -354,7 +354,7 @@ func inspect(ctx context.Context, j *job, p *scanProbe) {
 			return
 		}
 	} else {
-		f.Hash, j.err = fingerprint(ctx, j.path, src.Size)
+		f.Hash, j.err = Fingerprint(ctx, j.path, src.Size)
 		if j.err != nil {
 			return
 		}
@@ -370,7 +370,9 @@ func inspect(ctx context.Context, j *job, p *scanProbe) {
 	}
 }
 
-func fingerprint(ctx context.Context, path string, size int64) (string, error) {
+// Fingerprint identifies content by hashing samples of it, without reading the
+// whole file. Callers pass the size they saw.
+func Fingerprint(ctx context.Context, path string, size int64) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err

@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"utsuri/internal/domain"
+	"utsuri/internal/library"
 	"utsuri/internal/playback"
 	"utsuri/internal/watch"
 )
@@ -55,6 +58,24 @@ func (a *App) item(v domain.AssetView, w domain.EpisodeWatch) playback.Item {
 	return i
 }
 
+// same reports whether the file at path still is the asset the catalog knows.
+func same(ctx context.Context, v domain.AssetView, path string) bool {
+	st, err := os.Stat(path)
+	if err != nil {
+		return true // opening it will report the problem
+	}
+	for _, src := range v.Sources {
+		if src.Size == st.Size() && src.ModTime.Equal(st.ModTime()) && strings.HasSuffix(filepath.ToSlash(path), "/"+src.RelPath) {
+			return true
+		}
+	}
+	if st.Size() != v.Asset.Fingerprint.Size {
+		return false
+	}
+	hash, err := library.Fingerprint(ctx, path, st.Size())
+	return err == nil && hash == v.Asset.Fingerprint.Hash
+}
+
 func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
@@ -75,6 +96,11 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 		}
 		if err != nil {
 			return nil, err
+		}
+		if v.Asset.ID != 0 && !same(ctx, v, path) {
+			// Another file took this place since the last scan. Playing it must
+			// not touch the progress of the one that was here.
+			v = domain.AssetView{}
 		}
 		v.Path = path
 		if v.Asset.ID != 0 {
@@ -128,7 +154,8 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 		r.AssetID = v.Asset.ID
 	}
 	var list []playback.Item
-	resume, index := -1, -1
+	resume, index, after := -1, -1, -1 // after: first unwatched one past the target
+	passed := false
 	var latest time.Time
 	var resumable playback.Item
 	seen := map[domain.AssetID]bool{}
@@ -137,6 +164,7 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 		if !target && ep.Episode.Kind.Extra() {
 			continue
 		}
+		passed = passed || target
 		chosen := false
 		for _, asset := range ep.Assets {
 			if target && r.AssetID != 0 && r.AssetID != asset.Asset.ID {
@@ -153,6 +181,9 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 				if target {
 					index = len(list)
 				}
+				if passed && after < 0 && !ep.Watch.Watched {
+					after = len(list)
+				}
 				list = append(list, item)
 				chosen = true
 			}
@@ -167,7 +198,7 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 		if !bySeries || len(list) == 0 {
 			return nil, domain.E(domain.CodeUnavailable, "playable episode", nil)
 		}
-		index = 0
+		index = max(0, after)
 		if resume >= 0 {
 			index = resume
 			list[index] = resumable

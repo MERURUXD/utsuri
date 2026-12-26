@@ -34,7 +34,7 @@ func TestContinueAndCheckpoint(t *testing.T) {
 	c := checkpoint(t, s, aid, &e.Episode.ID, 10, false)
 	items, err := s.Continue(ctx, 0)
 	check(t, err)
-	if len(items) != 2 || items[0].Series != nil || items[1].Resume != time.Second || items[1].Episode.ID != e.Episode.ID {
+	if len(items) != 2 || items[0].Series != nil || items[1].Resume != 20*time.Second || items[1].Episode.ID != e.Episode.ID {
 		t.Fatal(items)
 	}
 	cards, err = s.Series(ctx, domain.SeriesQuery{Filter: domain.FilterWatching})
@@ -42,15 +42,19 @@ func TestContinueAndCheckpoint(t *testing.T) {
 	if len(cards) != 1 {
 		t.Fatal(cards)
 	}
-	c.Completed = []domain.EpisodeID{e.Episode.ID, 999}
+	_, err = s.db.ExecContext(ctx, "CREATE TRIGGER refuse BEFORE INSERT ON episode_watch BEGIN SELECT RAISE(ABORT,'refused'); END")
+	check(t, err)
+	c.Completed = true
 	c.History.Played = 9 * time.Second
 	c.Progress.Position = 5 * time.Second
 	if err = s.SaveCheckpoint(ctx, c); err == nil {
-		t.Fatal("expected FK error")
+		t.Fatal("expected failure")
 	}
+	_, err = s.db.ExecContext(ctx, "DROP TRIGGER refuse")
+	check(t, err)
 	progress, err := s.Progress(ctx, aid)
 	check(t, err)
-	if progress.Position != time.Second || progress.Coverage[0].End != time.Second {
+	if progress.Position != 20*time.Second || progress.Coverage[0].End != time.Second {
 		t.Fatal(progress)
 	}
 	n, err := s.RecoverHistory(ctx)
@@ -298,5 +302,35 @@ func TestManualAndPrefs(t *testing.T) {
 	check(t, err)
 	if a.Path != "" || len(a.Sources) != 0 {
 		t.Fatal(a)
+	}
+}
+
+// History can be cleared, and the asset reassigned, while it is playing.
+func TestCheckpointAfterEdits(t *testing.T) {
+	s, r, sc := fixture(t)
+	ctx := t.Context()
+	for _, n := range []string{"1.mkv", "2.mkv"} {
+		put(t, r, n, n)
+	}
+	scan(t, sc, r)
+	cards, err := s.Series(ctx, domain.SeriesQuery{})
+	check(t, err)
+	eps, err := s.Episodes(ctx, cards[0].Series.ID)
+	check(t, err)
+	asset, a, b := eps[0].Assets[0].Asset.ID, eps[0].Episode.ID, eps[1].Episode.ID
+	c := checkpoint(t, s, asset, &a, 10, false)
+	check(t, s.ClearHistory(ctx))
+	check(t, s.AssignAsset(ctx, asset, []domain.EpisodeID{b}))
+	c.Completed = true
+	c.Progress.Completed = true
+	check(t, s.SaveCheckpoint(ctx, c))
+	if v, err := s.EpisodeByID(ctx, b); err != nil || !v.Watch.Watched {
+		t.Fatal(v, err)
+	}
+	if v, err := s.EpisodeByID(ctx, a); err == nil && v.Watch.Watched {
+		t.Fatal("old assignment marked watched")
+	}
+	if h, err := s.History(ctx, 0, 0); err != nil || len(h) != 0 {
+		t.Fatal("cleared history came back", h, err)
 	}
 }

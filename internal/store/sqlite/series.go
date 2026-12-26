@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"utsuri/internal/domain"
+	"utsuri/internal/watch"
 )
 
 const seriesCols = `s.id,s.title,s.original_title,s.kind,s.year,s.air_date,s.cover_path,s.favorite,s.origin,s.created_at,s.updated_at,
@@ -194,7 +195,7 @@ func (s *Store) Continue(ctx context.Context, limit int) ([]domain.ContinueItem,
 		if err != nil {
 			return nil, err
 		}
-		if item := continueSeries(eps); item != nil {
+		if item := s.continueSeries(eps); item != nil {
 			item.Series = &v
 			out = append(out, *item)
 		}
@@ -204,8 +205,8 @@ func (s *Store) Continue(ctx context.Context, limit int) ([]domain.ContinueItem,
 		return nil, err
 	}
 	for _, a := range pending {
-		if a.Path != "" {
-			out = append(out, domain.ContinueItem{Asset: a, Resume: a.Progress.Position, LastSeen: a.Progress.UpdatedAt})
+		if pos := watch.ResumePosition(a.Progress, s.policy); a.Path != "" && pos > 0 {
+			out = append(out, domain.ContinueItem{Asset: a, Resume: pos, LastSeen: a.Progress.UpdatedAt})
 		}
 	}
 	slices.SortFunc(out, func(a, b domain.ContinueItem) int {
@@ -217,7 +218,7 @@ func (s *Store) Continue(ctx context.Context, limit int) ([]domain.ContinueItem,
 	return out, nil
 }
 
-func continueSeries(eps []domain.EpisodeView) *domain.ContinueItem {
+func (s *Store) continueSeries(eps []domain.EpisodeView) *domain.ContinueItem {
 	var resume, first, next *domain.ContinueItem
 	var completed time.Time
 	for _, v := range eps {
@@ -236,8 +237,8 @@ func continueSeries(eps []domain.EpisodeView) *domain.ContinueItem {
 					completed = p.UpdatedAt
 					next = nil
 				}
-			} else if a.Path != "" && p.Position > 0 && (resume == nil || p.UpdatedAt.After(resume.LastSeen)) {
-				resume = &domain.ContinueItem{Episode: &e, Asset: a, Resume: p.Position, LastSeen: p.UpdatedAt}
+			} else if pos := watch.ResumePosition(p, s.policy); a.Path != "" && pos > 0 && (resume == nil || p.UpdatedAt.After(resume.LastSeen)) {
+				resume = &domain.ContinueItem{Episode: &e, Asset: a, Resume: pos, LastSeen: p.UpdatedAt}
 			}
 		}
 		if !e.Kind.Extra() && !v.Watch.Watched && len(v.Assets) > 0 && v.Assets[0].Path != "" {

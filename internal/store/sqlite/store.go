@@ -25,11 +25,15 @@ var migrations embed.FS
 var _ watch.Store = (*Store)(nil)
 var _ library.Store = (*Store)(nil)
 
-type Options struct{ Key func(string) string }
+type Options struct {
+	Key    func(string) string
+	Policy watch.Policy // decides what can be resumed; zero means the default
+}
 
 type Store struct {
-	db  *sql.DB
-	key func(string) string
+	db     *sql.DB
+	key    func(string) string
+	policy watch.Policy
 }
 
 func Open(ctx context.Context, path string, o Options) (*Store, error) {
@@ -56,7 +60,10 @@ func Open(ctx context.Context, path string, o Options) (*Store, error) {
 	if path == ":memory:" {
 		db.SetMaxOpenConns(1)
 	}
-	s := &Store{db: db, key: o.Key}
+	if o.Policy == (watch.Policy{}) {
+		o.Policy = watch.DefaultPolicy()
+	}
+	s := &Store{db: db, key: o.Key, policy: o.Policy}
 	if err = s.migrate(ctx, path, existing); err != nil {
 		db.Close()
 		return nil, fail(err)

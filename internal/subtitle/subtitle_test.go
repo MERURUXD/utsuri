@@ -116,3 +116,17 @@ func TestSoleSubtitleEpisodeConflict(t *testing.T) {
 		}
 	}
 }
+
+func TestMixedTags(t *testing.T) {
+	for in, want := range map[string][2]string{
+		".tc.jp": {"zh-Hant", "zh-Hant+ja"}, ".cht&jp": {"zh-Hant", "zh-Hant+ja"}, ".jp.sc": {"zh-Hans", "zh-Hans+ja"},
+		".chs.中文": {"zh-Hans", ""}, ".zh_hans": {"zh-Hans", ""}, ".zh_tw": {"zh-Hant", ""}, ".zh": {"zh", ""},
+	} {
+		if lang, title := tags(in); lang != want[0] || title != want[1] {
+			t.Errorf("%s: %q %q", in, lang, title)
+		}
+	}
+	if !differentEpisode("第1", "第10") || !differentEpisode("第10", "第1") || differentEpisode("第1", "第1") {
+		t.Error("episode numbers after a multibyte character")
+	}
+}

@@ -107,6 +107,7 @@ const (
 	EventPaused
 	EventBuffering
 	EventSeeked
+	EventJumped // the engine seeks by itself, for example from its own window
 	EventTracksChanged
 	EventEnded    // Outcome is set, Err when Outcome is OutcomeError
 	EventShutdown // the engine is gone
@@ -123,6 +124,7 @@ const (
 )
 
 // Event is a backend notification. Only fields named by its Kind are set.
+// EventSeeked carries a negative Position when the engine cannot tell it.
 type Event struct {
 	Generation Generation
 	Kind       EventKind

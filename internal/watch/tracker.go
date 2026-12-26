@@ -26,8 +26,8 @@ func New(store Store, policy Policy, clock func() time.Time, resolve func(playba
 
 type viewing struct {
 	history                 domain.WatchHistory
-	episodes                []domain.EpisodeID
 	linked, started, loaded bool
+	saved                   bool // our progress is in the store
 	prior                   *domain.PlaybackProgress
 	coverage                Coverage
 	// Retain the evidence at the qualifying position even if reading prior
@@ -40,7 +40,7 @@ type viewing struct {
 	sampling, seeking, advanced bool
 }
 
-func (v *viewing) observe(u playback.Update, now time.Time, p Policy) bool {
+func (v *viewing) observe(u playback.Update, now, at time.Time, p Policy) bool {
 	s := u.Snapshot
 	if s.Duration > 0 {
 		v.duration = s.Duration
@@ -91,7 +91,7 @@ func (v *viewing) observe(u playback.Update, now time.Time, p Policy) bool {
 		v.peak = max(v.peak, pos)
 		if s.State == playback.StatePlaying && !s.Buffering {
 			if v.sampling {
-				delta, elapsed := pos-v.sample, now.Sub(v.sampleAt)
+				delta, elapsed := pos-v.sample, at.Sub(v.sampleAt)
 				speed := s.Speed
 				if speed == 0 {
 					speed = 1
@@ -110,7 +110,7 @@ func (v *viewing) observe(u playback.Update, now time.Time, p Policy) bool {
 					v.advanced = false
 				}
 			}
-			v.sample, v.sampleAt, v.sampling = pos, now, true
+			v.sample, v.sampleAt, v.sampling = pos, at, true
 		}
 	}
 	return now.Sub(v.lastSave) >= p.CheckpointEvery || (!v.completed && v.loaded && v.qualifies(p))
@@ -139,11 +139,8 @@ func (t *Tracker) persist(ctx context.Context, v *viewing, now time.Time, startO
 		if err != nil {
 			return err
 		}
-		for _, ep := range episodes {
-			v.episodes = append(v.episodes, ep.ID)
-		}
-		if len(v.episodes) > 0 {
-			v.history.EpisodeID = &v.episodes[0]
+		if len(episodes) > 0 {
+			v.history.EpisodeID = &episodes[0].ID
 		}
 		v.linked = true
 	}
@@ -173,6 +170,17 @@ func (t *Tracker) persist(ctx context.Context, v *viewing, now time.Time, startO
 	if startOnly {
 		return nil
 	}
+	if v.saved || v.prior != nil {
+		current, err := t.store.Progress(ctx, id)
+		if err != nil {
+			return err
+		}
+		if current == nil {
+			// The episode was reset by hand: earlier evidence no longer counts.
+			v.prior, v.coverage, v.candidate = nil, nil, nil
+			v.completed, v.counted, v.saved = false, false, false
+		}
+	}
 	v.completed = v.completed || v.qualifies(t.policy)
 	progress := domain.PlaybackProgress{
 		AssetID: id, Position: v.history.EndPos, Duration: v.duration,
@@ -184,14 +192,11 @@ func (t *Tracker) persist(ctx context.Context, v *viewing, now time.Time, startO
 			progress.Coverage = v.coverage
 		}
 	}
-	c := Checkpoint{History: v.history, Progress: progress, At: now}
-	if v.completed && !v.counted {
-		c.Completed = v.episodes
-	}
+	c := Checkpoint{History: v.history, Progress: progress, At: now, Completed: v.completed && !v.counted}
 	if err := t.store.SaveCheckpoint(ctx, c); err != nil {
 		return err
 	}
-	v.counted = v.completed
+	v.counted, v.saved = v.completed, true
 	return nil
 }
 
@@ -265,6 +270,12 @@ func (t *Tracker) Run(ctx context.Context, updates <-chan playback.Update) error
 				continue
 			}
 			now := t.clock()
+			// Saving can block while updates queue up. Judge progress by when it
+			// happened, not by when this loop got to it.
+			at := u.At
+			if at.IsZero() {
+				at = now
+			}
 			if s.Generation > generation {
 				if active != nil {
 					active.finish(domain.EndStopped, now)
@@ -289,7 +300,7 @@ func (t *Tracker) Run(ctx context.Context, updates <-chan playback.Update) error
 				}}
 				flush(ctx, now, true)
 			}
-			if active.observe(u, now, t.policy) {
+			if active.observe(u, now, at, t.policy) {
 				flush(ctx, now, false)
 			}
 		}

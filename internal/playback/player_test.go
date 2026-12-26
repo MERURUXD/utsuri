@@ -122,7 +122,7 @@ func TestOpeningAndSeeks(t *testing.T) {
 		if s := p.Snapshot(); !s.Seeking || s.Position != time.Second || len(m.State().Seeks) != 1 {
 			t.Fatal(s, m.State())
 		}
-		complete := Event{Kind: EventSeeked, Generation: 1}
+		complete := Event{Kind: EventSeeked, Generation: 1, Position: -1}
 		emit(t, m, complete)
 		if !slices.Equal(m.State().Seeks, []time.Duration{10 * time.Second, 30 * time.Second}) {
 			t.Fatal(m.State())
@@ -384,7 +384,8 @@ func TestPositionCadence(t *testing.T) {
 				}
 			}
 		}
-		if count != 5 {
+		// Five at the regular rate, and the last one held back until the stop.
+		if count != 6 {
 			t.Fatalf("got %d position updates in one second", count)
 		}
 	})
@@ -427,6 +428,99 @@ func TestFailedControlsKeepPlaying(t *testing.T) {
 		emit(t, m, Event{Generation: 1, Kind: EventPosition, Position: 5 * time.Second})
 		if p.Snapshot().Position != 5*time.Second {
 			t.Fatal("position is stuck after a failed seek")
+		}
+	})
+}
+
+func TestOpeningFailuresAndTracks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := t.Context()
+		m := NewMock()
+		m.HoldOpen = true
+		p := New(brokenControls{m}, Options{})
+		defer p.Close()
+		ch, off := p.Subscribe()
+		defer off()
+		check(t, p.Load(c, items(), 0))
+		check(t, p.Pause(c))
+		emit(t, m, Event{Kind: EventTracksChanged, Generation: 1})
+		emit(t, m, Event{Kind: EventLoaded, Generation: 1, Duration: time.Minute})
+		if !m.State().Paused {
+			t.Fatal("a refused volume swallowed the pause")
+		}
+		code(t, p.SetSpeed(c, 1000), domain.CodeInvalidArgument)
+		check(t, p.Close())
+		var state State
+		tracks := 0
+		for u := range ch {
+			if u.At.IsZero() {
+				t.Fatal("update without a time")
+			}
+			if u.Kind == UpdateState {
+				state = u.Snapshot.State
+			}
+			if u.Kind == UpdateTracks {
+				tracks++
+				if state != StatePaused {
+					t.Fatal("tracks announced before they can be read")
+				}
+			}
+		}
+		if tracks != 1 {
+			t.Fatal(tracks)
+		}
+	})
+}
+
+func TestSeekResults(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := t.Context()
+		m := NewMock()
+		m.HoldSeek = true
+		p := New(m, Options{})
+		defer p.Close()
+		check(t, p.Load(c, items(), 0))
+		synctest.Wait()
+		check(t, p.SeekTo(c, 3*time.Second, SeekKeyframe))
+		check(t, p.SeekTo(c, 3*time.Second, SeekExact))
+		synctest.Wait()
+		emit(t, m, Event{Kind: EventSeeked, Generation: 1})
+		if s := p.Snapshot(); !s.Seeking || len(m.State().Seeks) != 2 {
+			t.Fatal("exact seek dropped", s, m.State().Seeks)
+		}
+		emit(t, m, Event{Kind: EventSeeked, Generation: 1})
+		if s := p.Snapshot(); s.Seeking || s.Position != 0 {
+			t.Fatal("landing at zero ignored", s)
+		}
+	})
+}
+
+func TestBoundControlsAndJump(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := t.Context()
+		m := NewMock()
+		p := New(m, Options{})
+		defer p.Close()
+		check(t, p.Load(c, items(), 0))
+		synctest.Wait()
+		first := p.For(1)
+		check(t, first.SetSubtitleDelay(c, time.Second))
+		ch, off := p.Subscribe()
+		defer off()
+		emit(t, m, Event{Kind: EventJumped, Generation: 1})
+		if u := <-ch; u.Kind != UpdateSeeked {
+			t.Fatal(u)
+		}
+		check(t, p.Next(c))
+		synctest.Wait()
+		code(t, first.SetSubtitleDelay(c, 2*time.Second), domain.CodeInvalidState)
+		if m.State().SubtitleDelay != time.Second {
+			t.Fatal("stale control reached the next item")
+		}
+		emit(t, m, Event{Kind: EventEnded, Outcome: OutcomeStopped, Generation: 2})
+		emit(t, m, Event{Kind: EventShutdown, Generation: 2})
+		if s := p.Snapshot(); s.State != StateFailed || domain.CodeOf(s.Err) != domain.CodeBackendUnavailable {
+			t.Fatal("silent engine death", s)
 		}
 	})
 }

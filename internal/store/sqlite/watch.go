@@ -72,15 +72,16 @@ func (s *Store) SaveCheckpoint(ctx context.Context, c watch.Checkpoint) error {
 		return fail(err)
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
-		if err := change(ctx, tx, "UPDATE history SET ended_at=?,end_pos=?,played=?,reason=? WHERE id=? AND asset_id=?", stamp(h.EndedAt), h.EndPos.Milliseconds(), h.Played.Milliseconds(), h.Reason, h.ID, p.AssetID); err != nil {
-			return err
+		// The row is gone if the user cleared the history meanwhile. It stays gone.
+		if _, err := tx.ExecContext(ctx, "UPDATE history SET ended_at=?,end_pos=?,played=?,reason=? WHERE id=? AND asset_id=?", stamp(h.EndedAt), h.EndPos.Milliseconds(), h.Played.Milliseconds(), h.Reason, h.ID, p.AssetID); err != nil {
+			return fail(err)
 		}
 		if err := change(ctx, tx, "INSERT OR REPLACE INTO progress VALUES(?,?,?,?,?,?)", p.AssetID, p.Position.Milliseconds(), p.Duration.Milliseconds(), string(data), p.Completed, p.UpdatedAt.UnixMilli()); err != nil {
 			return err
 		}
-		for _, id := range c.Completed {
-			if err := change(ctx, tx, `INSERT INTO episode_watch VALUES(?,1,1,'auto',?,?) ON CONFLICT(episode_id) DO UPDATE SET watched=1,count=count+1,origin='auto',watched_at=excluded.watched_at,updated_at=excluded.updated_at`, id, c.At.UnixMilli(), c.At.UnixMilli()); err != nil {
-				return err
+		if c.Completed {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO episode_watch SELECT episode_id,1,1,'auto',?,? FROM episode_assets WHERE asset_id=? ON CONFLICT(episode_id) DO UPDATE SET watched=1,count=count+1,origin='auto',watched_at=excluded.watched_at,updated_at=excluded.updated_at`, c.At.UnixMilli(), c.At.UnixMilli(), p.AssetID); err != nil {
+				return fail(err)
 			}
 		}
 		return nil

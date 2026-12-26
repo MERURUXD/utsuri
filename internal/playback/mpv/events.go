@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"utsuri/internal/domain"
 	"utsuri/internal/playback"
@@ -69,12 +70,31 @@ func (b *Backend) loop() {
 	}
 }
 
+// position is negative when mpv cannot tell, as playback.Event requires.
+func (b *Backend) position() time.Duration {
+	if b.str("time-pos") == "" {
+		return -1
+	}
+	return max(0, seconds(b.number("time-pos")))
+}
+
 func (b *Backend) translate(e *event) playback.Event {
 	v := playback.Event{Generation: b.current}
 	switch e.ID {
 	case 1, 24: // Shutdown or native queue overflow: attribution is no longer safe.
 		v.Kind = playback.EventShutdown
 		v.Generation = b.latest
+	case 5: // COMMAND_REPLY
+		if !b.started || e.Userdata != uint64(b.current) {
+			return v
+		}
+		if e.Error >= 0 {
+			b.requested = true
+			return v
+		}
+		// The seek was refused: report where playback really is.
+		v.Kind = playback.EventSeeked
+		v.Position = b.position()
 	case 6: // START_FILE
 		id := *(*int64)(e.Data)
 		b.current, b.started = b.entries[id]
@@ -122,12 +142,15 @@ func (b *Backend) translate(e *event) playback.Event {
 	case 20: // SEEK
 		// File start and track changes can also generate seek/restart pairs.
 		b.seeking = b.requested
+		if !b.requested && b.started {
+			v.Kind = playback.EventJumped
+		}
 	case 21: // PLAYBACK_RESTART
 		if b.seeking {
 			b.requested = false
 			b.seeking = false
 			v.Kind = playback.EventSeeked
-			v.Position = seconds(b.number("time-pos"))
+			v.Position = b.position()
 		}
 	case 22: // PROPERTY_CHANGE
 		if !b.started {

@@ -176,6 +176,18 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 	default:
 		return false
 	}
+	from := false
+	f.Visit(func(v *flag.Flag) {
+		if v.Name == "from" {
+			from = true
+		}
+	})
+	if from && c.req.From == 0 {
+		if c.req.StartOver {
+			return false
+		}
+		c.req.StartOver = true
+	}
 	valid := len(c.args) == count
 	options := strings.Fields("db lang json " + allowed)
 	f.Visit(func(v *flag.Flag) {
@@ -336,9 +348,6 @@ func (c *cli) play(ctx context.Context) (err error) {
 				}
 			case playback.UpdateItemEnded:
 				if u.Outcome == playback.OutcomeError {
-					if !c.null && domain.CodeOf(s.Err) == domain.CodeBackendUnavailable {
-						return nil
-					}
 					return s.Err
 				}
 				if u.Outcome == playback.OutcomeStopped || s.Index+1 >= len(p.Playlist()) {

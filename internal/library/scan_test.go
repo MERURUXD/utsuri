@@ -23,7 +23,7 @@ func TestSamples(t *testing.T) {
 		if size > 3*b {
 			want = append(append(data[:b:b], data[2*b:3*b]...), data[4*b:]...)
 		}
-		got, err := fingerprint(t.Context(), path, int64(size))
+		got, err := Fingerprint(t.Context(), path, int64(size))
 		if err != nil || got != fmt.Sprintf("%x", sha256.Sum256(want)) {
 			t.Fatalf("size %d: %s %v", size, got, err)
 		}

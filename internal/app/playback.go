@@ -28,6 +28,7 @@ type Playback struct {
 	configured  playback.Generation
 	external    map[playback.TrackID]string
 	override    string
+	noNext      bool
 }
 
 func (a *App) OpenPlayer(ctx context.Context, r PlayRequest) (*Playback, error) {
@@ -52,7 +53,7 @@ func (a *App) OpenPlayer(ctx context.Context, r PlayRequest) (*Playback, error) 
 	if err != nil {
 		return nil, err
 	}
-	p := &Playback{Player: playback.New(b, playback.Options{AutoAdvance: true}), app: a, override: r.Subtitle}
+	p := &Playback{Player: playback.New(b, playback.Options{AutoAdvance: true}), app: a, override: r.Subtitle, noNext: r.NoNext}
 	p.Updates, p.unsubscribe = p.Subscribe()
 	progress, release := p.Subscribe()
 	settings, stop := p.Subscribe()
@@ -107,7 +108,7 @@ func (p *Playback) SwitchVersion(ctx context.Context, id domain.AssetID) error {
 	if err != nil {
 		return err
 	}
-	for _, ep := range eps {
+	for n, ep := range eps {
 		view, err := p.app.EpisodeByID(ctx, ep.ID)
 		if err != nil {
 			return err
@@ -127,11 +128,47 @@ func (p *Playback) SwitchVersion(ctx context.Context, id domain.AssetID) error {
 				v, _ := assetID(i)
 				return v == id
 			})
-			list = list[:s.Index+1+len(tail)]
+			rest, err := p.remaining(ctx, eps[n+1:], old, id)
+			if err != nil {
+				return err
+			}
+			list = slices.Concat(list[:s.Index+1], rest, tail)
 			return p.Load(ctx, list, s.Index)
 		}
 	}
 	return domain.E(domain.CodeNotFound, "episode version", nil)
+}
+
+// remaining lists the later episodes of a combined file that the version
+// replacing it does not contain, so that switching never skips one.
+func (p *Playback) remaining(ctx context.Context, eps []domain.Episode, old, id domain.AssetID) ([]playback.Item, error) {
+	var items []playback.Item
+	if p.noNext {
+		return nil, nil
+	}
+	for _, ep := range eps {
+		view, err := p.app.EpisodeByID(ctx, ep.ID)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(view.Assets, func(a domain.AssetView) bool { return a.Asset.ID == id }) {
+			continue
+		}
+		// Without a version of its own, the episode is in the combined file.
+		pick := -1
+		for i, a := range view.Assets {
+			if a.Path != "" && (pick < 0 || view.Assets[pick].Asset.ID == old) {
+				pick = i
+			}
+		}
+		if pick >= 0 {
+			item := p.app.item(view.Assets[pick], view.Watch)
+			if !slices.ContainsFunc(items, func(i playback.Item) bool { return i.Key == item.Key }) {
+				items = append(items, item)
+			}
+		}
+	}
+	return items, nil
 }
 
 // Choose only among requested languages so an unrelated sidecar cannot
@@ -192,15 +229,16 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 	if p.Snapshot().Generation != s.Generation {
 		return nil
 	}
-	tracks, err := p.Tracks(ctx)
+	item := p.For(s.Generation)
+	tracks, err := item.Tracks(ctx)
 	if err != nil {
 		return err
 	}
-	if err = p.Player.SetSubtitleDelay(ctx, prefs.SubtitleDelay); err != nil {
+	if err = item.SetSubtitleDelay(ctx, prefs.SubtitleDelay); err != nil {
 		return err
 	}
 	if id := embedded(tracks, playback.TrackAudio, []string{prefs.AudioLang}); id != "" {
-		if err = p.Player.SelectTrack(ctx, playback.TrackAudio, id); err != nil {
+		if err = item.SelectTrack(ctx, playback.TrackAudio, id); err != nil {
 			return err
 		}
 	}
@@ -216,7 +254,7 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 				break
 			}
 		}
-		if err = p.add(ctx, path, filepath.Base(path), lang, true); err != nil {
+		if err = p.add(ctx, item, path, filepath.Base(path), lang, true); err != nil {
 			return err
 		}
 		if id, ok := assetID(s.Item); ok {
@@ -227,16 +265,16 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 		return nil
 	}
 	if prefs.SubtitleOff {
-		return p.Player.SelectTrack(ctx, playback.TrackSubtitle, "")
+		return item.SelectTrack(ctx, playback.TrackSubtitle, "")
 	}
 	if path := prefs.SubtitlePath; path != "" {
-		if err = p.add(ctx, path, filepath.Base(path), prefs.SubtitleLang, true); err == nil {
+		if err = p.add(ctx, item, path, filepath.Base(path), prefs.SubtitleLang, true); err == nil {
 			return nil
 		}
 		p.app.d.Logger.Warn("subtitle path", "error", err)
 		if i := choose(subs, []string{prefs.SubtitleLang}); i >= 0 && subs[i].Path != path {
 			sub := subs[i]
-			if err = p.add(ctx, sub.Path, sub.Title, sub.Language, true); err == nil {
+			if err = p.add(ctx, item, sub.Path, sub.Title, sub.Language, true); err == nil {
 				return nil
 			}
 		}
@@ -246,7 +284,7 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 	if id == "" {
 		if i := choose(subs, langs); i >= 0 {
 			sub := subs[i]
-			if err = p.add(ctx, sub.Path, sub.Title, sub.Language, true); err == nil {
+			if err = p.add(ctx, item, sub.Path, sub.Title, sub.Language, true); err == nil {
 				return nil
 			}
 			p.app.d.Logger.Warn("subtitle file", "error", err)
@@ -254,20 +292,20 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 		id = embedded(tracks, playback.TrackSubtitle, langs)
 	}
 	if id != "" {
-		return p.Player.SelectTrack(ctx, playback.TrackSubtitle, id)
+		return item.SelectTrack(ctx, playback.TrackSubtitle, id)
 	}
 	return nil
 }
 
-func (p *Playback) add(ctx context.Context, path, title, lang string, selected bool) error {
+func (p *Playback) add(ctx context.Context, item playback.Controls, path, title, lang string, selected bool) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return domain.E(domain.CodeInvalidArgument, "subtitle path", err)
 	}
-	if err = p.Player.AddSubtitle(ctx, abs, title, lang, selected); err != nil {
+	if err = item.AddSubtitle(ctx, abs, title, lang, selected); err != nil {
 		return err
 	}
-	ts, err := p.Tracks(ctx)
+	ts, err := item.Tracks(ctx)
 	if err != nil {
 		return err
 	}
@@ -281,7 +319,7 @@ func (p *Playback) add(ctx context.Context, path, title, lang string, selected b
 	return nil
 }
 
-func (p *Playback) change(ctx context.Context, f func(*domain.AssetPrefs) error) error {
+func (p *Playback) change(ctx context.Context, f func(playback.Controls, *domain.AssetPrefs) error) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := p.Snapshot()
@@ -304,7 +342,7 @@ func (p *Playback) change(ctx context.Context, f func(*domain.AssetPrefs) error)
 	if p.Snapshot().Generation != s.Generation {
 		return domain.E(domain.CodeInvalidState, "track change", nil)
 	}
-	if err := f(&v); err != nil {
+	if err := f(p.For(s.Generation), &v); err != nil {
 		return err
 	}
 	if known {
@@ -314,19 +352,19 @@ func (p *Playback) change(ctx context.Context, f func(*domain.AssetPrefs) error)
 }
 
 func (p *Playback) SetSubtitleDelay(ctx context.Context, d time.Duration) error {
-	return p.change(ctx, func(v *domain.AssetPrefs) error {
+	return p.change(ctx, func(item playback.Controls, v *domain.AssetPrefs) error {
 		v.SubtitleDelay = d
-		return p.Player.SetSubtitleDelay(ctx, d)
+		return item.SetSubtitleDelay(ctx, d)
 	})
 }
 
 func (p *Playback) AddSubtitle(ctx context.Context, path, title, lang string, selected bool) error {
-	return p.change(ctx, func(v *domain.AssetPrefs) error {
+	return p.change(ctx, func(item playback.Controls, v *domain.AssetPrefs) error {
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			return domain.E(domain.CodeInvalidArgument, "subtitle path", err)
 		}
-		if err := p.add(ctx, abs, title, lang, selected); err != nil {
+		if err := p.add(ctx, item, abs, title, lang, selected); err != nil {
 			return err
 		}
 		if selected {
@@ -339,8 +377,8 @@ func (p *Playback) AddSubtitle(ctx context.Context, path, title, lang string, se
 }
 
 func (p *Playback) SelectTrack(ctx context.Context, k playback.TrackKind, id playback.TrackID) error {
-	return p.change(ctx, func(v *domain.AssetPrefs) error {
-		tracks, err := p.Tracks(ctx)
+	return p.change(ctx, func(item playback.Controls, v *domain.AssetPrefs) error {
+		tracks, err := item.Tracks(ctx)
 		if err != nil {
 			return err
 		}
@@ -359,6 +397,6 @@ func (p *Playback) SelectTrack(ctx context.Context, k playback.TrackKind, id pla
 			v.SubtitleOff = id == ""
 			v.SubtitlePath = p.external[id]
 		}
-		return p.Player.SelectTrack(ctx, k, id)
+		return item.SelectTrack(ctx, k, id)
 	})
 }

@@ -2,8 +2,10 @@ package app_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,7 +54,9 @@ func fixture(t *testing.T) (*app.App, *playback.Mock, []domain.EpisodeView) {
 		if i == 3 {
 			parsed.Kind = domain.EpisodeOpening
 		}
-		files = append(files, library.File{Source: domain.MediaSource{RelPath: name, Size: int64(len(name)), ModTime: time.Now()}, Hash: name, Parsed: parsed})
+		st, err := os.Stat(filepath.Join(root.Path, name))
+		check(t, err)
+		files = append(files, library.File{Source: domain.MediaSource{RelPath: name, Size: st.Size(), ModTime: st.ModTime()}, Hash: name, Parsed: parsed})
 	}
 	check(t, db.SaveFiles(ctx, root.ID, files))
 	check(t, db.FinishScan(ctx, root.ID, true, nil))
@@ -256,5 +260,58 @@ func TestRewatchResumes(t *testing.T) {
 	defer p.Close()
 	if got := wait(t, p, 1, playback.UpdateState).Snapshot.Item.Start; got != 20*time.Second {
 		t.Fatalf("rewatch resumed at %v", got)
+	}
+}
+
+func TestReplacedFile(t *testing.T) {
+	a, _, eps := fixture(t)
+	v := eps[3].Assets[0]
+	check(t, os.WriteFile(v.Path, []byte("unrelated video"), 0600))
+	p, err := a.OpenPlayer(t.Context(), app.PlayRequest{Path: v.Path})
+	check(t, err)
+	defer p.Close()
+	if list := p.Playlist(); len(list) != 1 || list[0].Key != "" {
+		t.Fatal("a new file inherited the identity of the old one", list)
+	}
+}
+
+func TestSwitchKeepsLaterEpisodes(t *testing.T) {
+	a, _, eps := fixture(t)
+	ctx := t.Context()
+	one, combined := eps[0].Assets[1].Asset.ID, eps[1].Assets[0].Asset.ID
+	check(t, a.AssignAsset(ctx, combined, []domain.EpisodeID{eps[0].Episode.ID, eps[1].Episode.ID}))
+	p, err := a.OpenPlayer(ctx, app.PlayRequest{EpisodeID: eps[0].Episode.ID, AssetID: combined})
+	check(t, err)
+	defer p.Close()
+	wait(t, p, 1, playback.UpdateState)
+	check(t, p.SwitchVersion(ctx, one))
+	var keys []string
+	for _, i := range p.Playlist() {
+		keys = append(keys, i.Key)
+	}
+	if want := []string{fmt.Sprint(one), fmt.Sprint(combined)}; len(keys) < 2 || !slices.Equal(keys[:2], want) {
+		t.Fatalf("playlist %v must continue with the second episode %v", keys, want)
+	}
+}
+
+func TestUnavailableNext(t *testing.T) {
+	a, _, eps := fixture(t)
+	ctx := t.Context()
+	// Only the combined file holds episodes 2 and 3; episode 4 is still there.
+	check(t, a.SetWatched(ctx, eps[0].Episode.ID, true))
+	check(t, a.AssignAsset(ctx, eps[1].Assets[0].Asset.ID, []domain.EpisodeID{eps[0].Episode.ID}))
+	list, err := a.Episodes(ctx, eps[0].Episode.SeriesID)
+	check(t, err)
+	p, err := a.OpenPlayer(ctx, app.PlayRequest{SeriesID: eps[0].Episode.SeriesID})
+	check(t, err)
+	defer p.Close()
+	var four string
+	for _, e := range list {
+		if e.Episode.Number != nil && *e.Episode.Number == 4 {
+			four = fmt.Sprint(e.Assets[0].Asset.ID)
+		}
+	}
+	if got := p.Playlist()[0].Key; four == "" || got != four {
+		t.Fatalf("started %s, want the next playable episode %s", got, four)
 	}
 }

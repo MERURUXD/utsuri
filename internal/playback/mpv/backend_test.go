@@ -1,15 +1,17 @@
-//go:build mpv
+//go:build mpv && !windows
 
 package mpv
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -294,6 +296,109 @@ func TestOpeningCommands(t *testing.T) {
 			}
 		case <-timeout:
 			t.Fatal(p.Snapshot())
+		}
+	}
+}
+
+func TestFileLocalChoices(t *testing.T) {
+	path, _ := clip(t)
+	b := newEngine(t)
+	c := t.Context()
+	state := func() (v [3]string) {
+		must(t, b.with(c, func() error { v = [3]string{b.str("aid"), b.str("sid"), b.str("sub-delay")}; return nil }))
+		return v
+	}
+	must(t, b.Open(c, playback.OpenRequest{Generation: 1, Path: path, Paused: true}))
+	wait(t, b, 1, playback.EventLoaded)
+	initial := state()
+	tracks, err := b.Tracks(c)
+	must(t, err)
+	must(t, b.SetSubtitleDelay(c, 2*time.Second))
+	must(t, b.SelectTrack(c, playback.TrackAudio, tracks[2].ID))
+	subtitle := playback.TrackID("")
+	if initial[1] == "no" {
+		subtitle = tracks[3].ID
+	}
+	must(t, b.SelectTrack(c, playback.TrackSubtitle, subtitle))
+	changed := state()
+	for i := range initial {
+		if initial[i] == changed[i] {
+			t.Fatal("nothing to leak", initial, changed)
+		}
+	}
+	must(t, b.Open(c, playback.OpenRequest{Generation: 2, Path: path, Paused: true}))
+	wait(t, b, 2, playback.EventLoaded)
+	if got := state(); got != initial {
+		t.Fatalf("choices leaked into the next file: %v, want %v", got, initial)
+	}
+}
+
+func TestNativeSeekAndQuit(t *testing.T) {
+	path, _ := clip(t)
+	b := newEngine(t)
+	c := t.Context()
+	must(t, b.Open(c, playback.OpenRequest{Generation: 1, Path: path, Paused: true}))
+	wait(t, b, 1, playback.EventLoaded)
+	wait(t, b, 1, playback.EventPosition)
+	native := func(args ...string) {
+		must(t, b.with(c, func() error { _, err := b.command(args...); return err }))
+	}
+	native("seek", "1", "absolute+exact")
+	wait(t, b, 1, playback.EventJumped)
+	// A request right behind an internal seek must report its own landing.
+	for i := range 40 {
+		native("seek", "0.2", "absolute+exact")
+		target := time.Duration(10+i%8) * 100 * time.Millisecond
+		must(t, b.Seek(c, target, playback.SeekExact))
+		if e := wait(t, b, 1, playback.EventSeeked); e.Position < target-60*time.Millisecond || e.Position > target+60*time.Millisecond {
+			t.Fatalf("seek %d to %v completed at %v", i, target, e.Position)
+		}
+	}
+	native("quit")
+	if e := wait(t, b, 1, playback.EventEnded); e.Outcome != playback.OutcomeStopped {
+		t.Fatal(e)
+	}
+}
+
+func TestUnseekable(t *testing.T) {
+	path, _ := clip(t)
+	data, err := os.ReadFile(path)
+	must(t, err)
+	// A raw pipe stays in blocking mode, which mpv expects of its descriptors.
+	var fds [2]int
+	must(t, syscall.Pipe(fds[:]))
+	defer syscall.Close(fds[0])
+	w := os.NewFile(uintptr(fds[1]), "pipe")
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() { _, _ = w.Write(data); w.Close() })
+	pipe := fmt.Sprintf("/dev/fd/%d", fds[0])
+	p := playback.New(newEngine(t), playback.Options{})
+	defer p.Close()
+	ch, off := p.Subscribe()
+	defer off()
+	must(t, p.Load(t.Context(), []playback.Item{{Path: pipe}}, 0))
+	timeout := time.After(6 * time.Second)
+	asked, refused := false, false
+	for {
+		select {
+		case u := <-ch:
+			switch u.Kind {
+			case playback.UpdatePosition:
+				if !asked {
+					asked = true
+					must(t, p.SeekTo(t.Context(), time.Second, playback.SeekExact))
+				}
+			case playback.UpdateSeeked:
+				refused = domain.CodeOf(u.Snapshot.Err) == domain.CodeUnsupported
+			case playback.UpdateItemEnded:
+				if !refused || u.Outcome != playback.OutcomeEOF {
+					t.Fatal(asked, refused, u)
+				}
+				return
+			}
+		case <-timeout:
+			t.Fatal(asked, refused, p.Snapshot())
 		}
 	}
 }

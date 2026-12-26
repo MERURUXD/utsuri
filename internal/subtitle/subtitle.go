@@ -75,10 +75,7 @@ func Discover(videoPath string) ([]domain.SubtitleTrack, error) {
 
 // The single-file fallback must not turn episode 1 into episode 10.
 func differentEpisode(a, b string) bool {
-	digits := func(s string) int {
-		return strings.LastIndexFunc(s, func(r rune) bool { return r < '0' || r > '9' }) + 1
-	}
-	i := digits(a)
+	i := len(strings.TrimRight(a, "0123456789"))
 	if i == len(a) || !strings.HasPrefix(b, a[:i]) {
 		return false
 	}
@@ -90,29 +87,43 @@ func differentEpisode(a, b string) bool {
 }
 
 func tags(s string) (string, string) {
-	s = strings.NewReplacer("zh-hans", "chs", "zh-cn", "chs", "zh-hant", "cht", "zh-tw", "cht").Replace(s)
-	var lang string
-	var hans, ja bool
+	s = strings.NewReplacer("_", "-").Replace(s)
+	s = strings.NewReplacer("zh-hans", "chs", "zh-cn", "chs", "zh-hant", "cht", "zh-tw", "cht", "zh-hk", "cht").Replace(s)
+	var hans, hant, zh, ja, en bool
 	for _, token := range strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(". _-[]()+&", r) }) {
 		switch token {
 		case "sc", "chs", "gb", "简", "简体", "简中":
 			hans = true
-			lang = "zh-Hans"
-		case "tc", "cht", "big5", "繁", "繁体", "繁體", "繁中", "jptc", "tcjp", "繁日":
-			lang = "zh-Hant"
+		case "tc", "cht", "big5", "繁", "繁体", "繁體", "繁中":
+			hant = true
 		case "jp", "ja", "jpn", "日", "日语", "日本語":
 			ja = true
-			lang = "ja"
 		case "en", "eng":
-			lang = "en"
+			en = true
 		case "zh", "chi", "zho", "中文":
-			lang = "zh"
+			zh = true
 		case "jpsc", "scjp", "简日":
 			hans, ja = true, true
+		case "jptc", "tcjp", "繁日":
+			hant, ja = true, true
 		}
 	}
-	if hans && ja {
-		return "zh-Hans", "zh-Hans+ja"
+	// A bilingual file is listed under the language that is harder to find.
+	var lang string
+	switch {
+	case hans:
+		lang = "zh-Hans"
+	case hant:
+		lang = "zh-Hant"
+	case zh:
+		lang = "zh"
+	case ja:
+		return "ja", ""
+	case en:
+		return "en", ""
+	}
+	if lang != "" && ja {
+		return lang, lang + "+ja"
 	}
 	return lang, ""
 }

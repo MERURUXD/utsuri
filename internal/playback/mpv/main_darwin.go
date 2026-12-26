@@ -19,6 +19,9 @@ func RunMain(fn func()) error {
 	}
 	app := objc.ID(objc.GetClass("NSApplication")).Send(objc.RegisterName("sharedApplication"))
 	app.Send(objc.RegisterName("setActivationPolicy:"), 0) // regular: Dock icon and key window
+	// Launching may run queued work before the loop counts as running. A stop
+	// request handled there would be lost, so finish launching first.
+	app.Send(objc.RegisterName("finishLaunching"))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

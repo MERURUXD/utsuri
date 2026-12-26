@@ -81,3 +81,21 @@ func TestMissingProbeAndLocale(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestExplicitStart(t *testing.T) {
+	env := func(string) string { return "" }
+	for _, tc := range []struct {
+		args     []string
+		ok, over bool
+	}{
+		{[]string{"play", "a.mkv"}, true, false},
+		{[]string{"play", "a.mkv", "--from", "0s"}, true, true},
+		{[]string{"play", "a.mkv", "--from=5s"}, true, false},
+		{[]string{"play", "a.mkv", "--from=0s", "--start-over"}, false, false},
+	} {
+		var c cli
+		if ok := c.parse(tc.args, env); ok != tc.ok || ok && c.req.StartOver != tc.over {
+			t.Error(tc.args, ok, c.req.StartOver)
+		}
+	}
+}

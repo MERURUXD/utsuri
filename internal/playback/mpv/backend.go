@@ -223,6 +223,15 @@ func local(path string) (string, error) {
 }
 
 func decimal(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// indexed reports whether loadfile takes an index before its options. That
+// follows the player release, not the API version; assume unknown ones are new.
+func indexed(version string) bool {
+	var major, minor int
+	_, err := fmt.Sscanf(strings.TrimPrefix(strings.TrimPrefix(version, "mpv "), "v"), "%d.%d", &major, &minor)
+	return err != nil || major > 0 || minor >= 38
+}
+
 func (b *Backend) Open(ctx context.Context, r playback.OpenRequest) error {
 	return b.with(ctx, func() error {
 		path, err := local(r.Path)
@@ -230,13 +239,12 @@ func (b *Backend) Open(ctx context.Context, r playback.OpenRequest) error {
 			return err
 		}
 		args := []string{"loadfile", path, "replace"}
-		// The command syntax follows the player release, not the API major.
-		var major, minor int
-		_, versionErr := fmt.Sscanf(strings.TrimPrefix(b.info.Version, "mpv "), "v%d.%d", &major, &minor)
-		if versionErr != nil || major > 0 || minor >= 38 {
+		if indexed(b.info.Version) {
 			args = append(args, "-1")
 		}
-		args = append(args, "start="+decimal(max(0, r.Start.Seconds()))+",pause="+yes(r.Paused))
+		// Options given here are local to the file: mpv discards later changes to
+		// them when it ends, so choices made for one episode never reach the next.
+		args = append(args, "start="+decimal(max(0, r.Start.Seconds()))+",pause="+yes(r.Paused)+",vid=auto,aid=auto,sid=auto,sub-delay=0")
 		n, err := b.command(args...)
 		if err != nil {
 			return err
@@ -262,12 +270,14 @@ func (b *Backend) Seek(ctx context.Context, v time.Duration, m playback.SeekMode
 		} else if m != playback.SeekExact {
 			return domain.E(domain.CodeInvalidArgument, "seek", nil)
 		}
-		_, err := b.command("seek", decimal(max(0, v.Seconds())), mode)
-		if err == nil {
-			b.requested = true
-			b.seeking = false
+		// mpv accepts and then silently drops a seek it cannot perform.
+		if b.str("seekable") != "yes" {
+			return domain.E(domain.CodeUnsupported, "seek", nil)
 		}
-		return err
+		// Events from an earlier internal seek may still be queued. Only those
+		// behind this command's reply belong to it.
+		b.requested, b.seeking = false, false
+		return b.commandAsync(uint64(b.current), "seek", decimal(max(0, v.Seconds())), mode)
 	})
 }
 

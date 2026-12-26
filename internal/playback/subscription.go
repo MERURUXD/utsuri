@@ -3,6 +3,7 @@ package playback
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 type subscription struct {
@@ -31,6 +32,7 @@ func (p *Player) Subscribe() (<-chan Update, func()) {
 func (s *session) emit(k UpdateKind) { s.publish(Update{Kind: k, Snapshot: s.Snapshot}) }
 
 func (s *session) publish(u Update) {
+	u.At = time.Now()
 	for sub := range s.subs {
 		if sub.overflow == nil {
 			select {

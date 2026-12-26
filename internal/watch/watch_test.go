@@ -72,6 +72,7 @@ type fakeStore struct {
 	counted           []domain.EpisodeID
 	fail              string
 	failures, reports int
+	resetAt           int // forget progress after this many saves, like marking unwatched
 }
 
 func (f *fakeStore) fault(op string) error {
@@ -101,7 +102,7 @@ func (f *fakeStore) SaveCheckpoint(ctx context.Context, c Checkpoint) error {
 	if c.History.ID == 0 {
 		panic("missing history ID")
 	}
-	if len(c.Completed) > 0 {
+	if c.Completed {
 		if err := f.fault("complete"); err != nil {
 			return err
 		}
@@ -111,7 +112,12 @@ func (f *fakeStore) SaveCheckpoint(ctx context.Context, c Checkpoint) error {
 	}
 	f.old[c.Progress.AssetID] = &c.Progress
 	f.saves = append(f.saves, c)
-	f.counted = append(f.counted, c.Completed...)
+	if len(f.saves) == f.resetAt {
+		delete(f.old, c.Progress.AssetID)
+	}
+	if c.Completed {
+		f.counted = append(f.counted, 7, 8)
+	}
 	return nil
 }
 
@@ -325,5 +331,32 @@ func TestPauseAndSeekCheckpoints(t *testing.T) {
 	play(t, &f, 2*sec, position(0), position(2), pause, seeked, ended(playback.OutcomeEOF))
 	if len(f.saves) != 3 || f.saves[0].Progress.Position != 2*sec || f.saves[1].Progress.Position != 99*sec || f.saves[2].Progress.Completed || f.saves[2].History.Played != 2*sec {
 		t.Fatalf("%+v", f.saves)
+	}
+}
+
+// Updates that queued up behind a slow save are handled in one burst.
+func TestBurstKeepsCoverage(t *testing.T) {
+	var f fakeStore
+	var events []playback.Update
+	for i := range 101 {
+		u := position(i)
+		u.At = time.Unix(int64(i), 0)
+		events = append(events, u)
+	}
+	play(t, &f, time.Microsecond, append(events, ended(playback.OutcomeEOF))...)
+	if !f.old[1].Completed || Coverage(f.old[1].Coverage).Total() != 100*sec {
+		t.Fatalf("%+v", f.old[1])
+	}
+}
+
+func TestResetWhilePlaying(t *testing.T) {
+	f := &fakeStore{resetAt: 2, old: map[domain.AssetID]*domain.PlaybackProgress{1: {AssetID: 1, Position: 70 * sec, Duration: 100 * sec, Coverage: Coverage{{End: 70 * sec}}}}}
+	var events []playback.Update
+	for i := 70; i <= 99; i++ {
+		events = append(events, position(i))
+	}
+	play(t, f, sec, events...)
+	if p := f.old[1]; p == nil || p.Completed || Coverage(p.Coverage).Total() > 30*sec || len(f.counted) != 0 {
+		t.Fatalf("%+v", p)
 	}
 }

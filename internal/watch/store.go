@@ -14,9 +14,9 @@ import (
 type Checkpoint struct {
 	Progress domain.PlaybackProgress
 	History  domain.WatchHistory // ID must be set
-	// Completed lists episodes to mark watched in the same transaction. Each
-	// one increments the viewing count.
-	Completed []domain.EpisodeID
+	// Completed marks the episodes the asset belongs to at commit time, since it
+	// may have been reassigned while playing. Each viewing count increments.
+	Completed bool
 	At        time.Time
 }
 
@@ -26,6 +26,7 @@ type Store interface {
 	EpisodesOfAsset(ctx context.Context, id domain.AssetID) ([]domain.Episode, error)
 	Progress(ctx context.Context, id domain.AssetID) (*domain.PlaybackProgress, error)
 	StartHistory(ctx context.Context, h domain.WatchHistory) (domain.HistoryID, error)
+	// SaveCheckpoint keeps progress even when the history row has been deleted.
 	SaveCheckpoint(ctx context.Context, c Checkpoint) error
 	// RecoverHistory closes rows left open by a crash as EndInterrupted, using
 	// their last checkpoint, and returns how many there were.
