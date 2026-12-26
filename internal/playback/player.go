@@ -1,0 +1,603 @@
+package playback
+
+import (
+	"context"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"utsuri/internal/domain"
+)
+
+type Options struct {
+	AutoAdvance bool
+	// OpenTimeout defaults to 30 seconds.
+	OpenTimeout time.Duration
+}
+
+// Player serializes state changes separately from potentially blocking engine calls.
+type Player struct {
+	requests   chan func(*session)
+	quit, done chan struct{}
+	once       sync.Once
+	closeErr   error
+	caps       Capabilities
+}
+
+type job struct {
+	ctx    context.Context
+	run    func(context.Context) error
+	finish func(error)
+}
+
+type session struct {
+	Snapshot
+	opts          Options
+	backend       Backend
+	list          []Item
+	subs          map[*subscription]bool
+	dead, paused  bool
+	timer         *time.Timer
+	lastPosition  time.Time
+	target, sent  time.Duration
+	mode          SeekMode
+	life, itemCtx context.Context
+	cancel        context.CancelFunc
+	queue         []job
+}
+
+// New takes ownership of backend. Transport commands acknowledge acceptance;
+// Subscribe reports completion and asynchronous engine failures.
+func New(backend Backend, opts Options) *Player {
+	if opts.OpenTimeout <= 0 {
+		opts.OpenTimeout = 30 * time.Second
+	}
+	p := &Player{requests: make(chan func(*session)), quit: make(chan struct{}), done: make(chan struct{}), caps: backend.Capabilities()}
+	s := &session{Snapshot: Snapshot{State: StateIdle, Index: -1, Volume: 100, Speed: 1}, backend: backend, opts: opts, subs: make(map[*subscription]bool)}
+	go p.loop(s)
+	return p
+}
+
+func (p *Player) loop(s *session) {
+	defer close(p.done)
+	life, cancel := context.WithCancel(context.Background())
+	s.life = life
+	jobs := make(chan job)
+	results := make(chan func(), 1)
+	var worker sync.WaitGroup
+	worker.Go(func() {
+		for j := range jobs {
+			err := j.ctx.Err()
+			if err == nil {
+				err = j.run(j.ctx)
+			}
+			results <- func() {
+				if j.finish != nil {
+					j.finish(err)
+				}
+			}
+		}
+	})
+	events := s.backend.Events()
+	busy := false
+	for {
+		var send chan job
+		var next job
+		if !busy && len(s.queue) > 0 {
+			send = jobs
+			next = s.queue[0]
+		}
+		var timeout <-chan time.Time
+		if s.timer != nil {
+			timeout = s.timer.C
+		}
+		select {
+		case <-p.quit:
+			cancel()
+			s.end(OutcomeStopped, nil)
+			s.State = StateClosed
+			s.emit(UpdateClosed)
+			for sub := range s.subs {
+				sub.seal()
+			}
+			close(jobs)
+			p.closeErr = s.backend.Close()
+			worker.Wait()
+			return
+		case f := <-p.requests:
+			f(s)
+		case send <- next:
+			s.queue[0] = job{}
+			s.queue = s.queue[1:]
+			busy = true
+		case finish := <-results:
+			busy = false
+			finish()
+		case e, ok := <-events:
+			if !ok {
+				events = nil
+				s.shutdown()
+			} else {
+				s.event(e)
+			}
+		case <-timeout:
+			s.end(OutcomeError, domain.E(domain.CodeTimeout, "open", nil))
+			s.stop()
+		}
+	}
+}
+
+func (p *Player) Close() error {
+	p.once.Do(func() { close(p.quit) })
+	<-p.done
+	return p.closeErr
+}
+
+func (p *Player) dispatch(ctx context.Context, f func(*session)) error {
+	select {
+	case <-p.quit:
+		return domain.E(domain.CodeClosed, "player", nil)
+	default:
+	}
+	if ctx.Err() != nil {
+		return domain.E(domain.CodeCanceled, "player", ctx.Err())
+	}
+	select {
+	case <-p.quit:
+		return domain.E(domain.CodeClosed, "player", nil)
+	case <-ctx.Done():
+		return domain.E(domain.CodeCanceled, "player", ctx.Err())
+	case p.requests <- f:
+		return nil
+	}
+}
+
+func (p *Player) call(ctx context.Context, f func(*session) error) error {
+	reply := make(chan error, 1)
+	if err := p.dispatch(ctx, func(s *session) {
+		if s.dead {
+			reply <- domain.E(domain.CodeBackendUnavailable, "player", nil)
+			return
+		}
+		reply <- f(s)
+	}); err != nil {
+		return err
+	}
+	return <-reply
+}
+
+func (p *Player) Snapshot() Snapshot {
+	ch := make(chan Snapshot, 1)
+	if p.dispatch(context.Background(), func(s *session) { ch <- s.Snapshot }) != nil {
+		return Snapshot{State: StateClosed, Index: -1, Err: domain.E(domain.CodeClosed, "snapshot", nil)}
+	}
+	return <-ch
+}
+
+func (p *Player) Playlist() []Item {
+	ch := make(chan []Item, 1)
+	if p.dispatch(context.Background(), func(s *session) { ch <- slices.Clone(s.list) }) != nil {
+		return nil
+	}
+	return <-ch
+}
+
+func (p *Player) Capabilities() Capabilities {
+	c := p.caps
+	c.RenderSurfaceKinds = slices.Clone(c.RenderSurfaceKinds)
+	return c
+}
+
+func invalid() error { return domain.E(domain.CodeInvalidState, "playback", nil) }
+func badArg() error  { return domain.E(domain.CodeInvalidArgument, "playback", nil) }
+func valid(items []Item) bool {
+	for _, i := range items {
+		if i.Path == "" || strings.ContainsRune(i.Path, 0) || i.Start < 0 {
+			return false
+		}
+	}
+	return len(items) > 0
+}
+
+func (p *Player) Load(ctx context.Context, items []Item, index int) error {
+	return p.call(ctx, func(s *session) error {
+		if !valid(items) || index < 0 || index >= len(items) {
+			return badArg()
+		}
+		s.list = slices.Clone(items)
+		return s.open(index)
+	})
+}
+
+func (p *Player) Append(ctx context.Context, items []Item) error {
+	return p.call(ctx, func(s *session) error {
+		if !valid(items) {
+			return badArg()
+		}
+		s.list = append(s.list, items...)
+		return nil
+	})
+}
+
+func (p *Player) Next(ctx context.Context) error {
+	return p.call(ctx, func(s *session) error { return s.open(s.Index + 1) })
+}
+
+func (p *Player) Previous(ctx context.Context) error {
+	return p.call(ctx, func(s *session) error { return s.open(s.Index - 1) })
+}
+
+func (p *Player) Jump(ctx context.Context, index int) error {
+	return p.call(ctx, func(s *session) error {
+		if index < 0 || index >= len(s.list) {
+			return badArg()
+		}
+		return s.open(index)
+	})
+}
+
+func (s *session) loaded() bool { return s.State == StatePlaying || s.State == StatePaused }
+func (s *session) active() bool { return s.loaded() || s.State == StateOpening }
+func (s *session) open(index int) error {
+	if index < 0 || index >= len(s.list) {
+		return invalid()
+	}
+	s.end(OutcomeStopped, nil)
+	item := s.list[index]
+	s.Snapshot = Snapshot{
+		Generation: s.Generation + 1,
+		State:      StateOpening,
+		Item:       item,
+		Index:      index,
+		Position:   item.Start,
+		Volume:     s.Volume,
+		Muted:      s.Muted,
+		Speed:      s.Speed,
+	}
+	s.itemCtx, s.cancel = context.WithCancel(s.life)
+	s.timer = time.NewTimer(s.opts.OpenTimeout)
+	s.paused = false
+	s.lastPosition = time.Time{}
+	s.emit(UpdateState)
+	req := OpenRequest{Generation: s.Generation, Path: item.Path, Start: item.Start}
+	s.enqueue(func(ctx context.Context) error { return s.backend.Open(ctx, req) }, func(err error) {
+		s.end(OutcomeError, err)
+		s.stop()
+	})
+	return nil
+}
+
+// enqueue schedules an engine call for the current item. failed runs on the
+// session loop unless the item has ended meanwhile.
+func (s *session) enqueue(run func(context.Context) error, failed func(error)) {
+	ctx := s.itemCtx
+	s.queue = append(s.queue, job{ctx, run, func(err error) {
+		if err != nil && ctx.Err() == nil {
+			failed(err)
+		}
+	}})
+}
+
+// warn reports a failed control. Playback itself continues.
+func (s *session) warn(err error) {
+	s.Err = err
+	s.emit(UpdateSettings)
+	s.Err = nil
+}
+
+func (s *session) stop() { s.queue = append(s.queue, job{s.life, s.backend.Stop, nil}) }
+func (p *Player) Stop(ctx context.Context) error {
+	return p.call(ctx, func(s *session) error {
+		if !s.active() {
+			return invalid()
+		}
+		s.end(OutcomeStopped, nil)
+		s.stop()
+		return nil
+	})
+}
+
+func (s *session) end(out Outcome, err error) {
+	if !s.active() {
+		return
+	}
+	s.cancel()
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	s.Buffering = false
+	s.Seeking = false
+	switch out {
+	case OutcomeEOF:
+		s.State = StateEnded
+		if s.Duration > 0 {
+			s.Position = s.Duration
+		}
+	case OutcomeStopped:
+		s.State = StateIdle
+	default:
+		s.State = StateFailed
+		if err == nil {
+			err = domain.E(domain.CodeOpenFailed, "playback", nil)
+		}
+		s.Err = err
+	}
+	s.emit(UpdateState)
+	s.publish(Update{Kind: UpdateItemEnded, Snapshot: s.Snapshot, Outcome: out})
+}
+
+func (s *session) shutdown() {
+	s.dead = true
+	s.end(OutcomeError, domain.E(domain.CodeBackendUnavailable, "engine shutdown", nil))
+}
+
+func (s *session) event(e Event) {
+	if e.Generation != s.Generation || s.dead {
+		return
+	}
+	if e.Kind == EventShutdown {
+		s.shutdown()
+		return
+	}
+	if !s.active() {
+		return
+	}
+	switch e.Kind {
+	case EventEnded:
+		s.end(e.Outcome, e.Err)
+		if e.Outcome == OutcomeEOF && s.opts.AutoAdvance && s.Index+1 < len(s.list) {
+			s.open(s.Index + 1)
+		}
+	case EventLoaded:
+		if s.State != StateOpening {
+			return
+		}
+		s.timer.Stop()
+		s.timer = nil
+		s.Duration = e.Duration
+		s.Position = s.clamp(s.Position)
+		s.setPauseState(s.paused)
+		v, m, r, paused := s.Volume, s.Muted, s.Speed, s.paused
+		s.enqueue(func(ctx context.Context) error {
+			if err := s.backend.SetVolume(ctx, v); err != nil {
+				return err
+			}
+			if err := s.backend.SetMuted(ctx, m); err != nil {
+				return err
+			}
+			if err := s.backend.SetSpeed(ctx, r); err != nil {
+				return err
+			}
+			return s.backend.SetPaused(ctx, paused)
+		}, s.warn)
+		if s.Seeking {
+			s.target = s.clamp(s.target)
+			s.seek()
+		}
+	case EventPaused:
+		if s.loaded() && s.paused != e.Flag {
+			s.setPauseState(e.Flag)
+		}
+	case EventBuffering:
+		s.Buffering = e.Flag
+		s.emit(UpdateState)
+	case EventTracksChanged:
+		s.emit(UpdateTracks)
+	case EventPosition:
+		if !s.loaded() || s.Seeking {
+			return
+		}
+		s.Position = s.clamp(e.Position)
+		if time.Since(s.lastPosition) >= 200*time.Millisecond {
+			s.lastPosition = time.Now()
+			s.emit(UpdatePosition)
+		}
+	case EventSeeked:
+		if !s.loaded() || !s.Seeking {
+			return
+		}
+		s.Position = s.sent
+		if e.Position > 0 {
+			s.Position = s.clamp(e.Position)
+		}
+		if s.sent != s.target {
+			s.seek()
+			return
+		}
+		s.Seeking = false
+		s.emit(UpdateSeeked)
+	}
+}
+
+func (s *session) setPauseState(v bool) {
+	s.paused = v
+	s.State = StatePlaying
+	if v {
+		s.State = StatePaused
+	}
+	s.emit(UpdateState)
+}
+
+func (p *Player) pause(ctx context.Context, v, toggle bool) error {
+	return p.call(ctx, func(s *session) error {
+		if !s.active() {
+			return invalid()
+		}
+		if toggle {
+			v = !s.paused
+		}
+		if s.State == StateOpening {
+			s.paused = v
+			return nil
+		}
+		s.setPauseState(v)
+		s.enqueue(func(ctx context.Context) error { return s.backend.SetPaused(ctx, v) }, s.warn)
+		return nil
+	})
+}
+
+func (p *Player) Play(ctx context.Context) error   { return p.pause(ctx, false, false) }
+func (p *Player) Pause(ctx context.Context) error  { return p.pause(ctx, true, false) }
+func (p *Player) Toggle(ctx context.Context) error { return p.pause(ctx, false, true) }
+func (s *session) clamp(v time.Duration) time.Duration {
+	if s.Duration > 0 {
+		v = min(v, s.Duration)
+	}
+	return max(0, v)
+}
+
+func (s *session) seek() {
+	s.sent = s.target
+	target, mode := s.sent, s.mode
+	s.enqueue(func(ctx context.Context) error { return s.backend.Seek(ctx, target, mode) }, func(err error) {
+		// Unseekable media keeps playing from where it is.
+		s.Seeking = false
+		s.Err = err
+		s.emit(UpdateSeeked)
+		s.Err = nil
+	})
+}
+
+func (p *Player) seek(ctx context.Context, v time.Duration, relative bool, mode SeekMode) error {
+	return p.call(ctx, func(s *session) error {
+		if !s.active() {
+			return invalid()
+		}
+		if mode != SeekExact && mode != SeekKeyframe {
+			return badArg()
+		}
+		if relative {
+			base := s.Position
+			if s.Seeking {
+				base = s.target
+			}
+			v = base + min(v, math.MaxInt64-base)
+		}
+		s.target = s.clamp(v)
+		s.mode = mode
+		if !s.Seeking {
+			s.Seeking = true
+			s.emit(UpdateSeekStarted)
+			if s.loaded() {
+				s.seek()
+			}
+		}
+		return nil
+	})
+}
+
+func (p *Player) SeekTo(ctx context.Context, v time.Duration, mode SeekMode) error {
+	return p.seek(ctx, v, false, mode)
+}
+
+func (p *Player) SeekBy(ctx context.Context, v time.Duration, mode SeekMode) error {
+	return p.seek(ctx, v, true, mode)
+}
+
+func (p *Player) SetVolume(ctx context.Context, v float64) error {
+	return p.call(ctx, func(s *session) error {
+		if !(v >= 0 && v <= 100) {
+			return badArg()
+		}
+		s.Volume = v
+		s.emit(UpdateSettings)
+		if s.loaded() {
+			s.enqueue(func(ctx context.Context) error { return s.backend.SetVolume(ctx, v) }, s.warn)
+		}
+		return nil
+	})
+}
+
+func (p *Player) SetMuted(ctx context.Context, v bool) error {
+	return p.call(ctx, func(s *session) error {
+		s.Muted = v
+		s.emit(UpdateSettings)
+		if s.loaded() {
+			s.enqueue(func(ctx context.Context) error { return s.backend.SetMuted(ctx, v) }, s.warn)
+		}
+		return nil
+	})
+}
+
+func (p *Player) SetSpeed(ctx context.Context, v float64) error {
+	return p.call(ctx, func(s *session) error {
+		if !(v > 0) || math.IsInf(v, 0) {
+			return badArg()
+		}
+		s.Speed = v
+		s.emit(UpdateSettings)
+		if s.loaded() {
+			s.enqueue(func(ctx context.Context) error { return s.backend.SetSpeed(ctx, v) }, s.warn)
+		}
+		return nil
+	})
+}
+
+// engine waits for a result without tying up the session loop.
+func engine[T any](ctx context.Context, p *Player, fn func(context.Context, Backend) (T, error)) (T, error) {
+	var zero, value T
+	done := make(chan error, 1)
+	err := p.call(ctx, func(s *session) error {
+		if !s.loaded() {
+			return invalid()
+		}
+		item := s.itemCtx
+		s.queue = append(s.queue, job{item, func(c context.Context) error {
+			c, cancel := context.WithCancel(c)
+			defer cancel()
+			stop := context.AfterFunc(ctx, cancel)
+			defer stop()
+			if ctx.Err() != nil {
+				return domain.E(domain.CodeCanceled, "player", ctx.Err())
+			}
+			var err error
+			value, err = fn(c, s.backend)
+			return err
+		}, func(err error) {
+			if item.Err() != nil {
+				err = invalid()
+			}
+			done <- err
+		}})
+		return nil
+	})
+	if err != nil {
+		return zero, err
+	}
+	select {
+	case err := <-done:
+		return value, err
+	case <-p.quit:
+		return zero, domain.E(domain.CodeClosed, "player", nil)
+	case <-ctx.Done():
+		return zero, domain.E(domain.CodeCanceled, "player", ctx.Err())
+	}
+}
+
+func (p *Player) Tracks(ctx context.Context) ([]Track, error) {
+	return engine(ctx, p, func(c context.Context, b Backend) ([]Track, error) { return b.Tracks(c) })
+}
+
+func (p *Player) Stats(ctx context.Context) (Stats, error) {
+	return engine(ctx, p, func(c context.Context, b Backend) (Stats, error) { return b.Stats(c) })
+}
+
+func (p *Player) control(ctx context.Context, f func(context.Context, Backend) error) error {
+	_, err := engine(ctx, p, func(c context.Context, b Backend) (struct{}, error) { return struct{}{}, f(c, b) })
+	return err
+}
+
+func (p *Player) SelectTrack(ctx context.Context, k TrackKind, id TrackID) error {
+	return p.control(ctx, func(c context.Context, b Backend) error { return b.SelectTrack(c, k, id) })
+}
+
+func (p *Player) AddSubtitle(ctx context.Context, path, title, lang string, selected bool) error {
+	return p.control(ctx, func(c context.Context, b Backend) error { return b.AddSubtitle(c, path, title, lang, selected) })
+}
+
+func (p *Player) SetSubtitleDelay(ctx context.Context, v time.Duration) error {
+	return p.control(ctx, func(c context.Context, b Backend) error { return b.SetSubtitleDelay(c, v) })
+}
