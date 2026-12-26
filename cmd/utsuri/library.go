@@ -64,6 +64,7 @@ func catalog() map[string][2]string {
 		"skipped":             {"Skipped", "已跳过"},
 		"ok":                  {"Passed", "通过"},
 		"test":                {"Playback test", "播放自检"},
+		"softwareClip":        {"software for the test clip (normal; real files decide per codec)", "自检片段使用软件解码（正常，实际播放按编码决定）"},
 		"hardware":            {"Hardware decoding", "硬件解码"},
 		"database":            {"Database", "数据库"},
 		"schema":              {"Schema", "架构版本"},

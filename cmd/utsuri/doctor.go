@@ -56,6 +56,10 @@ func (c *cli) doctor(ctx context.Context) error {
 				test += " (" + err.Error() + ")"
 			} else {
 				hardware, engineErr = selfTest(check, path)
+				if hardware == "software" {
+					// Expected: the synthetic clip uses a codec few GPUs decode.
+					hardware = c.msg("softwareClip")
+				}
 				test = c.msg("ok")
 				if engineErr != nil {
 					test = engineErr.Error()
@@ -128,7 +132,7 @@ func selfTest(ctx context.Context, path string) (hardware string, err error) {
 				loaded = true
 				if stats, e := p.Stats(ctx); e == nil {
 					hardware = stats.HardwareDecoder
-					if hardware == "" {
+					if hardware == "" || hardware == "no" {
 						hardware = "software"
 					}
 				}
