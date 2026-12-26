@@ -38,18 +38,28 @@ func openDB(t *testing.T, path string) *Store {
 	return s
 }
 
+func byName(parse func(string, []string) parser.Result) func([]string, []string) []parser.Result {
+	return func(names, dirs []string) []parser.Result {
+		results := make([]parser.Result, len(names))
+		for i, name := range names {
+			results[i] = parse(name, dirs)
+		}
+		return results
+	}
+}
+
 func fixture(t *testing.T) (*Store, domain.LibraryRoot, *library.Scanner) {
 	t.Helper()
 	s := openDB(t, filepath.Join(t.TempDir(), "test #?.db"))
 	r, err := s.AddRoot(t.Context(), t.TempDir(), time.Now())
 	check(t, err)
-	return s, r, &library.Scanner{Store: s, Parse: func(name string, dirs []string) parser.Result {
+	return s, r, &library.Scanner{Store: s, Parse: byName(func(name string, dirs []string) parser.Result {
 		n, _ := strconv.Atoi(strings.TrimSuffix(name, filepath.Ext(name)))
 		if n == 0 {
 			return parser.Result{}
 		}
 		return parser.Result{Title: "Show!", Confidence: parser.MinConfidence, Episodes: []float64{float64(n)}}
-	}}
+	})}
 }
 
 func put(t *testing.T, r domain.LibraryRoot, name, content string) string {

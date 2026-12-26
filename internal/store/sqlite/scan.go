@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -41,7 +42,22 @@ func (s *Store) AddRoot(ctx context.Context, path string, at time.Time) (domain.
 	if err != nil {
 		return domain.LibraryRoot{}, fail(err)
 	}
-	v, err := readRoot(s.db.QueryRowContext(ctx, "INSERT INTO library_roots(path,added_at) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET path=excluded.path RETURNING "+rootCols, abs, at.UnixMilli()))
+	v, err := readRoot(s.db.QueryRowContext(ctx, "SELECT "+rootCols+" FROM library_roots WHERE path=?", abs))
+	if !errors.Is(err, sql.ErrNoRows) {
+		return v, fail(err)
+	}
+	st, err := os.Stat(abs)
+	if err != nil {
+		code := domain.CodeUnavailable
+		if os.IsNotExist(err) {
+			code = domain.CodeNotFound
+		}
+		return v, domain.E(code, "stat library root", err)
+	}
+	if !st.IsDir() {
+		return v, domain.E(domain.CodeInvalidArgument, "library root is not a directory", nil)
+	}
+	v, err = readRoot(s.db.QueryRowContext(ctx, "INSERT INTO library_roots(path,added_at) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET path=excluded.path RETURNING "+rootCols, abs, at.UnixMilli()))
 	return v, fail(err)
 }
 
@@ -87,7 +103,7 @@ func (s *Store) BeginScan(ctx context.Context, id domain.RootID) (domain.Library
 		return root, nil, nil, err
 	}
 	known := map[string]library.Known{}
-	rows, err := s.db.QueryContext(ctx, `SELECT s.id,s.asset_id,s.rel_path,s.size,s.mod_time,s.available,a.hash,json_extract(a.info_json,'$.ProbedAt') IS NOT NULL
+	rows, err := s.db.QueryContext(ctx, `SELECT s.id,s.asset_id,s.rel_path,s.size,s.mod_time,s.available,a.hash,a.match,json_extract(a.info_json,'$.ProbedAt') IS NOT NULL
  FROM sources s JOIN assets a ON a.id=s.asset_id WHERE s.root_id=?`, id)
 	if err != nil {
 		release()
@@ -99,7 +115,7 @@ func (s *Store) BeginScan(ctx context.Context, id domain.RootID) (domain.Library
 		var mod int64
 		v := &k.Source
 		v.RootID = id
-		if err = rows.Scan(&v.ID, &v.AssetID, &v.RelPath, &v.Size, &mod, &v.Available, &k.Hash, &k.Probed); err != nil {
+		if err = rows.Scan(&v.ID, &v.AssetID, &v.RelPath, &v.Size, &mod, &v.Available, &k.Hash, &k.Match, &k.Probed); err != nil {
 			release()
 			return root, nil, nil, fail(err)
 		}
@@ -135,10 +151,10 @@ func (s *Store) SaveFiles(ctx context.Context, id domain.RootID, files []library
 	return s.write(ctx, func(tx *sql.Tx) error {
 		now := time.Now().UnixMilli()
 		// Matching is stable within this write transaction unless we add an alias.
-		matches := map[string]domain.SeriesID{}
+		matches := map[string][]candidate{}
 		for _, f := range files {
 			src := f.Source
-			if f.Unchanged && f.Info.ProbedAt == nil && f.Cover == "" {
+			if f.Unchanged && f.Parsed.Confidence < parser.MinConfidence && f.Info.ProbedAt == nil && f.Cover == "" {
 				if err := change(ctx, tx, "UPDATE sources SET available=1,last_seen=? WHERE id=? AND root_id=? AND asset_id=? AND rel_path=? AND mod_time=?", now, src.ID, id, src.AssetID, src.RelPath, src.ModTime.UnixNano()); err != nil {
 					return err
 				}
@@ -147,8 +163,7 @@ func (s *Store) SaveFiles(ctx context.Context, id domain.RootID, files []library
 			name := filepath.Base(src.RelPath)
 			var aid domain.AssetID
 			var state domain.MatchState
-			var renamed bool
-			err := tx.QueryRowContext(ctx, "SELECT id,match,NOT EXISTS(SELECT 1 FROM sources WHERE root_id=? AND rel_path=? AND asset_id=assets.id) FROM assets WHERE size=? AND hash=?", id, src.RelPath, src.Size, f.Hash).Scan(&aid, &state, &renamed)
+			err := tx.QueryRowContext(ctx, "SELECT id,match FROM assets WHERE size=? AND hash=?", src.Size, f.Hash).Scan(&aid, &state)
 			fresh := errors.Is(err, sql.ErrNoRows)
 			if fresh {
 				release, err := json.Marshal(f.Parsed.Release)
@@ -171,7 +186,7 @@ func (s *Store) SaveFiles(ctx context.Context, id domain.RootID, files []library
 					return err
 				}
 			}
-			if fresh || state == domain.MatchPending && !f.Unchanged && renamed {
+			if fresh || state == domain.MatchPending {
 				if err = s.match(ctx, tx, aid, f, now, matches); err != nil {
 					return err
 				}
@@ -191,7 +206,36 @@ func (s *Store) SaveFiles(ctx context.Context, id domain.RootID, files []library
 	})
 }
 
-func (s *Store) match(ctx context.Context, tx *sql.Tx, aid domain.AssetID, f library.File, now int64, matches map[string]domain.SeriesID) error {
+type candidate struct {
+	id   domain.SeriesID
+	year int
+}
+
+// Unknown years are compatible but never override an exact year or acquire
+// a year from a file. An undated file cannot disambiguate remakes.
+func chooseSeries(options []candidate, year int) (domain.SeriesID, bool) {
+	var id domain.SeriesID
+	best, count := 0, 0
+	for _, c := range options {
+		rank := 1
+		if year != 0 && c.year != 0 {
+			if c.year != year {
+				continue
+			}
+			rank = 2
+		}
+		if rank > best {
+			best, count = rank, 0
+		}
+		if rank == best {
+			id = c.id
+			count++
+		}
+	}
+	return id, count > 1
+}
+
+func (s *Store) match(ctx context.Context, tx *sql.Tx, aid domain.AssetID, f library.File, now int64, matches map[string][]candidate) error {
 	p := f.Parsed
 	title := strings.TrimSpace(p.Title)
 	key := s.key(title)
@@ -200,6 +244,10 @@ func (s *Store) match(ctx context.Context, tx *sql.Tx, aid domain.AssetID, f lib
 	}
 	if p.Kind == "" {
 		p.Kind = domain.EpisodeRegular
+	}
+	// The year beside a later season dates that season, not the series.
+	if p.Season != nil && *p.Season > 1 {
+		p.Year = 0
 	}
 	kind := domain.SeriesTV
 	if p.Kind == domain.EpisodeMovie {
@@ -211,21 +259,30 @@ func (s *Store) match(ctx context.Context, tx *sql.Tx, aid domain.AssetID, f lib
 	if len(p.Episodes) == 0 && p.Kind != domain.EpisodeSpecial {
 		return nil
 	}
-	sid, found := matches[key]
+	options, found := matches[key]
 	var err error
 	if !found {
-		var n int
-		err = tx.QueryRowContext(ctx, `SELECT count(*),coalesce(min(id),0) FROM (SELECT id FROM series WHERE match_key=? UNION SELECT series_id FROM series_aliases WHERE match_key=?)`, key, key).Scan(&n, &sid)
-		if err != nil || n > 1 {
+		options, err = collect(ctx, tx, func(r row) (candidate, error) {
+			var c candidate
+			err := r.Scan(&c.id, &c.year)
+			return c, err
+		}, `SELECT id,year FROM series WHERE match_key=? UNION
+ SELECT s.id,s.year FROM series_aliases a JOIN series s ON s.id=a.series_id WHERE a.match_key=?`, key, key)
+		if err != nil {
 			return err
 		}
-		if n == 0 {
-			err = tx.QueryRowContext(ctx, `INSERT INTO series(title,match_key,kind,year,cover_path,created_at,updated_at) VALUES(?,?,?,?,?,?,?) RETURNING id`, title, key, kind, p.Year, f.Cover, now, now).Scan(&sid)
-			if err != nil {
-				return err
-			}
+		matches[key] = options
+	}
+	sid, ambiguous := chooseSeries(options, p.Year)
+	if ambiguous {
+		return nil
+	}
+	if sid == 0 {
+		err = tx.QueryRowContext(ctx, `INSERT INTO series(title,match_key,kind,year,cover_path,created_at,updated_at) VALUES(?,?,?,?,?,?,?) RETURNING id`, title, key, kind, p.Year, f.Cover, now, now).Scan(&sid)
+		if err != nil {
+			return err
 		}
-		matches[key] = sid
+		matches[key] = append(options, candidate{sid, p.Year})
 	}
 	if f.Cover != "" {
 		if _, err = tx.ExecContext(ctx, "UPDATE series SET cover_path=?,updated_at=? WHERE id=? AND origin='auto' AND cover_path=''", f.Cover, now, sid); err != nil {
