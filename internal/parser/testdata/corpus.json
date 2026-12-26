@@ -1,0 +1,1764 @@
+[
+  {
+    "name": "[SubsPlease] Sousou no Frieren - 01 (1080p) [7F3A9C12].mkv",
+    "dirs": [],
+    "note": "Standard English/romaji weekly fansub with CRC32 hash",
+    "expect": {
+      "title": "Sousou no Frieren",
+      "kind": "regular",
+      "episodes": [1],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[Erai-raws] Kusuriya no Hitorigoto - 12 [1080p][Multiple Subtitle][8A2B4C6D].mkv",
+    "dirs": [],
+    "note": "Multi-sub release tag without specific language list",
+    "expect": {
+      "title": "Kusuriya no Hitorigoto",
+      "kind": "regular",
+      "episodes": [12],
+      "group": "Erai-raws",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[VCB-Studio] Violet Evergarden [04][Ma10p_1080p][x265_flac].mkv",
+    "dirs": [],
+    "note": "VCB-Studio BD release with bracketed episode, Ma10p 10-bit and x265",
+    "expect": {
+      "title": "Violet Evergarden",
+      "kind": "regular",
+      "episodes": [4],
+      "group": "VCB-Studio",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[Ohys-Raws] Bocchi the Rock! - 08 (AT-X 1280x720 x264 AAC).mp4",
+    "dirs": [],
+    "note": "Japanese TV raw with broadcast station and 1280x720 dimensions",
+    "expect": {
+      "title": "Bocchi the Rock!",
+      "kind": "regular",
+      "episodes": [8],
+      "group": "Ohys-Raws",
+      "resolution": "720p",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "[Snow-Raws] Kimetsu no Yaiba - 19 (BD 1920x1080 HEVC-YUV420P10 FLAC).mkv",
+    "dirs": [],
+    "note": "Snow-Raws BD raw with 1920x1080 resolution and YUV420P10 10-bit indicator",
+    "expect": {
+      "title": "Kimetsu no Yaiba",
+      "kind": "regular",
+      "episodes": [19],
+      "group": "Snow-Raws",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[EMBER] Vinland Saga - 14 [1080p][AV1 10-bit].mkv",
+    "dirs": [],
+    "note": "AV1 10-bit modern mini-encode",
+    "expect": {
+      "title": "Vinland Saga",
+      "kind": "regular",
+      "episodes": [14],
+      "group": "EMBER",
+      "resolution": "1080p",
+      "video_codec": "av1",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[Judas] Cowboy Bebop - 11 [DVDRip 480p x264 8bit].mkv",
+    "dirs": [],
+    "note": "SD 480p 8-bit DVDRip release",
+    "expect": {
+      "title": "Cowboy Bebop",
+      "kind": "regular",
+      "episodes": [11],
+      "group": "Judas",
+      "resolution": "480p",
+      "source": "DVDRip",
+      "video_codec": "h264",
+      "bit_depth": 8,
+      "confident": true
+    }
+  },
+  {
+    "name": "[ReinForce] Ping Pong The Animation - 06 (BDRip 1920x1080 x264 Hi10P FLAC).mkv",
+    "dirs": [],
+    "note": "BDRip with Hi10P 10-bit H.264 profile tag",
+    "expect": {
+      "title": "Ping Pong The Animation",
+      "kind": "regular",
+      "episodes": [6],
+      "group": "ReinForce",
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "h264",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[Raws-Maji] Gintama - 201 [TVRip 720p H.264 AAC].mp4",
+    "dirs": [],
+    "note": "TVRip source with dotted H.264 codec and 3-digit absolute episode",
+    "expect": {
+      "title": "Gintama",
+      "season": null,
+      "kind": "regular",
+      "episodes": [201],
+      "group": "Raws-Maji",
+      "resolution": "720p",
+      "source": "TVRip",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] Fate Stay Night UBW - 00 (1080p) [B4C5D6E7].mkv",
+    "dirs": [],
+    "note": "Episode 00 prologue must parse as episode 0 rather than unknown",
+    "expect": {
+      "title": "Fate Stay Night UBW",
+      "kind": "regular",
+      "episodes": [0],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[LoliHouse] 葬送的芙莉莲 - 07 [WebRip 1080p HEVC-10bit AAC][简繁内封字幕].mkv",
+    "dirs": [],
+    "note": "Simplified Chinese fansub with WebRip, HEVC-10bit and dual Chinese softsubs",
+    "expect": {
+      "title": "葬送的芙莉莲",
+      "kind": "regular",
+      "episodes": [7],
+      "group": "LoliHouse",
+      "resolution": "1080p",
+      "source": "WebRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "subtitle_langs": ["zh-Hans", "zh-Hant"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[ANi] 葬送的芙莉莲 _ Sousou no Frieren - 14 [1080P][Baha][WEB-DL][AAC AVC][CHT].mp4",
+    "dirs": [],
+    "note": "ANi bilingual title with underscore separator, AVC codec, WEB-DL and CHT",
+    "expect": {
+      "title": [
+        "葬送的芙莉莲",
+        "Sousou no Frieren",
+        "葬送的芙莉莲 _ Sousou no Frieren"
+      ],
+      "kind": "regular",
+      "episodes": [14],
+      "group": "ANi",
+      "resolution": "1080p",
+      "source": "WEB-DL",
+      "video_codec": "h264",
+      "subtitle_langs": ["zh-Hant"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[喵萌奶茶屋][孤独摇滚！][Bocchi the Rock!][08][1080p][简日双语].mp4",
+    "dirs": [],
+    "note": "Bracket-delimited Chinese/English bilingual release with zh-Hans and ja subs",
+    "expect": {
+      "title": [
+        "孤独摇滚！",
+        "Bocchi the Rock!",
+        "孤独摇滚！ / Bocchi the Rock!"
+      ],
+      "kind": "regular",
+      "episodes": [8],
+      "group": "喵萌奶茶屋",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hans", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[桜都字幕组] 药屋少女的呢喃 ｜ Kusuriya no Hitorigoto - 09 [1080p][繁日双语].mkv",
+    "dirs": [],
+    "note": "Bilingual title separated by full-width pipe with zh-Hant and ja subs",
+    "expect": {
+      "title": [
+        "药屋少女的呢喃",
+        "Kusuriya no Hitorigoto",
+        "药屋少女的呢喃 ｜ Kusuriya no Hitorigoto",
+        "药屋少女的呢喃 | Kusuriya no Hitorigoto"
+      ],
+      "kind": "regular",
+      "episodes": [9],
+      "group": "桜都字幕组",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hant", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[幻樱字幕组] 进击的巨人 第05话 [1080P][GB][MP4].mp4",
+    "dirs": [],
+    "note": "Simplified Chinese 第NN话 episode format and GB subtitle tag",
+    "expect": {
+      "title": "进击的巨人",
+      "kind": "regular",
+      "episodes": [5],
+      "group": "幻樱字幕组",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hans"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[动漫国字幕组] 刀剑神域 第12話 [720P][BIG5][MP4].mp4",
+    "dirs": [],
+    "note": "Traditional Chinese 第NN話 episode format and BIG5 subtitle tag",
+    "expect": {
+      "title": "刀剑神域",
+      "kind": "regular",
+      "episodes": [12],
+      "group": "动漫国字幕组",
+      "resolution": "720p",
+      "subtitle_langs": ["zh-Hant"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[北宇治字幕组] 吹响！上低音号 ／ Hibike! Euphonium [03][WebRip][HEVC_AAC][简繁日内封].mkv",
+    "dirs": [],
+    "note": "Full-width slash bilingual title with trilingual zh-Hans/zh-Hant/ja subs",
+    "expect": {
+      "title": [
+        "吹响！上低音号",
+        "Hibike! Euphonium",
+        "吹响！上低音号 ／ Hibike! Euphonium",
+        "吹响！上低音号 / Hibike! Euphonium"
+      ],
+      "kind": "regular",
+      "episodes": [3],
+      "group": "北宇治字幕组",
+      "source": "WebRip",
+      "video_codec": "hevc",
+      "subtitle_langs": ["zh-Hans", "zh-Hant", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[诸神字幕组] 命运石之门 [06][BDRip][1080P][JPSC].mkv",
+    "dirs": [],
+    "note": "Chinese fansub JPSC subtitle shorthand for Japanese and Simplified Chinese",
+    "expect": {
+      "title": "命运石之门",
+      "kind": "regular",
+      "episodes": [6],
+      "group": "诸神字幕组",
+      "resolution": "1080p",
+      "source": "BDRip",
+      "subtitle_langs": ["zh-Hans", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[织梦字幕组] 间谍过家家 第04集 [1080p][简体].mp4",
+    "dirs": [],
+    "note": "Chinese 第NN集 episode marker and 简体 subtitle tag",
+    "expect": {
+      "title": "间谍过家家",
+      "kind": "regular",
+      "episodes": [4],
+      "group": "织梦字幕组",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hans"],
+      "confident": true
+    }
+  },
+  {
+    "name": "【悠哈璃羽字幕社】辉夜大小姐想让我告白［08］［1080p］［繁中］.mp4",
+    "dirs": [],
+    "note": "CJK lenticular brackets for group and full-width brackets for episode and tags",
+    "expect": {
+      "title": "辉夜大小姐想让我告白",
+      "kind": "regular",
+      "episodes": [8],
+      "group": "悠哈璃羽字幕社",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hant"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[Leopard-Raws] 響け！ユーフォニアム - 01 RAW (TOKYO MX 1280x720 x264 AAC).mp4",
+    "dirs": [],
+    "note": "Japanese kanji and katakana title with RAW marker and TV broadcast metadata",
+    "expect": {
+      "title": "響け！ユーフォニアム",
+      "kind": "regular",
+      "episodes": [1],
+      "group": "Leopard-Raws",
+      "resolution": "720p",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "新世紀エヴァンゲリオン 第05話 「レイ、心のむこうに」 [BDRip 1920x1080 x264][日文字幕].mkv",
+    "dirs": [],
+    "note": "Japanese title with corner-bracket episode title and solo Japanese subtitles",
+    "expect": {
+      "title": "新世紀エヴァンゲリオン",
+      "kind": "regular",
+      "episodes": [5],
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "h264",
+      "subtitle_langs": ["ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "ヴァイオレット・エヴァーガーデン - 10 [BDRip 1080p HEVC 10bit].mkv",
+    "dirs": [],
+    "note": "Pure katakana title with middle dots and no release group",
+    "expect": {
+      "title": "ヴァイオレット・エヴァーガーデン",
+      "kind": "regular",
+      "episodes": [10],
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[Raw] 進撃の巨人 第12話 (2013.06.23) [720p].mp4",
+    "dirs": [],
+    "note": "Japanese TV raw with broadcast date that must not be mistaken for an episode",
+    "expect": {
+      "title": "進撃の巨人",
+      "kind": "regular",
+      "episodes": [12],
+      "resolution": "720p",
+      "confident": true
+    }
+  },
+  {
+    "name": "ぼっち・ざ・ろっく！ 第12話(終) [WEB-DL 1080p].mkv",
+    "dirs": [],
+    "note": "Japanese final episode suffix (終) attached directly to episode number",
+    "expect": {
+      "title": "ぼっち・ざ・ろっく！",
+      "kind": "regular",
+      "episodes": [12],
+      "resolution": "1080p",
+      "source": "WEB-DL",
+      "confident": true
+    }
+  },
+  {
+    "name": "風の谷のナウシカ (1984) [劇場版][BDRemux 1080p H264].mkv",
+    "dirs": [],
+    "note": "Japanese movie with 劇場版 marker, release year and BDRemux source",
+    "expect": {
+      "title": "風の谷のナウシカ",
+      "season": null,
+      "kind": "movie",
+      "episodes": [],
+      "year": 1984,
+      "resolution": "1080p",
+      "source": "BDRemux",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "[澄空学园&华盟字幕社] 命运石之门 - 22 [BDRip 1080p x264 10bit][CHS].mkv",
+    "dirs": [],
+    "note": "Chinese joint fansub group joined with ampersand",
+    "expect": {
+      "title": "命运石之门",
+      "kind": "regular",
+      "episodes": [22],
+      "group": "澄空学园&华盟字幕社",
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "h264",
+      "bit_depth": 10,
+      "subtitle_langs": ["zh-Hans"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[Nekomoe kissaten&LoliHouse] Sousou no Frieren - 28 [WebRip 1080p HEVC-10bit AAC][简繁日内封].mkv",
+    "dirs": [],
+    "note": "Joint group containing spaces in first group name",
+    "expect": {
+      "title": "Sousou no Frieren",
+      "kind": "regular",
+      "episodes": [28],
+      "group": "Nekomoe kissaten&LoliHouse",
+      "resolution": "1080p",
+      "source": "WebRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "subtitle_langs": ["zh-Hans", "zh-Hant", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[千夏字幕组&VCB-Studio] 轻音少女 [12][Ma10p_1080p][x265_flac].mkv",
+    "dirs": [],
+    "note": "Mixed Chinese fansub and English BD ripper joint group",
+    "expect": {
+      "title": "轻音少女",
+      "kind": "regular",
+      "episodes": [12],
+      "group": "千夏字幕组&VCB-Studio",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[桜都字幕组+喵萌奶茶屋] 败犬女主太多了！ - 02 [1080p][简日双语].mp4",
+    "dirs": [],
+    "note": "Joint group separated with plus sign",
+    "expect": {
+      "title": "败犬女主太多了！",
+      "kind": "regular",
+      "episodes": [2],
+      "group": "桜都字幕组+喵萌奶茶屋",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hans", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "Demon Slayer - S02E07 - Transformation [WEB-DL 1080p H264].mkv",
+    "dirs": [],
+    "note": "Emby/Jellyfin standard SxxExx with episode title",
+    "expect": {
+      "title": "Demon Slayer",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [7],
+      "resolution": "1080p",
+      "source": "WEB-DL",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "vinland.saga.s02e14.1080p.web-dl.x265.mkv",
+    "dirs": [],
+    "note": "All-lowercase dot-separated scene style with s02e14",
+    "expect": {
+      "title": ["Vinland Saga", "vinland saga"],
+      "season": 2,
+      "kind": "regular",
+      "episodes": [14],
+      "resolution": "1080p",
+      "source": "WEB-DL",
+      "video_codec": "hevc",
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] Mushoku Tensei - 2nd Season - 04 (1080p) [1A2B3C4D].mkv",
+    "dirs": [],
+    "note": "English ordinal 2nd Season form",
+    "expect": {
+      "title": "Mushoku Tensei",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [4],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[LoliHouse] Jujutsu Kaisen S2 - 09 [WebRip 1080p HEVC-10bit AAC].mkv",
+    "dirs": [],
+    "note": "Compact S2 season tag separated from episode by dash",
+    "expect": {
+      "title": "Jujutsu Kaisen",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [9],
+      "group": "LoliHouse",
+      "resolution": "1080p",
+      "source": "WebRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[喵萌奶茶屋] 鬼灭之刃 第二季 - 06 [1080p][简繁内封].mkv",
+    "dirs": [],
+    "note": "Chinese numeral season marker 第二季",
+    "expect": {
+      "title": "鬼灭之刃",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [6],
+      "group": "喵萌奶茶屋",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hans", "zh-Hant"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[桜都字幕组] 辉夜大小姐想让我告白 第3季 - 05 [1080p][简日双语].mkv",
+    "dirs": [],
+    "note": "Chinese Arabic-numeral season marker 第3季",
+    "expect": {
+      "title": "辉夜大小姐想让我告白",
+      "season": 3,
+      "kind": "regular",
+      "episodes": [5],
+      "group": "桜都字幕组",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hans", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[Ohys-Raws] ゆるキャン△ 第2期 - 08 (AT-X 1280x720 x264 AAC).mp4",
+    "dirs": [],
+    "note": "Japanese season marker 第2期 and triangle symbol in title",
+    "expect": {
+      "title": "ゆるキャン△",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [8],
+      "group": "Ohys-Raws",
+      "resolution": "720p",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "Code.Geass.2x04.720p.BluRay.x264.mkv",
+    "dirs": [],
+    "note": "Classic 2x04 season-by-episode format",
+    "expect": {
+      "title": "Code Geass",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [4],
+      "resolution": "720p",
+      "source": "BluRay",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "Mushoku Tensei Season 2 Part 2 - 13 [WEB-DL 1080p].mkv",
+    "dirs": [],
+    "note": "Season 2 Part 2 keeps season 2 without misreading Part 2 as episode",
+    "expect": {
+      "title": ["Mushoku Tensei", "Mushoku Tensei Part 2"],
+      "season": 2,
+      "kind": "regular",
+      "episodes": [13],
+      "resolution": "1080p",
+      "source": "WEB-DL",
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] One Piece - 1089 (1080p) [C3D4E5F6].mkv",
+    "dirs": [],
+    "note": "Four-digit absolute episode number with no season",
+    "expect": {
+      "title": "One Piece",
+      "season": null,
+      "kind": "regular",
+      "episodes": [1089],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[动漫国字幕组] 火影忍者疾风传 - 375 [720p][CHS].mp4",
+    "dirs": [],
+    "note": "Chinese three-digit absolute episode number with season unknown",
+    "expect": {
+      "title": "火影忍者疾风传",
+      "season": null,
+      "kind": "regular",
+      "episodes": [375],
+      "group": "动漫国字幕组",
+      "resolution": "720p",
+      "subtitle_langs": ["zh-Hans"],
+      "confident": true
+    }
+  },
+  {
+    "name": "Attack on Titan - S02E01 (026) [BluRay 1080p x264].mkv",
+    "dirs": [],
+    "note": "Season episode paired with parenthesized absolute number",
+    "expect": {
+      "title": "Attack on Titan",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [1],
+      "absolute": [26],
+      "resolution": "1080p",
+      "source": "BluRay",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "My Hero Academia - S03E05 - 043 [WEB-DL 1080p HEVC].mkv",
+    "dirs": [],
+    "note": "Season episode paired with dash-separated absolute number",
+    "expect": {
+      "title": "My Hero Academia",
+      "season": 3,
+      "kind": "regular",
+      "episodes": [5],
+      "absolute": [43],
+      "resolution": "1080p",
+      "source": "WEB-DL",
+      "video_codec": "hevc",
+      "confident": true
+    }
+  },
+  {
+    "name": "Haikyuu!! - S02E01 [#26] [BDRip 1080p x265 10bit].mkv",
+    "dirs": [],
+    "note": "Season episode paired with bracketed hash absolute number",
+    "expect": {
+      "title": "Haikyuu!!",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [1],
+      "absolute": [26],
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] Solo Leveling - 07.5 (1080p) [5566AABB].mkv",
+    "dirs": [],
+    "note": "Standard decimal recap episode number",
+    "expect": {
+      "title": "Solo Leveling",
+      "kind": "regular",
+      "episodes": [7.5],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "Kaguya-sama Love is War - S02E05.5 [1080p].mkv",
+    "dirs": [],
+    "note": "Decimal episode inside SxxExx notation",
+    "expect": {
+      "title": "Kaguya-sama Love is War",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [5.5],
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[LoliHouse] 葬送的芙莉莲 第10.5话 [WebRip 1080p].mkv",
+    "dirs": [],
+    "note": "Decimal episode inside Chinese 第NN.5话 format",
+    "expect": {
+      "title": "葬送的芙莉莲",
+      "kind": "regular",
+      "episodes": [10.5],
+      "group": "LoliHouse",
+      "resolution": "1080p",
+      "source": "WebRip",
+      "confident": true
+    }
+  },
+  {
+    "name": "[VCB-Studio] Violet Evergarden [SP01][Ma10p_1080p][x265_flac].mkv",
+    "dirs": [],
+    "note": "Numbered SP01 special episode",
+    "expect": {
+      "title": "Violet Evergarden",
+      "kind": "special",
+      "episodes": [1],
+      "group": "VCB-Studio",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[LoliHouse] 紫罗兰永恒花园 特别篇 [BDRip 1080p HEVC-10bit][简繁内封].mkv",
+    "dirs": [],
+    "note": "Unnumbered Chinese 特别篇 special",
+    "expect": {
+      "title": "紫罗兰永恒花园",
+      "kind": "special",
+      "episodes": [],
+      "group": "LoliHouse",
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "subtitle_langs": ["zh-Hans", "zh-Hant"]
+    }
+  },
+  {
+    "name": "Fullmetal Alchemist Brotherhood - S00E01 - The Blind Alchemist [BluRay 1080p].mkv",
+    "dirs": [],
+    "note": "Emby/Jellyfin S00E01 special numbering",
+    "expect": {
+      "title": "Fullmetal Alchemist Brotherhood",
+      "kind": "special",
+      "episodes": [1],
+      "resolution": "1080p",
+      "source": "BluRay",
+      "confident": true
+    }
+  },
+  {
+    "name": "[VCB-Studio] Kaguya-sama wa Kokurasetai [OVA01][Ma10p_1080p][x265_flac].mkv",
+    "dirs": [],
+    "note": "Numbered OVA01 extra",
+    "expect": {
+      "title": "Kaguya-sama wa Kokurasetai",
+      "kind": "ova",
+      "episodes": [1],
+      "group": "VCB-Studio",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[LoliHouse] 进击的巨人 [OAD 02][BDRip 1080p HEVC-10bit].mkv",
+    "dirs": [],
+    "note": "Numbered OAD with space before index",
+    "expect": {
+      "title": "进击的巨人",
+      "kind": "oad",
+      "episodes": [2],
+      "group": "LoliHouse",
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[VCB-Studio] Hibike! Euphonium [NCOP01][Ma10p_1080p][x265_flac].mkv",
+    "dirs": [],
+    "note": "Numbered creditless opening NCOP01",
+    "expect": {
+      "title": "Hibike! Euphonium",
+      "kind": "ncop",
+      "episodes": [1],
+      "group": "VCB-Studio",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[Snow-Raws] Sousou no Frieren NCOP (BD 1920x1080 HEVC FLAC).mkv",
+    "dirs": [],
+    "note": "Unnumbered creditless opening NCOP",
+    "expect": {
+      "title": "Sousou no Frieren",
+      "kind": "ncop",
+      "episodes": [],
+      "group": "Snow-Raws",
+      "resolution": "1080p",
+      "video_codec": "hevc"
+    }
+  },
+  {
+    "name": "[VCB-Studio] Bocchi the Rock! [NCED02][Ma10p_1080p][x265_flac].mkv",
+    "dirs": [],
+    "note": "Numbered creditless ending NCED02",
+    "expect": {
+      "title": "Bocchi the Rock!",
+      "kind": "nced",
+      "episodes": [2],
+      "group": "VCB-Studio",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[VCB-Studio] Clannad [PV01][Ma10p_1080p][x265_flac].mkv",
+    "dirs": [],
+    "note": "Promotional video PV01 classified as other extra",
+    "expect": {
+      "title": "Clannad",
+      "kind": "other",
+      "group": "VCB-Studio",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10
+    }
+  },
+  {
+    "name": "[Snow-Raws] Kimetsu no Yaiba CM01 (BD 1920x1080 x264).mkv",
+    "dirs": [],
+    "note": "TV commercial CM01 classified as other extra",
+    "expect": {
+      "title": "Kimetsu no Yaiba",
+      "kind": "other",
+      "group": "Snow-Raws",
+      "resolution": "1080p",
+      "video_codec": "h264"
+    }
+  },
+  {
+    "name": "[VCB-Studio] Steins;Gate [Menu01][Ma10p_1080p][x265_flac].mkv",
+    "dirs": [],
+    "note": "Blu-ray disc Menu01 classified as other extra",
+    "expect": {
+      "title": "Steins;Gate",
+      "kind": "other",
+      "group": "VCB-Studio",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10
+    }
+  },
+  {
+    "name": "[VCB-Studio] Violet Evergarden [BD Menu][Ma10p_1080p].mkv",
+    "dirs": ["Violet Evergarden", "SPs"],
+    "note": "BD Menu inside SPs folder stays other rather than special",
+    "expect": {
+      "title": "Violet Evergarden",
+      "kind": "other",
+      "episodes": [],
+      "group": "VCB-Studio",
+      "resolution": "1080p",
+      "bit_depth": 10
+    }
+  },
+  {
+    "name": "Oshi no Ko - S01E01-E02 [WEB-DL 1080p H264].mkv",
+    "dirs": [],
+    "note": "Emby multi-episode S01E01-E02 format",
+    "expect": {
+      "title": "Oshi no Ko",
+      "season": 1,
+      "kind": "regular",
+      "episodes": [1, 2],
+      "resolution": "1080p",
+      "source": "WEB-DL",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "ReZero.S02E01E02.1080p.WEB-DL.H264.mkv",
+    "dirs": [],
+    "note": "Compact multi-episode S02E01E02 without dash",
+    "expect": {
+      "title": "ReZero",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [1, 2],
+      "resolution": "1080p",
+      "source": "WEB-DL",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "[LoliHouse] 葬送的芙莉莲 - 01-03 [WebRip 1080p HEVC-10bit].mkv",
+    "dirs": [],
+    "note": "Three-episode range 01-03 expanding to ascending episode list",
+    "expect": {
+      "title": "葬送的芙莉莲",
+      "kind": "regular",
+      "episodes": [1, 2, 3],
+      "group": "LoliHouse",
+      "resolution": "1080p",
+      "source": "WebRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[DMG] Fate Stay Night UBW - 00+01 [BDRip 1080p x264 10bit].mkv",
+    "dirs": [],
+    "note": "Plus-joined double episode starting from episode 0",
+    "expect": {
+      "title": "Fate Stay Night UBW",
+      "kind": "regular",
+      "episodes": [0, 1],
+      "group": "DMG",
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "h264",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[桜都字幕组] 我推的孩子 第01-02话 [1080p][简日双语].mp4",
+    "dirs": [],
+    "note": "Chinese multi-episode range 第01-02话",
+    "expect": {
+      "title": "我推的孩子",
+      "kind": "regular",
+      "episodes": [1, 2],
+      "group": "桜都字幕组",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hans", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] Dungeon Meshi - 04v2 (1080p) [DEADBEEF].mkv",
+    "dirs": [],
+    "note": "Version 2 revision suffix on fansub episode",
+    "expect": {
+      "title": "Dungeon Meshi",
+      "kind": "regular",
+      "episodes": [4],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "version": 2,
+      "confident": true
+    }
+  },
+  {
+    "name": "[LoliHouse] Make Heroine ga Oosugiru! - 07v3 [WebRip 1080p HEVC-10bit][简繁内封].mkv",
+    "dirs": [],
+    "note": "Version 3 revision suffix on Chinese fansub release",
+    "expect": {
+      "title": "Make Heroine ga Oosugiru!",
+      "kind": "regular",
+      "episodes": [7],
+      "group": "LoliHouse",
+      "resolution": "1080p",
+      "source": "WebRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "subtitle_langs": ["zh-Hans", "zh-Hant"],
+      "version": 3,
+      "confident": true
+    }
+  },
+  {
+    "name": "Attack.on.Titan.S04E16v2.1080p.WEB-DL.x264.mkv",
+    "dirs": [],
+    "note": "Version suffix attached to SxxExx notation",
+    "expect": {
+      "title": "Attack on Titan",
+      "season": 4,
+      "kind": "regular",
+      "episodes": [16],
+      "resolution": "1080p",
+      "source": "WEB-DL",
+      "video_codec": "h264",
+      "version": 2,
+      "confident": true
+    }
+  },
+  {
+    "name": "[VCB-Studio] Kimi no Na wa. [Movie][Ma10p_1080p][x265_flac].mkv",
+    "dirs": [],
+    "note": "Explicit Movie tag with trailing period in Japanese romaji title",
+    "expect": {
+      "title": ["Kimi no Na wa.", "Kimi no Na wa"],
+      "season": null,
+      "kind": "movie",
+      "episodes": [],
+      "group": "VCB-Studio",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[LoliHouse] 剧场版 紫罗兰永恒花园 (2020) [BDRip 1080p HEVC-10bit][简繁内封].mkv",
+    "dirs": [],
+    "note": "Chinese 剧场版 movie prefix with year and softsub tags",
+    "expect": {
+      "title": ["紫罗兰永恒花园", "剧场版 紫罗兰永恒花园"],
+      "season": null,
+      "kind": "movie",
+      "episodes": [],
+      "year": 2020,
+      "group": "LoliHouse",
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "subtitle_langs": ["zh-Hans", "zh-Hant"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[桜都字幕组] 铃芽之旅 ／ Suzume no Tojimari (2022) [Movie][BDRemux 2160p HEVC-10bit][简日双语].mkv",
+    "dirs": [],
+    "note": "4K 2160p BDRemux bilingual movie with year",
+    "expect": {
+      "title": [
+        "铃芽之旅",
+        "Suzume no Tojimari",
+        "铃芽之旅 ／ Suzume no Tojimari",
+        "铃芽之旅 / Suzume no Tojimari"
+      ],
+      "season": null,
+      "kind": "movie",
+      "episodes": [],
+      "year": 2022,
+      "group": "桜都字幕组",
+      "resolution": "2160p",
+      "source": "BDRemux",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "subtitle_langs": ["zh-Hans", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "Akira.1988.1080p.BluRay.x264-SPARKS.mkv",
+    "dirs": ["Movies", "Akira (1988)"],
+    "note": "Scene movie naming with trailing hyphen group inside Movies folder",
+    "expect": {
+      "title": "Akira",
+      "season": null,
+      "kind": "movie",
+      "episodes": [],
+      "year": 1988,
+      "group": "SPARKS",
+      "resolution": "1080p",
+      "source": "BluRay",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "Gekijouban Mahou Shoujo Madoka Magica - Hangyaku no Monogatari [BDRip 1080p x264].mkv",
+    "dirs": [],
+    "note": "Romaji Gekijouban movie prefix without year or episode",
+    "expect": {
+      "title": [
+        "Mahou Shoujo Madoka Magica - Hangyaku no Monogatari",
+        "Gekijouban Mahou Shoujo Madoka Magica - Hangyaku no Monogatari",
+        "Mahou Shoujo Madoka Magica"
+      ],
+      "season": null,
+      "kind": "movie",
+      "episodes": [],
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "Detective Conan Movie 26 - Black Iron Submarine (2023) [BDRip 1080p HEVC 10bit].mkv",
+    "dirs": [],
+    "note": "Numbered franchise movie with subtitle and release year",
+    "expect": {
+      "title": [
+        "Detective Conan",
+        "Detective Conan - Black Iron Submarine",
+        "Detective Conan Movie 26 - Black Iron Submarine"
+      ],
+      "season": null,
+      "kind": "movie",
+      "year": 2023,
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] 86 - Eighty Six - 01 (1080p) [7A6B5C4D].mkv",
+    "dirs": [],
+    "note": "Title starting with number 86 must not treat 86 as episode",
+    "expect": {
+      "title": ["86 - Eighty Six", "86"],
+      "season": null,
+      "kind": "regular",
+      "episodes": [1],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[Judas] Mob Psycho 100 - S02E05 [1080p][HEVC x265 10bit].mkv",
+    "dirs": [],
+    "note": "Title ending with three-digit number 100 before S02E05",
+    "expect": {
+      "title": "Mob Psycho 100",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [5],
+      "group": "Judas",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[LoliHouse] Steins;Gate 0 - 08 [BDRip 1080p HEVC-10bit AAC].mkv",
+    "dirs": [],
+    "note": "Title ending in 0 must not become episode 0 or season 0",
+    "expect": {
+      "title": "Steins;Gate 0",
+      "season": null,
+      "kind": "regular",
+      "episodes": [8],
+      "group": "LoliHouse",
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[HorribleSubs] 91 Days - 04 [1080p].mkv",
+    "dirs": [],
+    "note": "Title starting with two-digit number 91",
+    "expect": {
+      "title": "91 Days",
+      "season": null,
+      "kind": "regular",
+      "episodes": [4],
+      "group": "HorribleSubs",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[VCB-Studio] 3-gatsu no Lion [12][Ma10p_1080p][x265_flac].mkv",
+    "dirs": [],
+    "note": "Leading hyphenated digit 3-gatsu must not become season 3",
+    "expect": {
+      "title": "3-gatsu no Lion",
+      "season": null,
+      "kind": "regular",
+      "episodes": [12],
+      "group": "VCB-Studio",
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] Zom 100 - Bucket List of the Dead - 03 (1080p) [11223344].mkv",
+    "dirs": [],
+    "note": "Number 100 inside hyphenated title must not override episode 3",
+    "expect": {
+      "title": ["Zom 100 - Bucket List of the Dead", "Zom 100"],
+      "season": null,
+      "kind": "regular",
+      "episodes": [3],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] Ranma 1-2 (2024) - 06 (1080p) [CAFEBABE].mkv",
+    "dirs": [],
+    "note": "Range-like 1-2 inside title must not become multi-episode [1, 2]",
+    "expect": {
+      "title": ["Ranma 1-2", "Ranma 1/2"],
+      "season": null,
+      "kind": "regular",
+      "episodes": [6],
+      "year": 2024,
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] NieR Automata Ver1.1a - 08.5 (1080p) [9F8E7D6C].mkv",
+    "dirs": [],
+    "note": "Title with Ver1.1a version-like decimal paired with decimal episode 08.5",
+    "expect": {
+      "title": "NieR Automata Ver1.1a",
+      "season": null,
+      "kind": "regular",
+      "episodes": [8.5],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[Kamigami] No.6 - 07 [BDRip 1080p x264].mkv",
+    "dirs": [],
+    "note": "Title No.6 looks like an episode prefix but episode is 7",
+    "expect": {
+      "title": "No.6",
+      "season": null,
+      "kind": "regular",
+      "episodes": [7],
+      "group": "Kamigami",
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] 16bit Sensation - Another Layer - 02 (1080p) [33445566].mkv",
+    "dirs": [],
+    "note": "Leading 16bit in title must not confuse bit depth or episode",
+    "expect": {
+      "title": ["16bit Sensation - Another Layer", "16bit Sensation"],
+      "season": null,
+      "kind": "regular",
+      "episodes": [2],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] 7th Time Loop - 10 (1080p) [44556677].mkv",
+    "dirs": [],
+    "note": "Ordinal 7th in title must not be parsed as season 7",
+    "expect": {
+      "title": "7th Time Loop",
+      "season": null,
+      "kind": "regular",
+      "episodes": [10],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "[喵萌奶茶屋] 2.5次元的诱惑 - 14 [1080p][简日双语].mp4",
+    "dirs": [],
+    "note": "Leading decimal 2.5 in Chinese title must not become episode 2.5",
+    "expect": {
+      "title": "2.5次元的诱惑",
+      "season": null,
+      "kind": "regular",
+      "episodes": [14],
+      "group": "喵萌奶茶屋",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hans", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "[LoliHouse] 东京24区 - 06 [WebRip 1080p HEVC-10bit].mkv",
+    "dirs": [],
+    "note": "Digits 24 embedded inside Chinese title",
+    "expect": {
+      "title": "东京24区",
+      "season": null,
+      "kind": "regular",
+      "episodes": [6],
+      "group": "LoliHouse",
+      "resolution": "1080p",
+      "source": "WebRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "01.mkv",
+    "dirs": ["Sousou no Frieren"],
+    "note": "Numeric-only filename inheriting series title from parent folder",
+    "expect": {
+      "title": "Sousou no Frieren",
+      "kind": "regular",
+      "episodes": [1],
+      "confident": true
+    }
+  },
+  {
+    "name": "12.mp4",
+    "dirs": ["进击的巨人", "Season 3"],
+    "note": "Numeric-only filename inheriting Chinese title and Season 3 from parent folders",
+    "expect": {
+      "title": "进击的巨人",
+      "season": 3,
+      "kind": "regular",
+      "episodes": [12],
+      "confident": true
+    }
+  },
+  {
+    "name": "05.mkv",
+    "dirs": ["Cowboy Bebop (1998)"],
+    "note": "Numeric-only filename inheriting title and release year from folder",
+    "expect": {
+      "title": "Cowboy Bebop",
+      "kind": "regular",
+      "episodes": [5],
+      "year": 1998,
+      "confident": true
+    }
+  },
+  {
+    "name": "07.mkv",
+    "dirs": ["[VCB-Studio] K-On! [Ma10p_1080p]"],
+    "note": "Numeric-only filename under batch folder carrying group and release tags",
+    "expect": {
+      "title": "K-On!",
+      "kind": "regular",
+      "episodes": [7],
+      "confident": true
+    }
+  },
+  {
+    "name": "09.mkv",
+    "dirs": ["86 - Eighty Six"],
+    "note": "Numeric-only filename under folder whose title starts with a number",
+    "expect": {
+      "title": ["86 - Eighty Six", "86"],
+      "kind": "regular",
+      "episodes": [9],
+      "confident": true
+    }
+  },
+  {
+    "name": "08v2.mkv",
+    "dirs": ["Bocchi the Rock!", "Season 01"],
+    "note": "Versioned numeric filename inside Season 01 folder",
+    "expect": {
+      "title": "Bocchi the Rock!",
+      "season": 1,
+      "kind": "regular",
+      "episodes": [8],
+      "version": 2,
+      "confident": true
+    }
+  },
+  {
+    "name": "01.mkv",
+    "dirs": ["Clannad", "SP"],
+    "note": "Numeric-only filename inside SP subfolder denotes special episode",
+    "expect": {
+      "title": "Clannad",
+      "kind": "special",
+      "episodes": [1],
+      "confident": true
+    }
+  },
+  {
+    "name": "04.mp4",
+    "dirs": ["某科学的超电磁炮", "第二季"],
+    "note": "Numeric-only filename inside Chinese season folder 第二季",
+    "expect": {
+      "title": "某科学的超电磁炮",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [4],
+      "confident": true
+    }
+  },
+  {
+    "name": "01.mkv",
+    "dirs": ["Steins;Gate", "OVA"],
+    "note": "Numeric-only filename inside OVA subfolder denotes OVA episode",
+    "expect": {
+      "title": "Steins;Gate",
+      "kind": "ova",
+      "episodes": [1],
+      "confident": true
+    }
+  },
+  {
+    "name": "[SubsPlease] Dandadan - 04 (1080p) [ABCDEF12].mkv",
+    "dirs": ["Anime"],
+    "note": "Generic Anime parent folder must not override file title",
+    "expect": {
+      "title": "Dandadan",
+      "kind": "regular",
+      "episodes": [4],
+      "group": "SubsPlease",
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "Chainsaw Man - 06 [1080p].mkv",
+    "dirs": ["Downloads", "2024", "Summer"],
+    "note": "Nested generic download/date folders ignored and no release group",
+    "expect": {
+      "title": "Chainsaw Man",
+      "kind": "regular",
+      "episodes": [6],
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "葬送的芙莉莲 第15话.mp4",
+    "dirs": ["番剧", "新番", "2024年10月"],
+    "note": "Chinese generic seasonal folders ignored with ungrouped minimal filename",
+    "expect": {
+      "title": "葬送的芙莉莲",
+      "kind": "regular",
+      "episodes": [15],
+      "confident": true
+    }
+  },
+  {
+    "name": "[1080p] Cowboy Bebop - 03 [HEVC 10bit].mkv",
+    "dirs": [],
+    "note": "Leading resolution bracket must not be misidentified as release group",
+    "expect": {
+      "title": "Cowboy Bebop",
+      "kind": "regular",
+      "episodes": [3],
+      "resolution": "1080p",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "confident": true
+    }
+  },
+  {
+    "name": "[BDRip] Toradora! - 19 [1080p x264].mkv",
+    "dirs": [],
+    "note": "Leading source bracket must not be misidentified as release group",
+    "expect": {
+      "title": "Toradora!",
+      "kind": "regular",
+      "episodes": [19],
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "h264",
+      "confident": true
+    }
+  },
+  {
+    "name": "[Coalgirls]_Bakemonogatari_-_05_(1920x1080_Blu-Ray_FLAC)_[12345678].mkv",
+    "dirs": [],
+    "note": "Classic underscore-separated fansub naming with Blu-Ray hyphenated source",
+    "expect": {
+      "title": "Bakemonogatari",
+      "kind": "regular",
+      "episodes": [5],
+      "group": "Coalgirls",
+      "resolution": "1080p",
+      "source": "BluRay",
+      "confident": true
+    }
+  },
+  {
+    "name": "[HorribleSubs] Hunter x Hunter #131 [720p].mkv",
+    "dirs": [],
+    "note": "Hash-prefixed absolute episode number #131",
+    "expect": {
+      "title": "Hunter x Hunter",
+      "season": null,
+      "kind": "regular",
+      "episodes": [131],
+      "group": "HorribleSubs",
+      "resolution": "720p",
+      "confident": true
+    }
+  },
+  {
+    "name": "Vinland.Saga.S02.Ep.09.1080p.WEBRip.AV1.mkv",
+    "dirs": [],
+    "note": "Dot-separated S02.Ep.09 notation with AV1 and WEBRip",
+    "expect": {
+      "title": "Vinland Saga",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [9],
+      "resolution": "1080p",
+      "source": "WebRip",
+      "video_codec": "av1",
+      "confident": true
+    }
+  },
+  {
+    "name": "Mushishi — 06 [BDRip 1080p x265 10bit][EngSub].mkv",
+    "dirs": [],
+    "note": "Em-dash episode separator and EngSub English subtitle tag",
+    "expect": {
+      "title": "Mushishi",
+      "kind": "regular",
+      "episodes": [6],
+      "resolution": "1080p",
+      "source": "BDRip",
+      "video_codec": "hevc",
+      "bit_depth": 10,
+      "subtitle_langs": ["en"],
+      "confident": true
+    }
+  },
+  {
+    "name": "【桜都字幕组】葬送のフリーレン　第０３話［１０８０ｐ］［简日双语］.mp4",
+    "dirs": [],
+    "note": "Full-width space, brackets, digits and resolution letters",
+    "expect": {
+      "title": "葬送のフリーレン",
+      "kind": "regular",
+      "episodes": [3],
+      "group": "桜都字幕组",
+      "resolution": "1080p",
+      "subtitle_langs": ["zh-Hans", "ja"],
+      "confident": true
+    }
+  },
+  {
+    "name": "魔法少女まどか☆マギカ－０３（１０８０ｐ）.mkv",
+    "dirs": [],
+    "note": "Full-width hyphen, digits and parentheses with star in title",
+    "expect": {
+      "title": "魔法少女まどか☆マギカ",
+      "kind": "regular",
+      "episodes": [3],
+      "resolution": "1080p",
+      "confident": true
+    }
+  },
+  {
+    "name": "進撃の巨人　Ｓ０２Ｅ０４.mkv",
+    "dirs": [],
+    "note": "Full-width ideographic space and full-width Latin S02E04",
+    "expect": {
+      "title": "進撃の巨人",
+      "season": 2,
+      "kind": "regular",
+      "episodes": [4],
+      "confident": true
+    }
+  },
+  {
+    "name": "IMG_4829.MOV",
+    "dirs": [],
+    "note": "iPhone camera video must not be matched as anime",
+    "expect": {
+      "season": null,
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "VID_20240512_193045.mp4",
+    "dirs": ["DCIM", "Camera"],
+    "note": "Android phone video with date and time stamp must stay unconfident",
+    "expect": {
+      "season": null,
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "DJI_0042.MP4",
+    "dirs": [],
+    "note": "Drone camera clip number 0042 must not be parsed as an episode",
+    "expect": {
+      "season": null,
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "Screen Recording 2024-03-15 at 21.14.08.mov",
+    "dirs": [],
+    "note": "macOS screen recording timestamp must not produce episodes or confident match",
+    "expect": {
+      "season": null,
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "2024-11-02 22-10-05.mkv",
+    "dirs": ["Recordings"],
+    "note": "OBS default date-time recording filename must stay unknown",
+    "expect": {
+      "season": null,
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "录屏_20250214_183022.mp4",
+    "dirs": [],
+    "note": "Chinese screen recording filename must stay unknown",
+    "expect": {
+      "season": null,
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "mmexport1709823412984.mp4",
+    "dirs": [],
+    "note": "Messenger exported video with millisecond timestamp must stay unknown",
+    "expect": {
+      "season": null,
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "d41d8cd98f00b204e9800998ecf8427e.mp4",
+    "dirs": [],
+    "note": "Hex hash download filename must stay unknown",
+    "expect": {
+      "season": null,
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "01.mkv",
+    "dirs": [],
+    "note": "Bare numeric filename with no parent title folder lacks a title",
+    "expect": {
+      "season": null,
+      "confident": false
+    }
+  },
+  {
+    "name": "ep03.mp4",
+    "dirs": ["Downloads"],
+    "note": "Episode-only filename inside generic Downloads folder lacks a title",
+    "expect": {
+      "season": null,
+      "confident": false
+    }
+  },
+  {
+    "name": "05.mkv",
+    "dirs": ["动画", "未分类"],
+    "note": "Numeric filename inside generic Chinese folders lacks a title",
+    "expect": {
+      "season": null,
+      "confident": false
+    }
+  },
+  {
+    "name": "video.mp4",
+    "dirs": [],
+    "note": "Vague generic filename without title or episode",
+    "expect": {
+      "season": null,
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "final_export_v2.mkv",
+    "dirs": [],
+    "note": "Vague personal render filename with v2 suffix must stay unconfident",
+    "expect": {
+      "season": null,
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "Sousou no Frieren.mkv",
+    "dirs": [],
+    "note": "Series title with no episode number and no movie/extra marker needs review",
+    "expect": {
+      "title": "Sousou no Frieren",
+      "episodes": [],
+      "confident": false
+    }
+  },
+  {
+    "name": "86.mkv",
+    "dirs": [],
+    "note": "Bare number 86 is ambiguous between title and episode number",
+    "expect": {
+      "confident": false
+    }
+  },
+  {
+    "name": "Mob Psycho 100.mkv",
+    "dirs": [],
+    "note": "Title ending in 100 with no separate episode number is ambiguous",
+    "expect": {
+      "confident": false
+    }
+  },
+  {
+    "name": "[SubsPlease] Dungeon Meshi - 05 (1080p) [AABBCCDD].mkv",
+    "dirs": ["Sousou no Frieren"],
+    "note": "Contradictory parent folder title and filename title must lower confidence",
+    "expect": {
+      "confident": false
+    }
+  },
+  {
+    "name": "Attack on Titan - S03E04 [1080p].mkv",
+    "dirs": ["Attack on Titan", "Season 2"],
+    "note": "Contradictory Season 2 folder and S03E04 filename must lower confidence",
+    "expect": {
+      "title": "Attack on Titan",
+      "resolution": "1080p",
+      "confident": false
+    }
+  },
+  {
+    "name": "One Piece - 1005 [1080p].mkv",
+    "dirs": ["One Piece", "Season 20"],
+    "note": "Season 20 folder combined with absolute episode 1005 is ambiguous",
+    "expect": {
+      "title": "One Piece",
+      "resolution": "1080p",
+      "confident": false
+    }
+  }
+]
