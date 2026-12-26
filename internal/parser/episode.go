@@ -8,9 +8,11 @@ import (
 	"utsuri/internal/domain"
 )
 
-const sequence = `(\d{1,4}(?:\.\d{1,2})?)(?:\s*[-~]\s*(?:ep?)?(\d{1,4})|\s*\(\s*(\d{1,4})\s*\))?(?:v(\d{1,2}))?`
+const sequence = `(\d{1,4}(?:\.\d{1,2})?)(?:\s*[-~]\s*(?:ep?)?(\d{1,4})|\s*\(\s*(\d{1,4})\s*\)|((?:(?:e|\s*\+\s*e?)\d{1,4})+))?(?:v(\d{1,2}))?`
 
 var (
+	paired         = regexp.MustCompile(`(?i)\b(e\d{1,4})(?:\s+-\s+(\d{3,4})\b|\s*\[\s*#(\d{1,4})\s*\])`)
+	digits         = regexp.MustCompile(`\d+`)
 	marked         = regexp.MustCompile(`(?i)(?:\b(?:episode|ep|e)[ ._-]*|#\s*|第\s*)` + sequence + `(?:\s*[话話集回]|$|[^a-z0-9])`)
 	enclosed       = regexp.MustCompile(`(?i)\[\s*` + sequence + `\s*\]`)
 	dashed         = regexp.MustCompile(`(?i)(?:\s+-\s*|-\s+)` + sequence + `(?:$|[^a-z0-9])`)
@@ -23,6 +25,11 @@ var (
 func episodeOnly(s string) bool { return only.MatchString(trim(s)) }
 
 func (r *Result) number(s, folder string, guess *suffix) string {
+	// A separated absolute number is equivalent to the parenthesized form.
+	// Tight hyphens and E-prefixed endpoints remain episode ranges.
+	if r.Season != nil {
+		s = paired.ReplaceAllString(s, "$1($2$3)")
+	}
 	// Strong markers can precede an episode subtitle. Reject competing
 	// markers instead of silently taking the first one.
 	var loc []int
@@ -54,12 +61,12 @@ func (r *Result) number(s, folder string, guess *suffix) string {
 		}
 		return s[loc[2*i]:loc[2*i+1]]
 	}
-	n, end, abs, v := field(1), field(2), field(3), field(4)
+	n, end, abs, list, v := field(1), field(2), field(3), field(4), field(5)
 	title := trim(s[:loc[0]])
-	if weak && end == "" && abs == "" && title != "" && guess != nil {
+	if weak && list == "" && end == "" && abs == "" && title != "" && guess != nil {
 		guess.fullTitle = s[:loc[3]]
 	}
-	if weak && end == "" && abs == "" && v == "" && r.Kind == domain.EpisodeRegular {
+	if weak && list == "" && end == "" && abs == "" && v == "" && r.Kind == domain.EpisodeRegular {
 		// Unpadded suffixes are often part of the work's name. A matching
 		// parent or an explicit season can disambiguate them.
 		padded := len(n) > 1 && n[0] == '0'
@@ -93,6 +100,19 @@ func (r *Result) number(s, folder string, guess *suffix) string {
 		}
 	} else {
 		r.Episodes = []float64{first}
+		// Explicit lists can skip episodes. Never fill in the gaps.
+		for _, part := range digits.FindAllString(list, -1) {
+			next, _ := strconv.ParseFloat(part, 64)
+			if next <= r.Episodes[len(r.Episodes)-1] {
+				r.Episodes = nil
+				r.doubt(AmbiguousNumberInTitle)
+				return title
+			}
+			r.Episodes = append(r.Episodes, next)
+		}
+		if len(r.Episodes) > 4 {
+			r.doubt(AmbiguousNumberInTitle)
+		}
 	}
 	if abs != "" {
 		a, _ := strconv.ParseFloat(abs, 64)

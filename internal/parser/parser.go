@@ -29,20 +29,24 @@ func MatchKey(title string) string {
 
 var (
 	ext      = regexp.MustCompile(`(?i)\.(?:mkv|mp4|avi|mov|m4v|flv|wmv|ts|m2ts|webm|mpg|mpeg|ogm|vob|iso|ass|srt)$`)
-	personal = regexp.MustCompile(`(?i)^(?:(?:img|vid|dsc|pxl|mvimg|video|screen[ ._-]*recording|screenshot|录屏)(?:[ ._(-]|\d|$)|\d{8}[ _-]?\d{6})`)
+	personal = regexp.MustCompile(`(?i)^(?:(?:img|vid|dsc|dji|gopr|g[xhp]|mvi|mmexport|wechat|obs|pxl|mvimg|video|screen[ ._-]*recording|screenshot|录屏)(?:[ ._(-]|\d|$)|\d{4}[-.]?\d{2}[-.]?\d{2}[ _-]?\d{2}[-.:]?\d{2}[-.:]?\d{2})`)
 	checksum = regexp.MustCompile(`(?i)\[\s*[a-f0-9]{8}\s*\]`)
 	finish   = regexp.MustCompile(`(?i)(?:\b(?:end|fin|final)|完[结結]?)\s*$`)
 	brackets = regexp.MustCompile(`\[([^\[\]]*)\]`)
 
-	year    = regexp.MustCompile(`\b(?:19|20)\d\d\b`)
-	season  = regexp.MustCompile(`(?i)\b(?:(?:s|season[ ._-]*)(\d{1,2})|([0-9]{1,2})(?:st|nd|rd|th)[ ._-]*season)(?:\b|(e\d))|第\s*([零〇一二两兩三四五六七八九十0-9]{1,3})\s*[季期]`)
-	kind    = regexp.MustCompile(`(?i)\b(creditless(?:[ ._-]*(?:opening|ending|op|ed))?|ncop|nced|specials?|sp|ova|oad|movie|pv|cm|menu|trailer)[ ._-]*(?:(\d{1,3})[a-z]?)?\b|(特典|番外篇?|剧场版|劇場版)\s*(\d{1,3})?`)
-	aliases = regexp.MustCompile(`\s+/\s+|_+|\]\s*\[`)
-	dots    = regexp.MustCompile(`\.+`)
-	generic = regexp.MustCompile(`(?i)^(?:downloads?|anime|videos?|tv shows?|tv|movies?|新番|动画|動畫|动漫|動漫|番剧|bdmv|stream|extras?|sps?|specials?|\d{4}年?)$`)
+	bySeason       = regexp.MustCompile(`(?i)\b(\d{1,2})x(\d{2,3})\b`)
+	emptyParens    = regexp.MustCompile(`\([\s_.+-]*\)`)
+	underscoreDash = regexp.MustCompile(`_+-_+`)
+	year           = regexp.MustCompile(`\b(?:19|20)\d\d\b`)
+	season         = regexp.MustCompile(`(?i)\b(?:(?:s|season[ ._-]*)(\d{1,2})|([0-9]{1,2})(?:st|nd|rd|th)[ ._-]*season)(?:\b|(e\d))|第\s*([零〇一二两兩三四五六七八九十0-9]{1,3})\s*[季期]`)
+	kind           = regexp.MustCompile(`(?i)\b(creditless(?:[ ._-]*(?:opening|ending|op|ed))?|ncop|nced|specials?|sp|ova|oad|movie|gekijou[ -]?ban|pv|cm|menu|trailer)[ ._-]*(?:(\d{1,3})[a-z]?)?\b|(特典|特[别別][篇編编版]|番外篇?|剧场版|劇場版)\s*(\d{1,3})?`)
+	aliases        = regexp.MustCompile(`\s+/\s+|_+|\]\s*\[`)
+	dots           = regexp.MustCompile(`\.+`)
+	generic        = regexp.MustCompile(`(?i)^(?:downloads?|unsorted|uncategorized|misc|others|new|completed?|未分[类類]|其[他它]|[春夏秋冬]季?|spring|summer|fall|autumn|winter|anime|videos?|tv shows?|tv|movies?|新番|动画|動畫|动漫|動漫|番剧|bdmv|stream|extras?|sps?|specials?|\d{4}(?:年|[-._])?(?:\d{1,2}月?|[春夏秋冬]季?)?)$`)
 )
 
 func normalize(s string) string {
+	s = strings.ReplaceAll(s, "－", " - ")
 	return strings.NewReplacer("【", "[", "】", "]", "「", "[", "」", "]", "–", "-", "—", "-", "〜", "~").Replace(norm.NFKC.String(strings.ToValidUTF8(s, "�")))
 }
 
@@ -67,8 +71,10 @@ func (r *Result) clean(s string) string {
 			s = rest
 		}
 	}
+	s = underscoreDash.ReplaceAllString(s, " - ")
 	s = strings.ReplaceAll(s, "_", " _ ")
-	s = stripTags(s, &r.Release)
+	s = bySeason.ReplaceAllString(s, "S${1}E${2}")
+	s = emptyParens.ReplaceAllString(stripTags(s, &r.Release), " ")
 	s = brackets.ReplaceAllStringFunc(s, func(b string) string {
 		v := strings.TrimSpace(b[1 : len(b)-1])
 		if trim(v) == "" {
@@ -144,15 +150,15 @@ func seasonNumber(s string) int {
 func (r *Result) extractKind(s string) string {
 	return kind.ReplaceAllStringFunc(s, func(w string) string {
 		m := kind.FindStringSubmatch(w)
-		k := MatchKey(m[1] + m[3])
+		k := MatchKey(m[1] + strings.NewReplacer("別", "别", "編", "编").Replace(m[3]))
 		switch k {
-		case "sp", "special", "specials", "特典", "番外", "番外篇":
+		case "sp", "special", "specials", "特典", "番外", "番外篇", "特别篇", "特别编", "特别版":
 			r.Kind = domain.EpisodeSpecial
 		case "ova":
 			r.Kind = domain.EpisodeOVA
 		case "oad":
 			r.Kind = domain.EpisodeOAD
-		case "movie", "剧场版", "劇場版":
+		case "movie", "gekijouban", "剧场版", "劇場版":
 			r.Kind = domain.EpisodeMovie
 		case "ncop", "creditlessop", "creditlessopening":
 			r.Kind = domain.EpisodeOpening
@@ -189,14 +195,19 @@ func (r *Result) titles(s string) {
 }
 
 func folders(dirs []string) (f Result, extra bool) {
-	for i := len(dirs) - 1; i >= 0 && f.Title == ""; i-- {
+	for i := len(dirs) - 1; i >= 0; i-- {
 		d := strings.TrimSpace(normalize(dirs[i]))
 		switch strings.ToLower(d) {
+		case "ova", "ovas", "oad", "oads", "movie", "movies":
+			if f.Kind == "" {
+				f.Kind = domain.EpisodeKind(strings.TrimSuffix(strings.ToLower(d), "s"))
+			}
+			continue
 		case "sps", "extras", "specials", "sp", "特典":
 			extra = true
 			continue
 		}
-		if generic.MatchString(d) {
+		if f.Title != "" || generic.MatchString(d) {
 			continue
 		}
 		var part Result
@@ -247,6 +258,13 @@ func parse(name string, dirs []string, guess *suffix) Result {
 		r.Season = f.Season
 	} else if f.Season != nil && *r.Season != *f.Season {
 		r.doubt(AmbiguousFolderConflict)
+	}
+	if r.Kind == domain.EpisodeRegular {
+		if r.Season != nil && *r.Season == 0 {
+			r.Kind = domain.EpisodeSpecial
+		} else if f.Kind != "" {
+			r.Kind = f.Kind
+		}
 	}
 	s = r.number(s, f.Title, guess)
 	r.titles(s)

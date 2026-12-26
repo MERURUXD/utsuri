@@ -11,7 +11,7 @@ import (
 
 // Keep compound tags together, but leave separators and unknown words intact
 // for the title and episode grammars.
-var words = regexp.MustCompile(`(?i)\b(?:web[ ._-]?dl|blu[ ._-]?ray|bd[ ._-]?remux|[hx]\.26[45]|e?ac-3|\d{1,2}[ -]bit|\d{3,4}[×x]\d{3,4}|dts-hd)\b|[a-zA-Z0-9]+|[简簡繁体體中日双雙语語字幕内內封嵌外挂掛]+`)
+var words = regexp.MustCompile(`(?i)\b(?:web[ ._-]?dl|blu[ ._-]?ray|bd[ ._-]?remux|[hx]\.26[45]|e?ac-3|\d{1,2}[ -]bit|\d{3,4}[×x]\d{3,4}|dts-hd)\b|[a-zA-Z0-9]+|[简簡繁体體中日文双雙语語字幕内內封嵌外挂掛]+`)
 
 // Short release codes are also common title words. Track context in
 // source order so a later technical tag cannot erase an earlier title.
@@ -27,7 +27,7 @@ func stripTags(s string, r *domain.Release) string {
 	for _, loc := range words.FindAllStringIndex(s, -1) {
 		gap := s[last:loc[0]]
 		out.WriteString(gap)
-		depth += strings.Count(gap, "[") - strings.Count(gap, "]")
+		depth += strings.Count(gap, "[") - strings.Count(gap, "]") + strings.Count(gap, "(") - strings.Count(gap, ")")
 		w := s[loc[0]:loc[1]]
 		last = loc[1]
 		key := strings.ToLower(w)
@@ -38,17 +38,29 @@ func stripTags(s string, r *domain.Release) string {
 				continue
 			}
 		}
-		if releaseTag(key, r) {
+		tag := releaseTag(key, r)
+		if tag {
 			boundary = min(boundary, last)
 			out.WriteByte(' ')
 		} else {
 			out.WriteString(w)
+		}
+		// A tight scene suffix can follow a technical tag or SxxExx.
+		// Preserve episode endpoints and compound release tags.
+		if depth == 0 && r.Group == "" && last < len(s) && s[last] == '-' && (tag || sceneEpisode.MatchString(w)) {
+			group := s[last+1:]
+			if sceneGroup.MatchString(group) && !episodeOnly(group) && !finish.MatchString(group) && !releaseTag(strings.ToLower(group), &domain.Release{}) {
+				r.Group = group
+				return out.String()
+			}
 		}
 	}
 	out.WriteString(s[last:])
 	return out.String()
 }
 
+var sceneEpisode = regexp.MustCompile(`(?i)^s\d{1,2}e\d{1,4}$`)
+var sceneGroup = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{1,31}$`)
 var paddedEpisode = regexp.MustCompile(`(?i)(?:^|[ ._-])(?:0[0-9]{1,3}|[0-9]{1,4}v[0-9]{1,2})\b`)
 
 func releaseTag(key string, r *domain.Release) bool {
@@ -75,7 +87,7 @@ func releaseTag(key string, r *domain.Release) bool {
 		r.VideoCodec = "av1"
 	case "8bit", "8 bit", "8-bit":
 		r.BitDepth = 8
-	case "10bit", "10 bit", "10-bit", "hi10p", "ma10p", "main10":
+	case "yuv420p10", "yuv420p10le", "yuv422p10", "yuv444p10", "10bit", "10 bit", "10-bit", "hi10p", "ma10p", "main10":
 		r.BitDepth = 10
 	case "flac", "aac", "ac3", "eac3", "ac-3", "eac-3", "opus", "dts", "dts-hd":
 		if r.AudioCodec == "" {
@@ -116,9 +128,11 @@ func languages(key string, r *domain.Release) bool {
 	case "jptc", "jpcht", "chtjp", "tcjp":
 		add("zh-Hant")
 		add("ja")
-	case "jp", "ja", "jpn":
+	case "中文字幕":
+		add("zh")
+	case "jp", "ja", "jpn", "日文字幕":
 		add("ja")
-	case "eng", "en":
+	case "eng", "en", "engsub", "engsubs":
 		add("en")
 	default:
 		if len(key) < 6 || !strings.ContainsAny(key, "简簡繁") {
