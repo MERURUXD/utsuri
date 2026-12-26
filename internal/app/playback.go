@@ -1,0 +1,364 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"golang.org/x/text/language"
+	"utsuri/internal/domain"
+	"utsuri/internal/playback"
+	"utsuri/internal/subtitle"
+	"utsuri/internal/watch"
+)
+
+// Playback owns the engine and an update stream subscribed before the first open.
+// Close releases unread updates and waits for the last durable checkpoint.
+type Playback struct {
+	*playback.Player
+	Updates     <-chan playback.Update
+	unsubscribe func()
+	app         *App
+	wg          sync.WaitGroup
+	trackErr    error
+	mu          sync.Mutex
+	configured  playback.Generation
+	external    map[playback.TrackID]string
+	override    string
+}
+
+func (a *App) OpenPlayer(ctx context.Context, r PlayRequest) (*Playback, error) {
+	d := a.d
+	if d.Engine == nil || d.Store == nil || a.Catalog == nil {
+		return nil, domain.E(domain.CodeInvalidArgument, "playback dependencies", nil)
+	}
+	if err := d.Policy.Validate(); err != nil {
+		return nil, err
+	}
+	list, err := a.playlist(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	if r.From != 0 || r.StartOver {
+		list[0].Start = r.From
+	}
+	if _, err = d.Store.RecoverHistory(ctx); err != nil {
+		return nil, err
+	}
+	b, err := d.Engine()
+	if err != nil {
+		return nil, err
+	}
+	p := &Playback{Player: playback.New(b, playback.Options{AutoAdvance: true}), app: a, override: r.Subtitle}
+	p.Updates, p.unsubscribe = p.Subscribe()
+	progress, release := p.Subscribe()
+	settings, stop := p.Subscribe()
+	tracker := watch.New(d.Store, d.Policy, d.Clock, assetID)
+	tracker.OnError = func(err error) {
+		d.Logger.Error("checkpoint", "error", err)
+		p.trackErr = err
+	}
+	// Cancellation of the opening request must not discard queued updates.
+	life := context.WithoutCancel(ctx)
+	p.wg.Go(func() {
+		defer release()
+		if err := tracker.Run(life, progress); err != nil {
+			p.trackErr = err
+		}
+	})
+	p.wg.Go(func() {
+		defer stop()
+		for u := range settings {
+			s := u.Snapshot
+			if u.Kind == playback.UpdateState && (s.State == playback.StatePlaying || s.State == playback.StatePaused) {
+				p.mu.Lock()
+				if err := p.configure(life, s); err != nil && p.Snapshot().Generation == s.Generation {
+					d.Logger.Warn("track preferences", "error", err)
+				}
+				p.mu.Unlock()
+			}
+		}
+	})
+	if err = p.Load(ctx, list, 0); err != nil {
+		return nil, errors.Join(err, p.Close())
+	}
+	return p, nil
+}
+
+func (p *Playback) Close() error {
+	err := p.Player.Close()
+	p.unsubscribe()
+	p.wg.Wait()
+	return errors.Join(err, p.trackErr)
+}
+
+func (p *Playback) SwitchVersion(ctx context.Context, id domain.AssetID) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.Snapshot()
+	old, ok := assetID(s.Item)
+	if !ok || id <= 0 || s.State != playback.StatePlaying && s.State != playback.StatePaused {
+		return domain.E(domain.CodeInvalidState, "switch version", nil)
+	}
+	eps, err := p.app.d.Store.EpisodesOfAsset(ctx, old)
+	if err != nil {
+		return err
+	}
+	for _, ep := range eps {
+		view, err := p.app.EpisodeByID(ctx, ep.ID)
+		if err != nil {
+			return err
+		}
+		for _, a := range view.Assets {
+			if a.Asset.ID != id || a.Path == "" {
+				continue
+			}
+			list := p.Playlist()
+			now := p.Snapshot()
+			if now.Generation != s.Generation || now.Index < 0 {
+				return domain.E(domain.CodeInvalidState, "switch version", nil)
+			}
+			list[s.Index] = p.app.item(a, domain.EpisodeWatch{})
+			list[s.Index].Start = now.Position
+			tail := slices.DeleteFunc(list[s.Index+1:], func(i playback.Item) bool {
+				v, _ := assetID(i)
+				return v == id
+			})
+			list = list[:s.Index+1+len(tail)]
+			return p.Load(ctx, list, s.Index)
+		}
+	}
+	return domain.E(domain.CodeNotFound, "episode version", nil)
+}
+
+// Choose only among requested languages so an unrelated sidecar cannot
+// displace an embedded match or the file's default.
+func choose(tracks []domain.SubtitleTrack, langs []string) int {
+	i := subtitle.Choose(tracks, langs)
+	if i < 0 {
+		return -1
+	}
+	tag, err := language.Parse(tracks[i].Language)
+	if err != nil || tag == language.Und {
+		return -1
+	}
+	b, _, _ := tag.Raw()
+	for _, l := range langs {
+		t, err := language.Parse(l)
+		base, _, _ := t.Raw()
+		if err == nil && base == b {
+			return i
+		}
+	}
+	return -1
+}
+
+func embedded(ts []playback.Track, k playback.TrackKind, langs []string) playback.TrackID {
+	var choices []domain.SubtitleTrack
+	var ids []playback.TrackID
+	for _, t := range ts {
+		if t.Kind == k && !t.External {
+			choices = append(choices, domain.SubtitleTrack{Language: t.Language})
+			ids = append(ids, t.ID)
+		}
+	}
+	if i := choose(choices, langs); i >= 0 {
+		return ids[i]
+	}
+	return ""
+}
+
+func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
+	if p.configured >= s.Generation || p.Snapshot().Generation != s.Generation {
+		return nil
+	}
+	p.configured = s.Generation
+	p.external = make(map[playback.TrackID]string)
+	var prefs domain.AssetPrefs
+	if id, ok := assetID(s.Item); ok {
+		v, err := p.app.Prefs(ctx, id)
+		if err != nil {
+			return err
+		}
+		prefs = v
+	}
+	subs, err := subtitle.Discover(s.Item.Path)
+	if err != nil {
+		p.app.d.Logger.Warn("subtitle discovery", "error", err)
+	}
+	if p.Snapshot().Generation != s.Generation {
+		return nil
+	}
+	tracks, err := p.Tracks(ctx)
+	if err != nil {
+		return err
+	}
+	if err = p.Player.SetSubtitleDelay(ctx, prefs.SubtitleDelay); err != nil {
+		return err
+	}
+	if id := embedded(tracks, playback.TrackAudio, []string{prefs.AudioLang}); id != "" {
+		if err = p.Player.SelectTrack(ctx, playback.TrackAudio, id); err != nil {
+			return err
+		}
+	}
+	if s.Generation == 1 && p.override != "" {
+		path, err := filepath.Abs(p.override)
+		if err != nil {
+			return domain.E(domain.CodeInvalidArgument, "subtitle path", err)
+		}
+		var lang string
+		for _, sub := range subs {
+			if sub.Path == path {
+				lang = sub.Language
+				break
+			}
+		}
+		if err = p.add(ctx, path, filepath.Base(path), lang, true); err != nil {
+			return err
+		}
+		if id, ok := assetID(s.Item); ok {
+			prefs.AssetID = id
+			prefs.SubtitlePath, prefs.SubtitleLang, prefs.SubtitleOff = path, lang, false
+			return p.app.SavePrefs(ctx, prefs)
+		}
+		return nil
+	}
+	if prefs.SubtitleOff {
+		return p.Player.SelectTrack(ctx, playback.TrackSubtitle, "")
+	}
+	if path := prefs.SubtitlePath; path != "" {
+		if err = p.add(ctx, path, filepath.Base(path), prefs.SubtitleLang, true); err == nil {
+			return nil
+		}
+		p.app.d.Logger.Warn("subtitle path", "error", err)
+		if i := choose(subs, []string{prefs.SubtitleLang}); i >= 0 && subs[i].Path != path {
+			sub := subs[i]
+			if err = p.add(ctx, sub.Path, sub.Title, sub.Language, true); err == nil {
+				return nil
+			}
+		}
+	}
+	langs := p.app.d.PreferredLanguages
+	id := embedded(tracks, playback.TrackSubtitle, []string{prefs.SubtitleLang})
+	if id == "" {
+		if i := choose(subs, langs); i >= 0 {
+			sub := subs[i]
+			if err = p.add(ctx, sub.Path, sub.Title, sub.Language, true); err == nil {
+				return nil
+			}
+			p.app.d.Logger.Warn("subtitle file", "error", err)
+		}
+		id = embedded(tracks, playback.TrackSubtitle, langs)
+	}
+	if id != "" {
+		return p.Player.SelectTrack(ctx, playback.TrackSubtitle, id)
+	}
+	return nil
+}
+
+func (p *Playback) add(ctx context.Context, path, title, lang string, selected bool) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return domain.E(domain.CodeInvalidArgument, "subtitle path", err)
+	}
+	if err = p.Player.AddSubtitle(ctx, abs, title, lang, selected); err != nil {
+		return err
+	}
+	ts, err := p.Tracks(ctx)
+	if err != nil {
+		return err
+	}
+	for i := len(ts) - 1; i >= 0; i-- {
+		t := ts[i]
+		if t.External && t.Kind == playback.TrackSubtitle {
+			p.external[t.ID] = abs
+			break
+		}
+	}
+	return nil
+}
+
+func (p *Playback) change(ctx context.Context, f func(*domain.AssetPrefs) error) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.Snapshot()
+	if s.State != playback.StatePlaying && s.State != playback.StatePaused {
+		return domain.E(domain.CodeInvalidState, "track change", nil)
+	}
+	if err := p.configure(ctx, s); err != nil {
+		return err
+	}
+	id, known := assetID(s.Item)
+	var v domain.AssetPrefs
+	if known {
+		var err error
+		v, err = p.app.Prefs(ctx, id)
+		if err != nil {
+			return err
+		}
+		v.AssetID = id
+	}
+	if p.Snapshot().Generation != s.Generation {
+		return domain.E(domain.CodeInvalidState, "track change", nil)
+	}
+	if err := f(&v); err != nil {
+		return err
+	}
+	if known {
+		return p.app.SavePrefs(ctx, v)
+	}
+	return nil
+}
+
+func (p *Playback) SetSubtitleDelay(ctx context.Context, d time.Duration) error {
+	return p.change(ctx, func(v *domain.AssetPrefs) error {
+		v.SubtitleDelay = d
+		return p.Player.SetSubtitleDelay(ctx, d)
+	})
+}
+
+func (p *Playback) AddSubtitle(ctx context.Context, path, title, lang string, selected bool) error {
+	return p.change(ctx, func(v *domain.AssetPrefs) error {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return domain.E(domain.CodeInvalidArgument, "subtitle path", err)
+		}
+		if err := p.add(ctx, abs, title, lang, selected); err != nil {
+			return err
+		}
+		if selected {
+			v.SubtitlePath = abs
+			v.SubtitleLang = lang
+			v.SubtitleOff = false
+		}
+		return nil
+	})
+}
+
+func (p *Playback) SelectTrack(ctx context.Context, k playback.TrackKind, id playback.TrackID) error {
+	return p.change(ctx, func(v *domain.AssetPrefs) error {
+		tracks, err := p.Tracks(ctx)
+		if err != nil {
+			return err
+		}
+		var lang string
+		for _, t := range tracks {
+			if t.Kind == k && t.ID == id {
+				lang = t.Language
+				break
+			}
+		}
+		switch k {
+		case playback.TrackAudio:
+			v.AudioLang = lang
+		case playback.TrackSubtitle:
+			v.SubtitleLang = lang
+			v.SubtitleOff = id == ""
+			v.SubtitlePath = p.external[id]
+		}
+		return p.Player.SelectTrack(ctx, k, id)
+	})
+}

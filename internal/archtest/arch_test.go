@@ -17,6 +17,7 @@ const module = "utsuri/"
 // allowed lists the internal packages each package may import in non-test code.
 var allowed = map[string][]string{
 	"internal/domain":       {},
+	"internal/testmedia":    {},
 	"internal/parser":       {"internal/domain"},
 	"internal/probe":        {"internal/domain"},
 	"internal/subtitle":     {"internal/domain"},
