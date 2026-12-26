@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,6 +141,12 @@ func (b *Backend) init() error {
 		if err := b.check(a.option(b.h, name, value), name); err != nil {
 			return err
 		}
+	}
+	if window && runtime.GOOS == "darwin" {
+		// The default timer waits without a limit for a display refresh. None
+		// arrives while the screen is locked or asleep, which froze playback and
+		// Close. Builds without Vulkan lack the option, and the problem with it.
+		a.option(b.h, "macos-render-timer", "system")
 	}
 	if err := b.check(a.initialize(b.h), "initialize"); err != nil {
 		return err
