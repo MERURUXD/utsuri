@@ -61,22 +61,25 @@ func (r *Result) clean(s string) string {
 		probe = trim(season.ReplaceAllString(" "+probe, " $3"))
 		probe = trim(kind.ReplaceAllString(probe, " "))
 		probe = trim(year.ReplaceAllString(probe, " "))
-		tag := trim(stripTags(first, &domain.Release{})) == "" || year.MatchString(first) || episodeOnly(first) || season.MatchString(first) || kind.MatchString(first)
+		tag := trim(stripTags("["+first+"]", &domain.Release{})) == "" || year.MatchString(first) || episodeOnly(first) || season.MatchString(first) || kind.MatchString(first)
 		if !tag && probe != "" && (!episodeOnly(probe) || strings.Contains(probe, " - ")) {
 			r.Release.Group = strings.TrimSpace(first)
 			s = rest
 		}
 	}
 	s = strings.ReplaceAll(s, "_", " _ ")
+	s = stripTags(s, &r.Release)
 	s = brackets.ReplaceAllStringFunc(s, func(b string) string {
-		v := b[1 : len(b)-1]
-		v = finish.ReplaceAllString(stripTags(v, &r.Release), "")
+		v := strings.TrimSpace(b[1 : len(b)-1])
 		if trim(v) == "" {
 			return " "
 		}
-		return " [" + strings.TrimSpace(v) + "] "
+		if m := finish.FindStringIndex(v); m != nil && episodeOnly(v[:m[0]]) {
+			v = trim(v[:m[0]])
+		}
+		return " [" + stripFinish(v) + "] "
 	})
-	s = finish.ReplaceAllString(stripTags(s, &r.Release), "")
+	s = stripFinish(strings.TrimSpace(s))
 	s = year.ReplaceAllStringFunc(s, func(w string) string { r.Year, _ = strconv.Atoi(w); return " " })
 	s = season.ReplaceAllStringFunc(s, func(w string) string {
 		m := season.FindStringSubmatch(w)
@@ -91,6 +94,20 @@ func (r *Result) clean(s string) string {
 		return " " + m[3]
 	})
 	return strings.TrimSpace(s)
+}
+
+func stripFinish(s string) string {
+	end := strings.TrimSuffix(s, "]")
+	if m := finish.FindStringIndex(end); m != nil {
+		before := strings.TrimSuffix(end[:m[0]], "[")
+		if marked.MatchString(before) || enclosed.MatchString(before) || dashed.MatchString(before) || paddedEpisode.MatchString(before) {
+			return before
+		}
+		if loc := tail.FindStringIndex(before); loc != nil && trim(before[:loc[0]]) != "" && !year.MatchString(before[loc[0]:]) {
+			return before
+		}
+	}
+	return s
 }
 
 func seasonNumber(s string) int {
@@ -198,6 +215,10 @@ func folders(dirs []string) (f Result, extra bool) {
 
 // Parse reads a base name and its parent folders, ordered from root to leaf.
 func Parse(name string, dirs []string) Result {
+	return parse(name, dirs, nil)
+}
+
+func parse(name string, dirs []string, guess *suffix) Result {
 	r := Result{Raw: name, Kind: domain.EpisodeRegular}
 	// Bound work even for synthetic paths many times longer than filesystem limits.
 	if len(dirs) > 128 {
@@ -227,7 +248,7 @@ func Parse(name string, dirs []string) Result {
 	} else if f.Season != nil && *r.Season != *f.Season {
 		r.doubt(AmbiguousFolderConflict)
 	}
-	s = r.number(s, f.Title)
+	s = r.number(s, f.Title, guess)
 	r.titles(s)
 	folderKey := MatchKey(f.Title)
 	if r.Title == "" {

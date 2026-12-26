@@ -22,7 +22,7 @@ var (
 
 func episodeOnly(s string) bool { return only.MatchString(trim(s)) }
 
-func (r *Result) number(s, folder string) string {
+func (r *Result) number(s, folder string, guess *suffix) string {
 	// Strong markers can precede an episode subtitle. Reject competing
 	// markers instead of silently taking the first one.
 	var loc []int
@@ -56,6 +56,9 @@ func (r *Result) number(s, folder string) string {
 	}
 	n, end, abs, v := field(1), field(2), field(3), field(4)
 	title := trim(s[:loc[0]])
+	if weak && end == "" && abs == "" && title != "" && guess != nil {
+		guess.fullTitle = s[:loc[3]]
+	}
 	if weak && end == "" && abs == "" && v == "" && r.Kind == domain.EpisodeRegular {
 		// Unpadded suffixes are often part of the work's name. A matching
 		// parent or an explicit season can disambiguate them.
@@ -65,8 +68,11 @@ func (r *Result) number(s, folder string) string {
 		matchesTitle := folderKey != "" && MatchKey(trim(s)) == folderKey
 		supported := folderKey != "" && (title == "" || MatchKey(title) == folderKey)
 		if matchesTitle || (!padded && !half && !supported && (r.Season == nil || title != "")) {
-			r.doubt(AmbiguousNumberInTitle)
-			return s
+			if matchesTitle || guess == nil || guess.fullTitle == "" {
+				r.doubt(AmbiguousNumberInTitle)
+				return s
+			}
+			guess.inferred = true
 		}
 	}
 	first, _ := strconv.ParseFloat(n, 64)
