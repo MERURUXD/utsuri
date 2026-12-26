@@ -377,3 +377,60 @@ func TestLateCoverAndNullSeason(t *testing.T) {
 		t.Fatal(eps)
 	}
 }
+
+// A folder that cannot be read says nothing about files elsewhere.
+func TestMoveBesideUnreadableFolder(t *testing.T) {
+	s, r, sc := fixture(t)
+	old := put(t, r, "a/1.mkv", "one")
+	hidden := put(t, r, "z/2.mkv", "two")
+	scan(t, sc, r)
+	moved := filepath.Join(r.Path, "b", "1.mkv")
+	check(t, os.MkdirAll(filepath.Dir(moved), 0700))
+	check(t, os.Rename(old, moved))
+	check(t, os.Chmod(filepath.Dir(hidden), 0))
+	defer os.Chmod(filepath.Dir(hidden), 0700)
+	report := func() library.Report { v, err := sc.Scan(t.Context(), r.ID, nil); check(t, err); return v }()
+	if len(report.Problems) != 1 || asset(t, s, moved).Path != moved {
+		t.Fatal(report, asset(t, s, moved))
+	}
+	if asset(t, s, hidden).Path != hidden {
+		t.Fatal("a file in the unreadable folder was given up")
+	}
+}
+
+func TestFailedReplacement(t *testing.T) {
+	s, r, sc := fixture(t)
+	path := put(t, r, "1.mkv", "original")
+	scan(t, sc, r)
+	id := asset(t, s, path).Asset.ID
+	put(t, r, "1.mkv", "replacement being written")
+	check(t, os.Chmod(path, 0))
+	defer os.Chmod(path, 0600)
+	if v, err := sc.Scan(t.Context(), r.ID, nil); err != nil || len(v.Problems) != 1 {
+		t.Fatal(v, err)
+	}
+	if v, err := s.AssetByID(t.Context(), id); err != nil || v.Path != "" {
+		t.Fatal("the old asset still plays the new file", v, err)
+	}
+}
+
+func TestOverlappingRoots(t *testing.T) {
+	s, r, _ := fixture(t)
+	ctx := t.Context()
+	child := filepath.Join(r.Path, "child")
+	check(t, os.Mkdir(child, 0700))
+	link := filepath.Join(t.TempDir(), "link")
+	check(t, os.Symlink(r.Path, link))
+	for _, path := range []string{child, filepath.Dir(r.Path), filepath.Join(link, "child")} {
+		if _, err := s.AddRoot(ctx, path, time.Now()); domain.CodeOf(err) != domain.CodeConflict {
+			t.Fatal(path, err)
+		}
+	}
+	if v, err := s.AddRoot(ctx, link, time.Now()); err != nil || v.ID != r.ID {
+		t.Fatal(v, err)
+	}
+	check(t, s.RemoveRoot(ctx, r.ID))
+	if v, err := s.AddRoot(ctx, r.Path, time.Now()); err != nil || v.ID == r.ID {
+		t.Fatal("root ID reused", v, err)
+	}
+}

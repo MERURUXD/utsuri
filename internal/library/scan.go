@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -101,7 +102,14 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 	season := regexp.MustCompile(`(?i)^(s(eason)?[ ._-]*[0-9]+|第[0-9一二三四五六七八九十]+季)(\b|$|[ ._-])`)
 	videos := regexp.MustCompile(`(?i)\.(mkv|mp4|m4v|avi|mov|webm|ts|m2ts|flv|wmv|rmvb|ogm)$`)
 	cover := regexp.MustCompile(`(?i)^(poster|cover|folder)\.(jpg|jpeg|png|webp)$`)
-	unreadable := false
+	// Nothing is known about files below a path that could not be read.
+	var unreadable []string
+	block := func(path string) {
+		if rel, err := filepath.Rel(root.Path, path); err == nil {
+			unreadable = append(unreadable, filepath.ToSlash(rel))
+		}
+	}
+	var missing []domain.MediaSource
 	err = filepath.WalkDir(root.Path, func(path string, d fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -111,7 +119,7 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 				return walkErr
 			}
 			problem(path, domain.E(domain.CodeUnavailable, "walk", walkErr))
-			unreadable = true
+			block(path)
 			return nil
 		}
 		if path == root.Path {
@@ -148,7 +156,7 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 		st, err := d.Info()
 		if err != nil {
 			problem(path, domain.E(domain.CodeUnavailable, "stat", err))
-			unreadable = true
+			block(path)
 			return nil
 		}
 		if st.Size() == 0 {
@@ -158,7 +166,7 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 			return nil
 		} else if !os.IsNotExist(err) {
 			problem(path, domain.E(domain.CodeUnavailable, "sidecar", err))
-			unreadable = true
+			block(path)
 			return nil
 		}
 		old := known[rel]
@@ -172,7 +180,7 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 	if ctx.Err() != nil {
 		return r, canceled(ctx)
 	}
-	if err != nil || !unreadable && len(jobs) == 0 && len(known) > 0 {
+	if err != nil || len(unreadable) == 0 && len(jobs) == 0 && len(known) > 0 {
 		if err != nil {
 			problem(root.Path, domain.E(domain.CodeUnavailable, "scan root", err))
 		}
@@ -186,6 +194,12 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 	workers := s.Options.Workers
 	if workers <= 0 {
 		workers = min(4, runtime.NumCPU())
+	}
+	// Until new content is recorded, its path must not play as the old asset.
+	replaced := func(j job) {
+		if j.old.Source.Available && !j.file.Unchanged {
+			missing = append(missing, j.old.Source)
+		}
 	}
 	// Process in walk order so worker timing cannot decide the original name or match.
 	for len(jobs) > 0 {
@@ -221,6 +235,7 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 		for _, j := range batch {
 			if j.err != nil {
 				problem(j.path, domain.E(domain.CodeUnavailable, "inspect file", j.err))
+				replaced(j)
 			} else {
 				files = append(files, j.file)
 			}
@@ -234,12 +249,17 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 					return r, canceled(ctx)
 				}
 				// Isolate a bad row without discarding the rest of the batch.
-				for _, f := range files {
+				for _, j := range batch {
+					if j.err != nil {
+						continue
+					}
+					f := j.file
 					if err = s.Store.SaveFiles(ctx, id, []File{f}); err != nil {
 						if ctx.Err() != nil {
 							return r, canceled(ctx)
 						}
-						problem(filepath.Join(root.Path, f.Source.RelPath), err)
+						problem(j.path, err)
+						replaced(j)
 					}
 				}
 			}
@@ -252,12 +272,10 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 			}
 		}
 	}
-	var missing []domain.MediaSource
-	if !unreadable {
-		for _, k := range known {
-			if k.Source.Available {
-				missing = append(missing, k.Source)
-			}
+	for rel, k := range known {
+		hidden := slices.ContainsFunc(unreadable, func(dir string) bool { return rel == dir || strings.HasPrefix(rel, dir+"/") })
+		if k.Source.Available && !hidden {
+			missing = append(missing, k.Source)
 		}
 	}
 	return r, s.Store.FinishScan(ctx, id, true, missing)

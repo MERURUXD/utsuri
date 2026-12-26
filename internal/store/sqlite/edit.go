@@ -240,9 +240,15 @@ func mergeEpisode(ctx context.Context, tx *sql.Tx, into, from domain.EpisodeID) 
 	for _, q := range []string{
 		"UPDATE OR IGNORE episode_assets SET episode_id=? WHERE episode_id=?",
 		"UPDATE history SET episode_id=? WHERE episode_id=?",
-		`UPDATE episodes SET origin='manual' WHERE id=? AND EXISTS(SELECT 1 FROM episodes WHERE id=? AND origin='manual')`,
+		// Keep what either side knows. On a disagreement a manual value wins.
+		`UPDATE episodes AS e SET
+ title=CASE WHEN e.title='' OR x.origin='manual' AND e.origin<>'manual' AND x.title<>'' THEN x.title ELSE e.title END,
+ air_date=CASE WHEN e.air_date='' OR x.origin='manual' AND e.origin<>'manual' AND x.air_date<>'' THEN x.air_date ELSE e.air_date END,
+ absolute=CASE WHEN e.absolute IS NULL OR x.origin='manual' AND e.origin<>'manual' AND x.absolute IS NOT NULL THEN x.absolute ELSE e.absolute END,
+ origin=CASE WHEN x.origin='manual' THEN 'manual' ELSE e.origin END
+ FROM episodes x WHERE e.id=? AND x.id=?`,
 		`INSERT INTO episode_watch SELECT ?,watched,count,origin,watched_at,updated_at FROM episode_watch WHERE episode_id=?
- ON CONFLICT(episode_id) DO UPDATE SET watched=max(watched,excluded.watched),count=max(count,excluded.count),
+ ON CONFLICT(episode_id) DO UPDATE SET watched=max(watched,excluded.watched),count=count+excluded.count,
  origin=CASE WHEN excluded.watched>watched THEN excluded.origin ELSE origin END,
  watched_at=coalesce(max(watched_at,excluded.watched_at),watched_at,excluded.watched_at),updated_at=max(updated_at,excluded.updated_at)`,
 	} {

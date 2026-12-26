@@ -57,8 +57,47 @@ func (s *Store) AddRoot(ctx context.Context, path string, at time.Time) (domain.
 	if !st.IsDir() {
 		return v, domain.E(domain.CodeInvalidArgument, "library root is not a directory", nil)
 	}
+	roots, err := s.Roots(ctx)
+	if err != nil {
+		return v, err
+	}
+	for _, r := range roots {
+		switch {
+		case r.Path == abs:
+		case within(abs, r.Path) && within(r.Path, abs):
+			return r, nil // the same folder spelled differently
+		case within(abs, r.Path) || within(r.Path, abs):
+			// Two records of one file would drift apart when it is replaced.
+			return v, domain.E(domain.CodeConflict, "library root overlaps "+r.Path, nil)
+		}
+	}
 	v, err = readRoot(s.db.QueryRowContext(ctx, "INSERT INTO library_roots(path,added_at) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET path=excluded.path RETURNING "+rootCols, abs, at.UnixMilli()))
 	return v, fail(err)
+}
+
+// within reports whether path is dir or lies below it, seeing through symbolic
+// links and case-insensitive file systems. Folders that are offline compare by name.
+func within(path, dir string) bool {
+	if rel, err := filepath.Rel(dir, path); err == nil && filepath.IsLocal(rel) {
+		return true
+	}
+	target, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	for {
+		if st, err := os.Stat(path); err == nil && os.SameFile(st, target) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
 }
 
 func (s *Store) RemoveRoot(ctx context.Context, id domain.RootID) error {
@@ -211,8 +250,7 @@ type candidate struct {
 	year int
 }
 
-// Unknown years are compatible but never override an exact year or acquire
-// a year from a file. An undated file cannot disambiguate remakes.
+// Unknown years are compatible but never override an exact year. An undated file cannot disambiguate remakes.
 func chooseSeries(options []candidate, year int) (domain.SeriesID, bool) {
 	var id domain.SeriesID
 	best, count := 0, 0
@@ -283,6 +321,17 @@ func (s *Store) match(ctx context.Context, tx *sql.Tx, aid domain.AssetID, f lib
 			return err
 		}
 		matches[key] = append(options, candidate{sid, p.Year})
+	}
+	if p.Year != 0 && p.Kind == domain.EpisodeRegular {
+		// An undated series takes the first year it meets. Otherwise it would
+		// absorb the original and its remake alike.
+		r, err := tx.ExecContext(ctx, "UPDATE series SET year=? WHERE id=? AND origin='auto' AND year=0", p.Year, sid)
+		if err != nil {
+			return err
+		}
+		if n, _ := r.RowsAffected(); n > 0 {
+			delete(matches, key)
+		}
 	}
 	if f.Cover != "" {
 		if _, err = tx.ExecContext(ctx, "UPDATE series SET cover_path=?,updated_at=? WHERE id=? AND origin='auto' AND cover_path=''", f.Cover, now, sid); err != nil {

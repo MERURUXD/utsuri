@@ -271,3 +271,42 @@ func TestLaterSeasonYearIsNotARemake(t *testing.T) {
 		t.Fatalf("%+v", cards)
 	}
 }
+
+func TestUndatedSeriesAndRemake(t *testing.T) {
+	ctx := t.Context()
+	s, r, _ := fixture(t)
+	for _, name := range []string{"Orbit - 01.mkv", "Orbit (1998) - 01.mkv", "Orbit (2024) - 01.mkv"} {
+		put(t, r, name, name)
+		_, err := (&library.Scanner{Store: s, Parse: parser.ParseFolder}).Scan(ctx, r.ID, nil)
+		check(t, err)
+	}
+	cards, err := s.Series(ctx, domain.SeriesQuery{Sort: domain.SortYear})
+	check(t, err)
+	if len(cards) != 2 || cards[0].Series.Year != 2024 || cards[1].Series.Year != 1998 {
+		t.Fatalf("%+v", cards)
+	}
+}
+
+func TestMergeKeepsManualDetails(t *testing.T) {
+	ctx := t.Context()
+	s, r, sc := fixture(t)
+	put(t, r, "1.mkv", "one")
+	scan(t, sc, r)
+	cards, err := s.Series(ctx, domain.SeriesQuery{})
+	check(t, err)
+	other, err := s.CreateSeries(ctx, "Other", domain.SeriesTV)
+	check(t, err)
+	one, absolute := 1.0, 13.0
+	from, err := s.EnsureEpisode(ctx, domain.Episode{SeriesID: other, Number: &one, Absolute: &absolute, Title: "手写标题", AirDate: "2024-01-01", Origin: domain.OriginManual}, nil)
+	check(t, err)
+	into := cards[0].Next.ID
+	check(t, s.SetWatched(ctx, from, true, time.Now()))
+	check(t, s.SetWatched(ctx, into, true, time.Now()))
+	check(t, s.MergeSeries(ctx, cards[0].Series.ID, other))
+	v, err := s.EpisodeByID(ctx, into)
+	check(t, err)
+	e := v.Episode
+	if e.Title != "手写标题" || e.AirDate != "2024-01-01" || e.Absolute == nil || *e.Absolute != 13 || e.Origin != domain.OriginManual || v.Watch.Count != 2 {
+		t.Fatalf("%+v %+v", e, v.Watch)
+	}
+}
