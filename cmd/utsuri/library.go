@@ -25,7 +25,7 @@ func catalog() map[string][2]string {
 		"error":               {"Error", "错误"},
 		"interrupted":         {"Interrupted", "中断"},
 		"":                    {"Playing", "播放中"},
-		"usage":               {"Usage: utsuri [--db path] [--json] [--lang en|zh-Hans] scan|library|roots|inspect|play|continue|history|watched|unwatched|doctor|version", "用法：utsuri [--db 路径] [--json] [--lang en|zh-Hans] scan|library|roots|inspect|play|continue|history|watched|unwatched|doctor|version"},
+		"usage":               {usageEN, usageZH},
 		"not_found":           {"Not found", "未找到"},
 		"invalid_argument":    {"Invalid argument", "参数无效"},
 		"invalid_state":       {"Invalid state", "状态无效"},

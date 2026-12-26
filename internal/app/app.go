@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"utsuri/internal/domain"
@@ -125,9 +126,15 @@ type Inspection struct {
 }
 
 func (a *App) Inspect(ctx context.Context, path string) (Inspection, error) {
-	dir := filepath.Dir(path)
-	v := Inspection{Parsed: parser.Parse(filepath.Base(path), []string{filepath.Base(filepath.Dir(dir)), filepath.Base(dir)})}
-	var err error
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return Inspection{}, domain.E(domain.CodeInvalidArgument, "path", err)
+	}
+	parsed, err := a.parse(ctx, path)
+	if err != nil {
+		return Inspection{}, err
+	}
+	v := Inspection{Parsed: parsed}
 	v.Subtitles, err = subtitle.Discover(path)
 	if err != nil {
 		return v, err
@@ -137,4 +144,32 @@ func (a *App) Inspect(ctx context.Context, path string) (Inspection, error) {
 	}
 	v.Info, err = a.d.Prober.Probe(ctx, path)
 	return v, err
+}
+
+// parse reads a name in the context of the folders below its library root.
+// Outside the library only the nearest folder is trusted, and its parent when
+// that says nothing ("Title/Season 2"), since "Users" is never a title.
+func (a *App) parse(ctx context.Context, path string) (parser.Result, error) {
+	dir, name := filepath.Split(path)
+	dir = filepath.Clean(dir)
+	if a.Catalog != nil {
+		roots, err := a.Roots(ctx)
+		if err != nil {
+			return parser.Result{}, err
+		}
+		for _, r := range roots {
+			if rel, err := filepath.Rel(r.Path, dir); err == nil && filepath.IsLocal(rel) {
+				var dirs []string
+				if rel != "." {
+					dirs = strings.Split(filepath.ToSlash(rel), "/")
+				}
+				return parser.Parse(name, dirs), nil
+			}
+		}
+	}
+	r := parser.Parse(name, []string{filepath.Base(dir)})
+	if r.Title == "" {
+		r = parser.Parse(name, []string{filepath.Base(filepath.Dir(dir)), filepath.Base(dir)})
+	}
+	return r, nil
 }

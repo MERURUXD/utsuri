@@ -94,6 +94,10 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 	f.StringVar(&c.req.Subtitle, "sub", "", "")
 	// Parse a run of flags between each pair of positional arguments.
 	for len(args) > 0 {
+		if args[0] == "-h" || args[0] == "--help" {
+			c.cmd = "help"
+			return true
+		}
 		if args[0] == "--" {
 			c.args = append(c.args, args[1:]...)
 			break
@@ -184,7 +188,10 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 
 func run(args []string, _ io.Reader, stdout, stderr io.Writer, env func(string) string) int {
 	c := &cli{out: stdout, err: &lockedWriter{w: stderr}, tty: terminal(stderr), messages: catalog()}
-	if !c.parse(args, env) {
+	if ok := c.parse(args, env); c.cmd == "help" {
+		fmt.Fprintln(stdout, c.msg("usage"))
+		return 0
+	} else if !ok {
 		fmt.Fprintln(stderr, c.msg("usage"))
 		return 2
 	}
@@ -260,7 +267,7 @@ func (c *cli) execute(ctx context.Context) error {
 	defer db.Close()
 	d.Catalog = db
 	d.Store = db
-	d.Scanner = &library.Scanner{Store: db, Parse: parser.Parse, Prober: d.Prober}
+	d.Scanner = &library.Scanner{Store: db, Parse: parser.ParseFolder, Prober: d.Prober}
 	if c.cmd == "scan" {
 		if _, err := exec.LookPath("ffprobe"); err != nil {
 			d.Scanner.Prober = nil

@@ -121,7 +121,7 @@ func (p *Playback) SwitchVersion(ctx context.Context, id domain.AssetID) error {
 			if now.Generation != s.Generation || now.Index < 0 {
 				return domain.E(domain.CodeInvalidState, "switch version", nil)
 			}
-			list[s.Index] = p.app.item(a, false)
+			list[s.Index] = p.app.item(a, domain.EpisodeWatch{})
 			list[s.Index].Start = now.Position
 			tail := slices.DeleteFunc(list[s.Index+1:], func(i playback.Item) bool {
 				v, _ := assetID(i)

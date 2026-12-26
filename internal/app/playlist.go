@@ -40,12 +40,16 @@ func assetID(i playback.Item) (domain.AssetID, bool) {
 	return domain.AssetID(id), err == nil && id > 0
 }
 
-func (a *App) item(v domain.AssetView, watched bool) playback.Item {
+// item starts at the saved position unless the episode was finished after that
+// position was saved, possibly in another version. Progress made later belongs
+// to a new viewing and resumes.
+func (a *App) item(v domain.AssetView, w domain.EpisodeWatch) playback.Item {
 	i := playback.Item{Path: v.Path, Title: filepath.Base(v.Path)}
 	if v.Asset.ID != 0 {
 		i.Key = strconv.FormatInt(int64(v.Asset.ID), 10)
 	}
-	if !watched {
+	stale := w.Watched && (v.Progress == nil || w.WatchedAt != nil && !v.Progress.UpdatedAt.After(*w.WatchedAt))
+	if !stale {
 		i.Start = watch.ResumePosition(v.Progress, a.d.Policy)
 	}
 	return i
@@ -99,7 +103,7 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 		if v.Path == "" {
 			return nil, domain.E(domain.CodeUnavailable, "source", nil)
 		}
-		return []playback.Item{a.item(v, false)}, nil
+		return []playback.Item{a.item(v, domain.EpisodeWatch{})}, nil
 	}
 	if r.EpisodeID != 0 {
 		ep, e := a.EpisodeByID(ctx, r.EpisodeID)
@@ -144,7 +148,7 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 			if asset.Path == "" {
 				continue
 			}
-			item := a.item(asset, ep.Watch.Watched)
+			item := a.item(asset, ep.Watch)
 			if !chosen {
 				if target {
 					index = len(list)

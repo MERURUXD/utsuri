@@ -33,7 +33,16 @@ func fixture(t *testing.T) (*app.App, *playback.Mock, []domain.EpisodeView) {
 	// SQLite timestamps have millisecond precision. Give consecutive mock
 	// updates distinct times even when a version switch completes in one tick.
 	var ticks atomic.Int64
-	a := app.New(app.Deps{Clock: func() time.Time { return time.UnixMilli(ticks.Add(1)) }, Catalog: db, Store: db, PreferredLanguages: []string{"zh-Hans", "en"}, Engine: func() (playback.Backend, error) { return m, nil }})
+	used := false
+	a := app.New(app.Deps{Clock: func() time.Time { return time.UnixMilli(ticks.Add(1)) }, Catalog: db, Store: db, PreferredLanguages: []string{"zh-Hans", "en"}, Engine: func() (playback.Backend, error) {
+		// Later players get an engine of their own: closing one is final.
+		b := m
+		if used {
+			b = playback.NewMock()
+		}
+		used = true
+		return b, nil
+	}})
 	root, err := a.AddRoot(ctx, t.TempDir())
 	check(t, err)
 	var files []library.File
@@ -214,5 +223,38 @@ func TestStoredPreferencesAndWatchedStart(t *testing.T) {
 	check(t, err)
 	if prefs.SubtitleLang != "en" {
 		t.Fatal(prefs)
+	}
+}
+
+func TestRewatchResumes(t *testing.T) {
+	a, m, eps := fixture(t)
+	ctx := t.Context()
+	id := eps[0].Episode.ID
+	check(t, a.SetWatched(ctx, id, true))
+	p, err := a.OpenPlayer(ctx, app.PlayRequest{EpisodeID: id})
+	check(t, err)
+	if wait(t, p, 1, playback.UpdateState).Snapshot.Item.Start != 0 {
+		t.Fatal("a watched episode must start over")
+	}
+	check(t, p.SeekTo(ctx, 20*time.Second, playback.SeekExact))
+	wait(t, p, 1, playback.UpdateSeeked)
+	check(t, m.Emit(ctx, playback.Event{Generation: 1, Kind: playback.EventPosition, Position: 20 * time.Second}))
+	wait(t, p, 1, playback.UpdatePosition)
+	check(t, p.Close())
+	view, err := a.EpisodeByID(ctx, id)
+	check(t, err)
+	if !view.Watch.Watched {
+		t.Fatal("rewatching must not clear the watched state")
+	}
+	items, err := a.Continue(ctx, 1)
+	check(t, err)
+	if len(items) != 1 || items[0].Resume != 20*time.Second {
+		t.Fatalf("%+v", items)
+	}
+	p, err = a.OpenPlayer(ctx, app.PlayRequest{Continue: true})
+	check(t, err)
+	defer p.Close()
+	if got := wait(t, p, 1, playback.UpdateState).Snapshot.Item.Start; got != 20*time.Second {
+		t.Fatalf("rewatch resumed at %v", got)
 	}
 }
