@@ -1,0 +1,45 @@
+// Package app orchestrates use cases. It is the only entry point for user
+// interfaces, including the command line.
+package app
+
+import (
+	"context"
+	"time"
+
+	"utsuri/internal/domain"
+)
+
+// Catalog is what use cases need from the media library. Single lookups fail
+// with domain.CodeNotFound when the row does not exist.
+type Catalog interface {
+	Roots(ctx context.Context) ([]domain.LibraryRoot, error)
+	AddRoot(ctx context.Context, path string, at time.Time) (domain.LibraryRoot, error) // idempotent
+	RemoveRoot(ctx context.Context, id domain.RootID) error                             // never touches files
+
+	Series(ctx context.Context, q domain.SeriesQuery) ([]domain.SeriesCard, error)
+	SeriesByID(ctx context.Context, id domain.SeriesID) (domain.SeriesCard, error)
+	Episodes(ctx context.Context, id domain.SeriesID) ([]domain.EpisodeView, error) // seasons, then regular before extras, then number
+	EpisodeByID(ctx context.Context, id domain.EpisodeID) (domain.EpisodeView, error)
+	AssetByID(ctx context.Context, id domain.AssetID) (domain.AssetView, error)
+	AssetByPath(ctx context.Context, path string) (domain.AssetView, error)
+	Pending(ctx context.Context) ([]domain.AssetView, error)
+
+	Continue(ctx context.Context, limit int) ([]domain.ContinueItem, error)
+	History(ctx context.Context, limit, offset int) ([]domain.HistoryItem, error)
+	DeleteHistory(ctx context.Context, id domain.HistoryID) error
+	ClearHistory(ctx context.Context) error // keeps watched state and progress
+
+	SetFavorite(ctx context.Context, id domain.SeriesID, favorite bool) error
+	RenameSeries(ctx context.Context, id domain.SeriesID, title string) error // becomes manual, the old title an alias
+	MergeSeries(ctx context.Context, into, from domain.SeriesID) error
+	// AssignAsset replaces an asset's episodes by hand; the match becomes manual.
+	AssignAsset(ctx context.Context, id domain.AssetID, episodes []domain.EpisodeID) error
+	// EnsureEpisode finds or creates a slot; used by manual correction.
+	EnsureEpisode(ctx context.Context, e domain.Episode, season *int) (domain.EpisodeID, error)
+	CreateSeries(ctx context.Context, title string, kind domain.SeriesKind) (domain.SeriesID, error)
+
+	Prefs(ctx context.Context, id domain.AssetID) (domain.AssetPrefs, error) // zero value when absent
+	SavePrefs(ctx context.Context, p domain.AssetPrefs) error
+	ExternalIDs(ctx context.Context, kind domain.EntityKind, id int64) ([]domain.ExternalID, error)
+	SetExternalID(ctx context.Context, x domain.ExternalID) error
+}

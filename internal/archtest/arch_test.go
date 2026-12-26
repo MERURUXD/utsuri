@@ -1,0 +1,84 @@
+// Package archtest enforces the dependency rules of AGENTS.md.
+package archtest
+
+import (
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+const module = "utsuri/"
+
+// allowed lists the internal packages each package may import in non-test code.
+var allowed = map[string][]string{
+	"internal/domain":       {},
+	"internal/parser":       {"internal/domain"},
+	"internal/probe":        {"internal/domain"},
+	"internal/subtitle":     {"internal/domain"},
+	"internal/playback":     {"internal/domain"},
+	"internal/playback/mpv": {"internal/domain", "internal/playback"},
+	"internal/library":      {"internal/domain", "internal/parser", "internal/probe"},
+	"internal/watch":        {"internal/domain", "internal/playback"},
+	"internal/store/sqlite": {"internal/domain", "internal/library", "internal/watch", "internal/parser"},
+	"internal/app":          {"internal/domain", "internal/library", "internal/parser", "internal/playback", "internal/probe", "internal/subtitle", "internal/watch"},
+}
+
+// restricted maps third-party import prefixes to the only package allowed to use them.
+var restricted = map[string]string{
+	"github.com/ebitengine/purego": "internal/playback/mpv",
+	"modernc.org/sqlite":           "internal/store/sqlite",
+}
+
+func TestDependencyDirection(t *testing.T) {
+	root := filepath.Join("..", "..")
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && strings.HasPrefix(d.Name(), ".") && path != root {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		pkg := filepath.ToSlash(rel)
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		for _, spec := range file.Imports {
+			name, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				return err
+			}
+			if name == "C" {
+				t.Errorf("%s: cgo is not allowed", path)
+			}
+			for prefix, owner := range restricted {
+				if strings.HasPrefix(name, prefix) && pkg != owner {
+					t.Errorf("%s imports %s, reserved for %s", path, name, owner)
+				}
+			}
+			rules, known := allowed[pkg]
+			if inner, ok := strings.CutPrefix(name, module); ok && known && !slices.Contains(rules, inner) {
+				t.Errorf("%s must not import %s", path, name)
+			}
+		}
+		if _, known := allowed[pkg]; !known && strings.HasPrefix(pkg, "internal/") && pkg != "internal/archtest" {
+			t.Errorf("%s: package has no dependency rule; add one", pkg)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
