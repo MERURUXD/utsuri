@@ -53,6 +53,7 @@ func catalog() map[string][2]string {
 		"status":              {"Status", "状态"},
 		"season":              {"Season", "季"},
 		"favorite":            {"Favorite", "收藏"},
+		"upscaleLowered":      {"Dropping frames, upscaling lowered to", "掉帧过多，超分已降为"},
 		"noProbe":             {"ffprobe unavailable, skipping metadata", "未找到 ffprobe，跳过媒体探测"},
 		"scan":                {"Processed %d/%d files, %d problems", "已处理 %d/%d 个文件，%d 个问题"},
 		"opening":             {"Opening", "正在打开"},

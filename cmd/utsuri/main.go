@@ -56,6 +56,7 @@ type cli struct {
 	episode                              string
 	season                               int
 	speed, volume                        float64
+	upscale                              string
 	req                                  app.PlayRequest
 	cmd                                  string
 	args                                 []string
@@ -87,6 +88,7 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 	f.BoolVar(&c.clear, "clear", false, "")
 	f.BoolVar(&c.mute, "mute", false, "")
 	f.Float64Var(&c.speed, "speed", 1, "")
+	f.StringVar(&c.upscale, "upscale", string(playback.UpscaleOff), "")
 	f.Float64Var(&c.volume, "volume", 100, "")
 	f.DurationVar(&c.req.From, "from", 0, "")
 	f.BoolVar(&c.req.StartOver, "start-over", false, "")
@@ -153,7 +155,7 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 	case "history":
 		allowed = "clear"
 	case "play", "continue":
-		allowed = "from start-over no-next sub speed volume mute null"
+		allowed = "from start-over no-next sub speed volume mute null upscale"
 		if c.cmd == "continue" {
 			allowed += " list"
 			c.req.Continue = true
@@ -170,7 +172,7 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 				c.req.SeriesID = domain.SeriesID(number(c.series))
 			}
 		}
-		if c.req.Validate() != nil || !(c.volume >= 0 && c.volume <= 100) || !(c.speed > 0) || math.IsInf(c.speed, 0) {
+		if c.req.Validate() != nil || !playback.Upscale(c.upscale).Valid() || !(c.volume >= 0 && c.volume <= 100) || !(c.speed > 0) || math.IsInf(c.speed, 0) {
 			return false
 		}
 	default:
@@ -327,11 +329,12 @@ func (c *cli) play(ctx context.Context) (err error) {
 	if tty {
 		defer fmt.Fprintln(c.err)
 	}
-	for _, e := range []error{p.SetVolume(ctx, c.volume), p.SetMuted(ctx, c.mute), p.SetSpeed(ctx, c.speed)} {
+	for _, e := range []error{p.SetVolume(ctx, c.volume), p.SetMuted(ctx, c.mute), p.SetSpeed(ctx, c.speed), p.SetUpscale(ctx, playback.Upscale(c.upscale))} {
 		if e != nil && domain.CodeOf(e) != domain.CodeBackendUnavailable {
 			return e
 		}
 	}
+	upscale := playback.Upscale(c.upscale)
 	for {
 		select {
 		case <-ctx.Done():
@@ -345,6 +348,11 @@ func (c *cli) play(ctx context.Context) (err error) {
 			case playback.UpdateSettings, playback.UpdateSeeked:
 				if s.Err != nil {
 					c.failure(s.Err)
+				}
+				// Ignore updates from before the choice was made.
+				if s.Upscale == playback.Upscale(c.upscale) && s.UpscaleActive != upscale {
+					upscale = s.UpscaleActive
+					fmt.Fprintf(c.err, "\n%s: %s\n", c.msg("upscaleLowered"), upscale)
 				}
 			case playback.UpdateItemEnded:
 				if u.Outcome == playback.OutcomeError {

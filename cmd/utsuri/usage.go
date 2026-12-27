@@ -22,6 +22,8 @@ Playback
   continue [--list]                  resume the most recent item, or list all
       --from 1m30s   --start-over   --no-next   --sub <file>
       --speed 1.5    --volume 0-100   --mute     --null (no window, no sound)
+      --upscale off|light|standard|restore
+                                     sharper enlargement; lowered by itself when frames drop
 
 Records
   history [--clear]
@@ -56,6 +58,8 @@ const usageZH = `用法：utsuri <命令> [选项]
   continue [--list]                  续播最近一项，或列出全部
       --from 1m30s   --start-over 从头播放   --no-next 不连播   --sub <字幕文件>
       --speed 1.5    --volume 0-100          --mute 静音        --null 无窗口无声音
+      --upscale off|light|standard|restore
+                                     超分：关闭、省电、标准、修复老片；掉帧时自动降档
 
 记录
   history [--clear]

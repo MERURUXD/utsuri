@@ -59,8 +59,11 @@ type Backend struct {
 	started, requested, seeking bool
 	events, in                  chan playback.Event
 	closing                     chan struct{}
+	upscale                     playback.Upscale // guarded by gate, like shaders
+	shaders                     string
 	wg                          sync.WaitGroup
 	once                        sync.Once
+	closeErr                    error
 }
 
 var _ playback.Backend = (*Backend)(nil)
@@ -95,6 +98,7 @@ func Open(o Options) (*Backend, error) {
 		a:       a,
 		info:    Info{Path: path, APIVersion: a.version()},
 		options: o,
+		upscale: playback.UpscaleOff,
 		gate:    make(chan struct{}, 1),
 		entries: make(map[int64]playback.Generation),
 		events:  make(chan playback.Event, 64),
@@ -178,8 +182,11 @@ func (b *Backend) Close() error {
 		// The library stays loaded: it registers Objective-C classes and starts
 		// framework threads that cannot survive being unmapped.
 		b.a.destroy(b.h)
+		if b.shaders != "" {
+			b.closeErr = os.RemoveAll(b.shaders)
+		}
 	})
-	return nil
+	return b.closeErr
 }
 
 func (b *Backend) with(ctx context.Context, f func() error) error {
