@@ -40,6 +40,9 @@ type Catalog interface {
 
 	Prefs(ctx context.Context, id domain.AssetID) (domain.AssetPrefs, error) // zero value when absent
 	SavePrefs(ctx context.Context, p domain.AssetPrefs) error
+	DanmakuLink(ctx context.Context, id domain.AssetID) (domain.DanmakuLink, error) // zero value when absent
+	SaveDanmakuLink(ctx context.Context, l domain.DanmakuLink) error                // an automatic link never replaces a manual one
+	DeleteDanmakuLink(ctx context.Context, id domain.AssetID) error
 	ExternalIDs(ctx context.Context, kind domain.EntityKind, id int64) ([]domain.ExternalID, error)
 	SetExternalID(ctx context.Context, x domain.ExternalID) error
 }

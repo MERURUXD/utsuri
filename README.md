@@ -10,6 +10,7 @@
 - 文件改名、搬家后，进度和已看状态不丢；硬盘没接上时，记录保留。
 - 播放、续播、自动连播、同一集多个版本切换、外挂字幕自动匹配。
 - 按"真正播过的部分"判断是否看完，直接拖到片尾不算。
+- 读取视频旁的弹幕文件，或在你配置后从弹弹play 获取；目前只能查看，还不能显示在画面上。
 - 从不写入、移动或删除你的媒体文件，也不读写你的 mpv 或 IINA 配置。
 
 ## 准备
@@ -62,7 +63,7 @@ go test -tags mpv ./...
 
 第二条使用真实 libmpv，画面和声音都是空输出，不会弹窗或出声。
 
-规则见 [AGENTS.md](AGENTS.md)，文档从 [架构](docs/architecture.md) 开始：[数据模型](docs/data-model.md)、[播放器接入](docs/player-integration.md)、[UI 接入分析](docs/ui-integration.md)、[路线图](docs/roadmap.md)、[依赖](docs/dependencies.md)。
+规则见 [AGENTS.md](AGENTS.md)，文档从 [架构](docs/architecture.md) 开始：[数据模型](docs/data-model.md)、[播放器接入](docs/player-integration.md)、[UI 接入分析](docs/ui-integration.md)、[路线图](docs/roadmap.md)、[依赖](docs/dependencies.md)、[超分](docs/upscaling.md)、[弹幕](docs/danmaku.md)。
 
 ## 许可证
 

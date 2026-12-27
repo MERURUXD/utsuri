@@ -21,12 +21,13 @@ var allowed = map[string][]string{
 	"internal/parser":       {"internal/domain"},
 	"internal/probe":        {"internal/domain"},
 	"internal/subtitle":     {"internal/domain"},
+	"internal/danmaku":      {"internal/domain"},
 	"internal/playback":     {"internal/domain"},
 	"internal/playback/mpv": {"internal/domain", "internal/playback"},
 	"internal/library":      {"internal/domain", "internal/parser", "internal/probe"},
 	"internal/watch":        {"internal/domain", "internal/playback"},
 	"internal/store/sqlite": {"internal/domain", "internal/library", "internal/watch", "internal/parser"},
-	"internal/app":          {"internal/domain", "internal/library", "internal/parser", "internal/playback", "internal/probe", "internal/subtitle", "internal/watch"},
+	"internal/app":          {"internal/danmaku", "internal/domain", "internal/library", "internal/parser", "internal/playback", "internal/probe", "internal/subtitle", "internal/watch"},
 }
 
 // restricted maps third-party import prefixes to the only package allowed to use them.

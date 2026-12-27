@@ -99,3 +99,22 @@ func TestExplicitStart(t *testing.T) {
 		}
 	}
 }
+
+func TestDanmakuCommands(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "test.db")
+	video := filepath.Join(t.TempDir(), "Show - 01.mkv")
+	xml := `<i><d p="1,1,25,1,1,0,a,1">哈</d><d p="2,1,25,1,1,0,a,2">哈</d><d p="3,1,25,1,1,0,a,3">剧透</d></i>`
+	for path, text := range map[string]string{video: "video", strings.TrimSuffix(video, ".mkv") + ".xml": xml} {
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := invoke(t, db, 0, "danmaku", "show", video, "--merge", "5s", "--block", "剧透，x"); !strings.Contains(got, "1 / 3") || !strings.Contains(got, "哈 ×2") {
+		t.Fatal(got)
+	}
+	invoke(t, db, 1, "danmaku", "search", "标题")
+	invoke(t, db, 1, "danmaku", "link", video, "5") // not in the library
+	invoke(t, db, 2, "danmaku", "link", video, "x")
+	invoke(t, db, 2, "danmaku", "show")
+	invoke(t, db, 2, "danmaku")
+}

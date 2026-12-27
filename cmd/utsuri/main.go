@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"utsuri/internal/app"
+	"utsuri/internal/danmaku"
 	"utsuri/internal/domain"
 	"utsuri/internal/library"
 	"utsuri/internal/parser"
@@ -56,7 +57,10 @@ type cli struct {
 	episode                              string
 	season                               int
 	speed, volume                        float64
-	upscale                              string
+	upscale, block                       string
+	merge, shift                         time.Duration
+	refresh                              bool
+	dandanID, dandanSecret               string
 	req                                  app.PlayRequest
 	cmd                                  string
 	args                                 []string
@@ -89,6 +93,11 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 	f.BoolVar(&c.mute, "mute", false, "")
 	f.Float64Var(&c.speed, "speed", 1, "")
 	f.StringVar(&c.upscale, "upscale", string(playback.UpscaleOff), "")
+	f.StringVar(&c.block, "block", "", "")
+	f.DurationVar(&c.merge, "merge", 0, "")
+	f.DurationVar(&c.shift, "shift", 0, "")
+	f.BoolVar(&c.refresh, "refresh", false, "")
+	c.dandanID, c.dandanSecret = env("UTSURI_DANDANPLAY_ID"), env("UTSURI_DANDANPLAY_SECRET")
 	f.Float64Var(&c.volume, "volume", 100, "")
 	f.DurationVar(&c.req.From, "from", 0, "")
 	f.BoolVar(&c.req.StartOver, "start-over", false, "")
@@ -127,7 +136,7 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 		return false
 	}
 	c.cmd, c.args = c.args[0], c.args[1:]
-	if c.cmd == "library" || c.cmd == "roots" {
+	if c.cmd == "library" || c.cmd == "roots" || c.cmd == "danmaku" {
 		if len(c.args) == 0 {
 			return false
 		}
@@ -150,6 +159,20 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 			count = 2
 		}
 	case "scan", "inspect", "library search", "library show", "roots remove", "watched", "unwatched":
+		count = 1
+	case "danmaku show":
+		count = 1
+		allowed = "refresh block merge"
+		if c.merge < 0 {
+			return false
+		}
+	case "danmaku search":
+		count = 1
+		allowed = "episode"
+	case "danmaku link":
+		count = 2
+		allowed = "shift"
+	case "danmaku unlink":
 		count = 1
 	case "library pending", "roots list", "doctor", "version":
 	case "history":
@@ -296,7 +319,16 @@ func (c *cli) execute(ctx context.Context) error {
 		}
 		return mpv.Open(opts)
 	}
+	if c.dandanID != "" && c.dandanSecret != "" {
+		d.Danmaku = &danmaku.Client{AppID: c.dandanID, Secret: c.dandanSecret}
+		if dir, err := os.UserCacheDir(); err == nil {
+			d.Danmaku.Dir = filepath.Join(dir, "utsuri", "danmaku")
+		}
+	}
 	c.app = app.New(d)
+	if strings.HasPrefix(c.cmd, "danmaku ") {
+		return c.danmaku(ctx)
+	}
 	if c.cmd == "play" || c.cmd == "continue" && !c.list {
 		return c.play(ctx)
 	}

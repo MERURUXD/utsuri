@@ -25,6 +25,14 @@ Playback
       --upscale off|light|standard|restore
                                      sharper enlargement; lowered by itself when frames drop
 
+Danmaku
+  danmaku show <file>                comments from <name>.xml next to the video, or online
+      --block "a,b"   --merge 5s (join identical comments)   --refresh
+  danmaku search <title> [--episode N]
+  danmaku link <file> <id> [--shift 1.5s] | danmaku unlink <file>
+                                     online use needs UTSURI_DANDANPLAY_ID and _SECRET;
+                                     it sends the file name, size, length and a partial hash
+
 Records
   history [--clear]
   watched <episode-id> | unwatched <episode-id>
@@ -60,6 +68,14 @@ const usageZH = `用法：utsuri <命令> [选项]
       --speed 1.5    --volume 0-100          --mute 静音        --null 无窗口无声音
       --upscale off|light|standard|restore
                                      超分：关闭、省电、标准、修复老片；掉帧时自动降档
+
+弹幕
+  danmaku show <文件>                读取视频旁的同名 .xml，或在线获取
+      --block "词1,词2" 屏蔽   --merge 5s 合并相同弹幕   --refresh 重新获取
+  danmaku search <标题> [--episode N]
+  danmaku link <文件> <编号> [--shift 1.5s] | danmaku unlink <文件>
+                                     在线功能需设置 UTSURI_DANDANPLAY_ID 和 _SECRET，
+                                     会向弹弹play发送文件名、大小、时长和部分内容的哈希
 
 记录
   history [--clear]
