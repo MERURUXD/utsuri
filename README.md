@@ -62,7 +62,7 @@ go test -tags mpv ./...
 
 第二条使用真实 libmpv，画面和声音都是空输出，不会弹窗或出声。
 
-规则见 [AGENTS.md](AGENTS.md)，文档从 [架构](docs/architecture.md) 开始：[数据模型](docs/data-model.md)、[播放器接入](docs/player-integration.md)、[UI 接入分析](docs/ui-integration.md)、[路线图](docs/roadmap.md)、[依赖](docs/dependencies.md)。
+规则见 [AGENTS.md](AGENTS.md)，文档从 [架构](docs/architecture.md) 开始：[数据模型](docs/data-model.md)、[播放器接入](docs/player-integration.md)、[UI 接入分析](docs/ui-integration.md)、[系统组件能力清单](docs/ui-capabilities.md)、[路线图](docs/roadmap.md)、[依赖](docs/dependencies.md)。
 
 ## 许可证
 
