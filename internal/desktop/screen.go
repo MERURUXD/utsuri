@@ -84,6 +84,8 @@ func (p *player) source() tone {
 	switch k := p.origin.(type) {
 	case stillKey:
 		return k.tone
+	case cardKey:
+		return k.tone
 	case heroKey:
 		return toneOf(k.series)
 	case coverKey:

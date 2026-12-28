@@ -2,110 +2,11 @@ package desktop
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
-	"utsuri/internal/app"
 	"utsuri/internal/domain"
 )
-
-func TestHistoryRowsPlayAndClear(t *testing.T) {
-	r, _, _ := customRig(t, map[string]string{
-		"海雾与口琴/[组] 海雾与口琴 - 01 [1080p].mkv": "matched ep1",
-	}, nil)
-
-	// Put a pending video in a second root so we can test both normal playAsset
-	// and offline playAsset failure.
-	extraDir := filepath.Join(r.dir, "extra")
-	pendingPath := filepath.Join(extraDir, "loose_clip.mkv")
-	if err := os.MkdirAll(extraDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(pendingPath, []byte("unmatched clip"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx := t.Context()
-	extraRoot, err := r.app.AddRoot(ctx, extraDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.app.Scan(ctx, extraRoot.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	s1 := seriesByTitle(t, r.app, "海雾与口琴")
-	saveProgress(t, r, app.PlayRequest{SeriesID: s1.Series.ID}, 45*time.Second)
-	saveProgress(t, r, app.PlayRequest{Path: pendingPath}, 90*time.Second)
-	r.desk.c.Post(r.desk.reload)
-
-	r.press("观看历史")
-	r.see("今天")
-	r.see("海雾与口琴")
-	r.see("第 1 集")
-	r.see("loose_clip.mkv")
-	r.see("待确认")
-	r.see("看了")
-	r.rest()
-
-	// Clicking play on a matched history row opens that episode.
-	r.press("播放 海雾与口琴")
-	m := <-r.mocks
-	r.until("played matched history row", func() bool {
-		opens := m.State().Opens
-		return len(opens) == 1 && strings.Contains(opens[0].Path, "海雾与口琴")
-	})
-	r.press("返回")
-	r.until("closed matched playback", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
-	r.rest()
-
-	// Clicking play on a pending history row invokes playAsset and opens the file.
-	r.press("播放 loose_clip.mkv")
-	m2 := nextMock(r)
-	r.until("playAsset opened pending file", func() bool {
-		opens := m2.State().Opens
-		return len(opens) == 1 && opens[0].Path == pendingPath
-	})
-	r.press("返回")
-	r.until("closed pending playback", func() bool { return m2.State().Closed && r.desk.player.Peek() == nil })
-	r.rest()
-
-	// Unplug the root holding loose_clip.mkv: playAsset reports that the disk is disconnected.
-	if err := os.RemoveAll(extraDir); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.app.Scan(ctx, extraRoot.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	r.desk.c.Post(r.desk.reload)
-	r.until("extra root offline", func() bool {
-		v := r.desk.shelf.Peek()
-		return v != nil && len(v.offline()) == 1
-	})
-	r.press("播放 loose_clip.mkv")
-	r.see("找不到文件，请检查硬盘是否连接")
-
-	// Delete one history entry, then clear the rest through the confirmation dialog.
-	before, err := r.app.History(ctx, 50, 0)
-	if err != nil || len(before) < 2 {
-		t.Fatalf("expected at least 2 history items, got %d, %v", len(before), err)
-	}
-	r.press("删除记录")
-	r.until("one history row removed", func() bool {
-		now, err := r.app.History(ctx, 50, 0)
-		return err == nil && len(now) == len(before)-1
-	})
-
-	r.press("清空")
-	r.see("清空观看历史？")
-	r.press("清空")
-	r.see("没有观看记录")
-	if left, err := r.app.History(ctx, 50, 0); err != nil || len(left) != 0 {
-		t.Fatalf("history not empty after clear: %+v, %v", left, err)
-	}
-}
 
 func TestKindName(t *testing.T) {
 	cases := []struct {
@@ -159,22 +60,6 @@ func TestEpisodeName(t *testing.T) {
 }
 
 func TestWordsTimeAndFormatting(t *testing.T) {
-	spentCases := []struct {
-		d    time.Duration
-		want string
-	}{
-		{0, "看了不到 1 分钟"},
-		{59 * time.Second, "看了不到 1 分钟"},
-		{time.Minute, "看了 1 分钟"},
-		{90 * time.Second, "看了 2 分钟"},
-		{24 * time.Minute, "看了 24 分钟"},
-	}
-	for _, tc := range spentCases {
-		if got := spent(tc.d); got != tc.want {
-			t.Errorf("spent(%v) = %q, want %q", tc.d, got, tc.want)
-		}
-	}
-
 	loc := time.FixedZone("CST", 8*3600)
 	now := time.Date(2026, 10, 15, 14, 0, 0, 0, loc) // Thursday
 	dayCases := []struct {

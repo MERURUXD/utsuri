@@ -82,7 +82,6 @@ type shelf struct {
 	counts   map[domain.SeriesFilter]int
 	resume   []domain.ContinueItem
 	pending  []domain.AssetView
-	history  []domain.HistoryItem
 	roots    []domain.LibraryRoot
 	totals   map[domain.RootID]rootTotal
 	paths    map[string]domain.SeriesID
@@ -120,6 +119,7 @@ type desk struct {
 	artwork     artworkSync
 	downloads   downloadView
 	follows     followView
+	history     *historyView
 	calls       detailCalls
 	darkHero    *ui.Signal[domain.SeriesID] // whose page has a dark picture under the bar
 	artCache    *artAnalysisCache
@@ -172,6 +172,7 @@ func New(h Host) *Desk {
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	d.downloads.list = ui.NewSignal(&downloadList{})
 	d.follows.list = ui.NewSignal(&followList{})
+	d.history = newHistoryView()
 	d.gallery = newGallery(d.run)
 	return &Desk{d}
 }
@@ -297,9 +298,6 @@ func (d *desk) read(ctx context.Context) (*shelf, error) {
 		return nil, err
 	}
 	if v.pending, err = d.App.Pending(ctx); err != nil {
-		return nil, err
-	}
-	if v.history, err = d.App.History(ctx, 300, 0); err != nil {
 		return nil, err
 	}
 	if v.roots, err = d.App.Roots(ctx); err != nil {

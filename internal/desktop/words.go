@@ -90,10 +90,6 @@ func spaced(d time.Duration) string {
 	}
 }
 
-func spent(d time.Duration) string {
-	return "看了" + spaced(d)
-}
-
 func days(now, t time.Time) int {
 	y, m, d := now.Date()
 	today := time.Date(y, m, d, 12, 0, 0, 0, time.UTC)

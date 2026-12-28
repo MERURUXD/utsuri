@@ -26,6 +26,8 @@ var (
 	// The calendar's days come in before what is in them unfolds.
 	unfoldWait = 180 * time.Millisecond
 	frameTime  = 16 * time.Millisecond
+	// A page that rests this long is where the user wants it.
+	restTime = 200 * time.Millisecond
 
 	fadeColors = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverTime}})
 	// fadeOpacity is for what gets clearer under the pointer.
@@ -43,6 +45,11 @@ var (
 	settle = s.Of(
 		ui.Animate(&ui.Transition{Position: true, Opacity: true, Pose: true, Animation: ui.Animation{Duration: enterTime, Ease: arrive}, ExitDuration: exitTime, ExitEase: ui.EaseIn}),
 		s.Enter(s.Opacity(0), s.Y(8)), s.Exit(s.Opacity(0)),
+	)
+	// clearing empties a page: what was there is gone before what says so comes.
+	clearing = s.Of(
+		ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: enterTime, Ease: arrive}, ExitDuration: exitTime, ExitEase: ui.EaseIn, AfterExits: true}),
+		s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
 	)
 	// swap turns one icon into another in place.
 	swap = ui.ContentTransition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: arrive}}

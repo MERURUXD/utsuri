@@ -454,13 +454,7 @@ func (d *desk) tools(r route) {
 	case pageFolders:
 		accentButton("添加文件夹", iconPlus, func() { d.addFolder(d.PickFolder()) })
 	case pageHistory:
-		ask := ui.NewSignal(false)
-		ui.Show(func() bool { v := d.shelf.Get(); return v != nil && len(v.history) > 0 }, func() {
-			barButton("清空", nil, func() { ask.Set(true) })
-		})
-		ui.AlertDialog(ask, "清空观看历史？", "不影响观看进度，清空后无法恢复",
-			ui.AlertButton{Label: "取消"},
-			ui.AlertButton{Label: "清空", Destructive: true, OnClick: func() { d.change("clear history", d.App.ClearHistory) }})
+		d.historyTools()
 	}
 }
 

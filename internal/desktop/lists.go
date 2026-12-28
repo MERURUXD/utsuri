@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -24,117 +23,6 @@ func (d *desk) column(name string, fn func()) {
 				fn()
 			})
 		})
-	})
-}
-
-func (d *desk) historyPage() {
-	ui.DynamicOn(func() int {
-		switch v := d.shelf.Get(); {
-		case v == nil:
-			return 0
-		case len(v.history) == 0:
-			return 1
-		}
-		return 2
-	}, func(n int) {
-		switch n {
-		case 1:
-			d.blankPage(blank{duo(duoClock, 48), "没有观看记录", "", nil})
-		case 2:
-			d.column("history", d.historyRows)
-		}
-	})
-}
-
-type historyRow struct {
-	id   domain.HistoryID // 0 for a day's name
-	day  string
-	item domain.HistoryItem
-}
-
-func (d *desk) historyRows() {
-	rows := func() []historyRow {
-		var out []historyRow
-		now, day := time.Now(), ""
-		for _, h := range d.shelf.Get().history {
-			if n := dayName(now, h.History.StartedAt); n != day {
-				day = n
-				out = append(out, historyRow{day: day})
-			}
-			out = append(out, historyRow{h.History.ID, day, h})
-		}
-		return out
-	}
-	type key struct {
-		id  domain.HistoryID
-		day string
-	}
-	ui.For(rows, func(r historyRow) key {
-		if r.id != 0 {
-			return key{id: r.id}
-		}
-		return key{day: r.day}
-	}, func(r historyRow) {
-		if r.id == 0 {
-			ui.Text(r.day).Role(ui.RoleHeading).Style(h3, s.Padding(16, 0, 8, 0), settle)
-			return
-		}
-		h := r.item
-		name, sub := h.Name, "待确认"
-		look := tone(0)
-		if h.Series != nil {
-			name, sub, look = h.Series.Title, "", toneOf(h.Series.ID)
-			if h.Episode != nil {
-				sub = episodeName(*h.Episode)
-			}
-		}
-		key := stillKey{h.History.AssetID, look}
-		row := ui.Row().Group().Style(s.Height(74), s.Padding(0, 10, 0, 8), s.Gap(14), s.Radius(12), settle, s.Hover(s.Background(surface)))
-		row.Children(func() {
-			ui.ButtonBase().Label("播放 "+name).OnClick(func() {
-				r := app.PlayRequest{}
-				if h.Episode != nil {
-					r.EpisodeID = h.Episode.ID
-					d.play(r, key)
-					return
-				}
-				d.playAsset(h.History.AssetID, key)
-			}).Style(s.Width(100), s.Height(56), s.NoShrink(true)).Children(func() {
-				sleeve(look, 100, 56, numeral(h.Episode)).Style(cover, s.Radius(8), carry(key, false))
-				ui.Row().PassThrough(true).Style(cover, center, s.Opacity(0), s.GroupHover(s.Opacity(1)), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime}})).Children(func() {
-					ui.Row().Style(center, s.Size(s.Px(28)), s.Radius(8), s.Background(white), s.TextColor(onWhite)).Children(func() { glyph(iconPlay, 14) })
-				})
-			})
-			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
-				ui.Text(name).Style(strong, cut)
-				ui.Text(sub).Style(small, cut)
-			})
-			ui.Text(spent(h.History.Played)).Style(s.FontSize(13), s.TextColor(muted), s.NoShrink(true))
-			ui.Text(h.History.StartedAt.Local().Format("15:04")).Style(s.FontSize(13), s.TextColor(muted), s.Width(44), s.NoShrink(true), s.TextAlign(s.End))
-			iconButton("删除记录", iconTrash, 32, func() {
-				d.change("delete history", func(ctx context.Context) error {
-					_, err := d.App.DeleteHistory(ctx, []domain.HistoryID{r.id})
-					return err
-				})
-			}).Style(s.TextColor(muted))
-		})
-	})
-}
-
-// playAsset plays a file that belongs to no episode.
-func (d *desk) playAsset(id domain.AssetID, key any) {
-	d.run(func(ctx context.Context) func() {
-		a, err := d.App.AssetByID(ctx, id)
-		return func() {
-			switch {
-			case err != nil:
-				d.fail(failure(err))
-			case a.Path == "":
-				d.fail("找不到文件，请检查硬盘是否连接")
-			default:
-				d.play(app.PlayRequest{Path: a.Path}, key)
-			}
-		}
 	})
 }
 
