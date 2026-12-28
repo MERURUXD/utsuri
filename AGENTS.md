@@ -1,6 +1,6 @@
 # Utsuri: rules for contributors and coding agents
 
-Utsuri is a local-first anime library and player. Go core, SQLite, libmpv. No UI yet: `cmd/utsuri` is the first client of `internal/app`.
+Utsuri is a local-first anime library and player. Go core, SQLite, libmpv, MyGo. `cmd/utsuri` and `cmd/utsuri-desktop` are the clients of `internal/app`.
 
 ## Boundaries (enforced by `internal/archtest`)
 
@@ -8,6 +8,7 @@ Utsuri is a local-first anime library and player. Go core, SQLite, libmpv. No UI
 - `app` is the only entry point for user interfaces. It never imports `store/sqlite` or `playback/mpv`; `cmd` wires them.
 - Only `playback/mpv` may touch libmpv or purego. No mpv name, type or property leaks out of it.
 - Only `store/sqlite` may import the SQLite driver.
+- Only `desktop`, `desktop/glass` and `cmd/utsuri-desktop` may import MyGo.
 - No cgo: everything builds with `CGO_ENABLED=0`.
 - Video pixels never travel through Go channels or slices. Video output is configured when the engine is constructed.
 - No HTTP server, no global mutable state, no `init` with side effects, no speculative interfaces.

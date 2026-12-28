@@ -1,0 +1,76 @@
+package desktop
+
+import (
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"utsuri/internal/domain"
+)
+
+// One curve per role: what grows from one place to another leaves fast and
+// settles slowly, what arrives eases out, what leaves eases in.
+var (
+	glide  = ui.CubicBezier(0.32, 0.72, 0, 1)
+	arrive = ui.CubicBezier(0.22, 1, 0.36, 1)
+
+	hoverTime = 120 * time.Millisecond
+	leaveTime = 60 * time.Millisecond
+	exitTime  = 120 * time.Millisecond
+	menuTime  = 160 * time.Millisecond
+	enterTime = 240 * time.Millisecond
+	foldTime  = 420 * time.Millisecond
+	openTime  = 420 * time.Millisecond
+
+	fadeColors = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverTime}})
+	// fadeOpacity is for what gets clearer under the pointer.
+	fadeOpacity = ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime}})
+	raise       = ui.Animate(&ui.Transition{Pose: true, Shadow: true, Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: arrive}})
+	fade        = s.Of(
+		ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 160 * time.Millisecond}, ExitDuration: exitTime, ExitEase: ui.EaseIn}),
+		s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
+	)
+	appear = from(0, 8)
+
+	// settle moves the rows of a list into the room others leave.
+	settle = s.Of(
+		ui.Animate(&ui.Transition{Position: true, Opacity: true, Pose: true, Animation: ui.Animation{Duration: enterTime, Ease: arrive}, ExitDuration: exitTime, ExitEase: ui.EaseIn}),
+		s.Enter(s.Opacity(0), s.Y(8)), s.Exit(s.Opacity(0)),
+	)
+	// swap turns one icon into another in place.
+	swap = ui.ContentTransition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: arrive}}
+	// slide moves the mark of what is chosen along a list.
+	slide = ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
+	digit = ui.ContentTransition{Numeric: true, Animation: ui.Animation{Duration: 380 * time.Millisecond, Ease: arrive}}
+)
+
+// from brings a page in from x, y, the way the user goes. The page before it
+// leaves at once, so that the two are never read together.
+func from(x, y float32) s.Attr {
+	return s.Of(
+		ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: enterTime, Ease: arrive}, ExitDuration: leaveTime}),
+		s.Enter(s.Opacity(0), s.X(x), s.Y(y)), s.Exit(s.Opacity(0)),
+	)
+}
+
+// What carries over from one view to the next has one of these identities in
+// both. A series can show several times on a page, so a cover also names the
+// shelf it stands on.
+type (
+	coverKey struct {
+		series domain.SeriesID
+		shelf  string
+	}
+	heroKey  struct{ series domain.SeriesID }
+	stillKey struct {
+		asset domain.AssetID
+		tone  tone
+	}
+)
+
+// carry lets an element continue another of the same identity. With scale its
+// content keeps its layout and grows with it.
+func carry(key any, scale bool) s.Attr {
+	return ui.Animate(&ui.Transition{Opacity: true, Radius: true, Match: key, Fly: true, ScaleContent: scale, Animation: ui.Animation{Duration: openTime, Ease: glide}})
+}

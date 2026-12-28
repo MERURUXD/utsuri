@@ -1,0 +1,11 @@
+The Go code comes from Sukimi Desktop
+(https://github.com/MERURUXD/sukimi-desktop), Copyright 2026 MERURUXD,
+licensed under the Apache License, Version 2.0 (see LICENSE). It ports the
+line renderer of Kubai Icons.
+
+icons_data.json comes from Kubai Icons 0.35.2
+(https://github.com/kubai087/kubai-icons), MIT License (see LICENSE-ICONS;
+notices of Lucide and Feather in THIRD-PARTY-NOTICES.txt).
+
+Changes: only the icons in use and one stroke width are kept, and functions
+without a use here are removed.

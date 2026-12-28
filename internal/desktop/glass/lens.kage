@@ -1,0 +1,49 @@
+package main
+
+// A raised, clear lens: it covers more than the control beneath and shows that control drawn in slightly from its rim.
+var Lift float
+var Light bool
+// Part is how far the color channels separate at the rounded ends, in DIP.
+var Part float
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	half := rectSize()*0.5
+	r := min(half.x, half.y)
+	q := pos-half
+	v := q-clamp(q, vec2(r)-half, half-vec2(r))
+	dist := length(v)
+	depth := r-dist
+	aa := clamp(depth*pixelScale()+0.5, 0.0, 1.0)
+	if aa <= 0.0 {
+		return vec4(0.0)
+	}
+	lift := clamp(Lift, 0.0, 1.0)
+	n := v / max(dist, 0.001)
+	// Read outward along the normal: nothing at the rim, most just inside it, nothing again over the label.
+	shift := 0.16 * r * lift * smoothstep(0.0, r*0.22, depth) * (1.0-smoothstep(r*0.34, r*0.74, depth))
+	p := pos + n*shift
+	src := backdropSample(p)
+	// Channels part toward the rounded ends only; along the straight sides the page and track edges would turn into colored stripes.
+	part := Part * lift * abs(n.x) * (1.0-smoothstep(r*0.18, r*0.42, depth))
+	// Stay inside the rim, or the lens's own shadow would tint the ends.
+	part = min(part, max(depth-shift-0.5, 0.0))
+	if part > 0.02 {
+		src.r = 0.5 * (backdropSample(p+n*part).r + backdropSample(p+n*part*0.55).r)
+		src.b = 0.5 * (backdropSample(p-n*part).b + backdropSample(p-n*part*0.55).b)
+	}
+	c := src.rgb
+	if !Light {
+		c = min(c*(1.0+0.33*lift), vec3(src.a))
+	}
+	c *= 1.0 - 0.045*lift*abs(n.x)*exp(-max(depth, 0.0)/3.0)
+	// A light edge along the top and bottom, then a fine dark outline that keeps the glass readable on a plain page.
+	glint := lift * abs(n.y) * (1.0-smoothstep(0.7, 2.2, depth))
+	outline := lift * clamp(0.5-(depth-0.75)*pixelScale(), 0.0, 1.0)
+	if Light {
+		c = mix(c, vec3(src.a), 0.60*glint)
+		c *= 1.0 - 0.20*outline
+	} else {
+		c = mix(c, vec3(src.a), 0.10*glint+0.20*outline)
+	}
+	return vec4(c, src.a) * aa
+}

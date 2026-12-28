@@ -17,23 +17,29 @@ const module = "utsuri/"
 
 // allowed lists the internal packages each package may import in non-test code.
 var allowed = map[string][]string{
-	"internal/domain":       {},
-	"internal/testmedia":    {},
-	"internal/parser":       {"internal/domain"},
-	"internal/probe":        {"internal/domain"},
-	"internal/subtitle":     {"internal/domain"},
-	"internal/playback":     {"internal/domain"},
-	"internal/playback/mpv": {"internal/domain", "internal/playback"},
-	"internal/library":      {"internal/domain", "internal/parser", "internal/probe"},
-	"internal/watch":        {"internal/domain", "internal/playback"},
-	"internal/store/sqlite": {"internal/domain", "internal/library", "internal/watch", "internal/parser"},
-	"internal/app":          {"internal/domain", "internal/library", "internal/parser", "internal/playback", "internal/probe", "internal/subtitle", "internal/watch"},
+	"internal/domain":           {},
+	"internal/testmedia":        {},
+	"internal/parser":           {"internal/domain"},
+	"internal/probe":            {"internal/domain"},
+	"internal/subtitle":         {"internal/domain"},
+	"internal/playback":         {"internal/domain"},
+	"internal/playback/mpv":     {"internal/domain", "internal/playback"},
+	"internal/library":          {"internal/domain", "internal/parser", "internal/probe"},
+	"internal/watch":            {"internal/domain", "internal/playback"},
+	"internal/store/sqlite":     {"internal/domain", "internal/library", "internal/watch", "internal/parser"},
+	"internal/schedule":         {"internal/domain"},
+	"internal/settings":         {"internal/domain"},
+	"internal/app":              {"internal/domain", "internal/library", "internal/parser", "internal/playback", "internal/probe", "internal/subtitle", "internal/watch"},
+	"internal/desktop/glass":    {},
+	"internal/desktop/lineicon": {},
+	"internal/desktop":          {"internal/app", "internal/desktop/glass", "internal/desktop/lineicon", "internal/domain", "internal/library", "internal/playback", "internal/schedule", "internal/settings"},
 }
 
-// restricted maps third-party import prefixes to the only package allowed to use them.
-var restricted = map[string]string{
-	"github.com/ebitengine/purego": "internal/playback/mpv",
-	"modernc.org/sqlite":           "internal/store/sqlite",
+// restricted maps third-party import prefixes to the only packages allowed to use them.
+var restricted = map[string][]string{
+	"github.com/ebitengine/purego": {"internal/playback/mpv"},
+	"modernc.org/sqlite":           {"internal/store/sqlite"},
+	"github.com/egoist/mygo":       {"internal/desktop", "internal/desktop/glass", "cmd/utsuri-desktop"},
 }
 
 func TestDependencyDirection(t *testing.T) {
@@ -71,9 +77,9 @@ func TestDependencyDirection(t *testing.T) {
 			if name == "C" {
 				t.Errorf("%s: cgo is not allowed", path)
 			}
-			for prefix, owner := range restricted {
-				if strings.HasPrefix(name, prefix) && pkg != owner {
-					t.Errorf("%s imports %s, reserved for %s", path, name, owner)
+			for prefix, owners := range restricted {
+				if strings.HasPrefix(name, prefix) && !slices.Contains(owners, pkg) {
+					t.Errorf("%s imports %s, reserved for %s", path, name, strings.Join(owners, ", "))
 				}
 			}
 			rules, known := allowed[pkg]

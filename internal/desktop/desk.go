@@ -1,0 +1,502 @@
+// Package desktop is the graphical interface. It talks to the library and to
+// playback through internal/app only; its host supplies windows and video.
+package desktop
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"utsuri/internal/app"
+	"utsuri/internal/domain"
+	"utsuri/internal/library"
+	"utsuri/internal/schedule"
+	"utsuri/internal/settings"
+)
+
+// Screen shows the pictures of one engine. Resize asks for pictures of w by h
+// pixels.
+type Screen interface {
+	ui.VideoEngine
+	Resize(w, h int)
+}
+
+// Host is what the interface needs from the program around it. Its functions
+// run on the main thread, except Screen, which runs where a player was opened.
+type Host struct {
+	App      *app.App
+	Settings *settings.Store
+	Schedule *schedule.Client
+	Logger   *slog.Logger
+
+	Screen           func() Screen // of the engine opened last
+	PickFolder       func() string // "" when the user cancels
+	PickSubtitle     func() string
+	Reveal           func(path string)
+	ToggleFullScreen func()
+	OpenSettings     func()
+	ShowMain         func() // brings the main window to the front
+}
+
+type pageKind uint8
+
+const (
+	pageHome pageKind = iota
+	pageSchedule
+	pageExplore
+	pageLibrary
+	pageHistory
+	pageDownloads
+	// The pages below open from one above and lead back to it.
+	pagePending
+	pageFolders
+	pageSeries
+)
+
+func (k pageKind) nested() bool { return k >= pagePending }
+
+type route struct {
+	page   pageKind
+	filter domain.SeriesFilter
+	series domain.SeriesID
+	shelf  string // where the cover of series was opened
+}
+
+// shelf is one reading of the library. It is replaced, never changed.
+type shelf struct {
+	cards    []domain.SeriesCard // most recently watched first
+	added    []domain.SeriesCard
+	counts   map[domain.SeriesFilter]int
+	resume   []domain.ContinueItem
+	pending  []domain.AssetView
+	history  []domain.HistoryItem
+	roots    []domain.LibraryRoot
+	totals   map[domain.RootID]rootTotal
+	revision int
+}
+
+type rootTotal struct{ series, files, pending int }
+
+func (v *shelf) offline() []domain.LibraryRoot {
+	return slices.DeleteFunc(slices.Clone(v.roots), func(r domain.LibraryRoot) bool { return r.Online })
+}
+
+type scanning struct {
+	root             domain.LibraryRoot
+	done, discovered int
+	path             string
+}
+
+// Desk is the state behind the main and the settings window.
+type Desk struct{ *desk }
+
+type desk struct {
+	Host
+	ctx     context.Context
+	cancel  context.CancelFunc
+	jobs    sync.WaitGroup
+	c       *ui.Context
+	gallery *gallery
+	loads   guard
+	scans   sync.Mutex // one scan at a time
+
+	prefs  *ui.Signal[settings.Settings]
+	shades *ui.Signal[shades] // the accent on show
+	at     *ui.Signal[route]
+	back   *ui.Signal[int] // depth of trail
+	trail  []route
+	query  *ui.Signal[string]
+	sort   *ui.Signal[domain.SeriesSort]
+	rank   *ui.Signal[ranking]
+	filter domain.SeriesFilter // of the library, when it showed last
+	shelf  *ui.Signal[*shelf]
+	scan   *ui.Signal[*scanning]
+	week   *ui.Signal[*week]
+	player *ui.Signal[*player]
+	// under says the player covers the window, so that no page shows.
+	under *ui.Signal[bool]
+	turn  s.Attr // how the page comes in that opens next
+	side  *ui.Animated
+
+	// What a page needs to look as it was left, when it is shown again.
+	scrolls  map[string]*ui.ScrollState
+	listings map[domain.SeriesFilter]*listing
+	details  map[domain.SeriesID]*detail
+	find     func() // moves the focus to the search field
+	drop     *ui.Signal[bool]
+}
+
+func New(h Host) *Desk {
+	if h.Logger == nil {
+		h.Logger = slog.Default()
+	}
+	d := &desk{
+		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
+		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
+		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade,
+		scrolls: map[string]*ui.ScrollState{}, listings: map[domain.SeriesFilter]*listing{}, details: map[domain.SeriesID]*detail{},
+	}
+	d.ctx, d.cancel = context.WithCancel(context.Background())
+	d.gallery = newGallery(d.run)
+	return &Desk{d}
+}
+
+// Close stops playback and background work, and waits for both, so that the
+// last position is saved before the store closes. Call it off the main thread
+// or once the windows are gone.
+func (d *Desk) Close() {
+	p := d.player.Peek()
+	d.cancel()
+	if p != nil {
+		p.shut()
+	}
+	d.jobs.Wait()
+}
+
+// What follows is for the menus of the host. A player covers the pages, so
+// there they do nothing.
+
+func (d *Desk) AddFolder()     { d.browse(func() { d.addFolder(d.PickFolder()) }) }
+func (d *Desk) Rescan()        { d.browse(d.rescan) }
+func (d *Desk) ToggleSidebar() { d.browse(d.toggleSide) }
+func (d *Desk) Back()          { d.browse(d.goBack) }
+func (d *Desk) Find() {
+	d.browse(func() {
+		if d.find != nil {
+			d.find()
+		}
+	})
+}
+
+func (d *desk) browse(fn func()) {
+	if d.c != nil && d.player.Peek() == nil {
+		fn()
+	}
+}
+
+// run does work in the background. What it returns, if anything, then runs on
+// the main thread.
+func (d *desk) run(work func(context.Context) func()) {
+	c := d.c
+	d.jobs.Go(func() {
+		if done := work(d.ctx); done != nil && d.ctx.Err() == nil {
+			c.Post(done)
+		}
+	})
+}
+
+// try runs a change and tells the user when it fails.
+func (d *desk) try(op string, work func(context.Context) error, then func()) {
+	d.run(func(ctx context.Context) func() {
+		err := work(ctx)
+		if err != nil {
+			d.Logger.Error(op, "error", err)
+		}
+		return func() {
+			if err != nil {
+				d.fail(failure(err))
+				return
+			}
+			if then != nil {
+				then()
+			}
+		}
+	})
+}
+
+// change is try followed by a reload of the library.
+func (d *desk) change(op string, work func(context.Context) error) { d.try(op, work, d.reload) }
+
+func (d *desk) reload() {
+	if !d.loads.begin() {
+		return
+	}
+	d.run(func(ctx context.Context) func() {
+		for {
+			v, err := d.read(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					d.Logger.Error("read library", "error", err)
+				}
+			} else if ctx.Err() == nil {
+				d.c.Post(func() {
+					if old := d.shelf.Peek(); old != nil {
+						v.revision = old.revision + 1
+					}
+					d.shelf.Set(v)
+				})
+			}
+			if !d.loads.again() {
+				return nil
+			}
+		}
+	})
+}
+
+func (d *desk) read(ctx context.Context) (*shelf, error) {
+	v := &shelf{counts: map[domain.SeriesFilter]int{}, totals: map[domain.RootID]rootTotal{}}
+	var err error
+	if v.cards, err = d.App.Series(ctx, domain.SeriesQuery{Sort: domain.SortRecentWatch}); err != nil {
+		return nil, err
+	}
+	if v.added, err = d.App.Series(ctx, domain.SeriesQuery{Sort: domain.SortRecentAdded, Limit: 24}); err != nil {
+		return nil, err
+	}
+	v.counts[domain.FilterAll] = len(v.cards)
+	for _, f := range []domain.SeriesFilter{domain.FilterWatching, domain.FilterUnwatched, domain.FilterWatched, domain.FilterFavorite} {
+		cards, err := d.App.Series(ctx, domain.SeriesQuery{Filter: f})
+		if err != nil {
+			return nil, err
+		}
+		v.counts[f] = len(cards)
+	}
+	if v.resume, err = d.App.Continue(ctx, 12); err != nil {
+		return nil, err
+	}
+	if v.pending, err = d.App.Pending(ctx); err != nil {
+		return nil, err
+	}
+	if v.history, err = d.App.History(ctx, 300, 0); err != nil {
+		return nil, err
+	}
+	if v.roots, err = d.App.Roots(ctx); err != nil {
+		return nil, err
+	}
+	add := func(a domain.AssetView, seen map[domain.RootID]bool) {
+		for _, src := range a.Sources {
+			t := v.totals[src.RootID]
+			t.files++
+			if a.Asset.Match == domain.MatchPending {
+				t.pending++
+			}
+			if seen != nil && !seen[src.RootID] {
+				seen[src.RootID] = true
+				t.series++
+			}
+			v.totals[src.RootID] = t
+		}
+	}
+	counted := map[domain.AssetID]bool{}
+	for _, card := range v.cards {
+		eps, err := d.App.Episodes(ctx, card.Series.ID)
+		if err != nil {
+			return nil, err
+		}
+		seen := map[domain.RootID]bool{}
+		for _, ep := range eps {
+			for _, a := range ep.Assets {
+				if !counted[a.Asset.ID] {
+					counted[a.Asset.ID] = true
+					add(a, seen)
+				}
+			}
+		}
+	}
+	for _, a := range v.pending {
+		if !counted[a.Asset.ID] {
+			add(a, nil)
+		}
+	}
+	return v, nil
+}
+
+func (d *desk) set(change func(*settings.Settings)) {
+	if err := d.Settings.Update(change); err != nil {
+		d.Logger.Error("save settings", "error", err)
+		d.fail("设置未保存，请检查磁盘空间")
+	}
+	d.prefs.Set(d.Settings.Get())
+}
+
+func (d *desk) open(r route) {
+	if r == d.at.Peek() {
+		return
+	}
+	switch now := d.at.Peek(); {
+	case r.page == pageSeries:
+		d.turn = fade // its cover brings it in
+	case r.page == now.page:
+		way := float32(16) // along the filters
+		if slices.Index(filters, r.filter) < slices.Index(filters, now.filter) {
+			way = -way
+		}
+		d.turn = from(way, 0)
+	case r.page.nested():
+		d.turn = from(16, 0)
+	case r.page > now.page:
+		d.turn = from(0, 20)
+	default:
+		d.turn = from(0, -20)
+	}
+	if r.page == pageLibrary {
+		d.filter = r.filter
+	}
+	if r.page.nested() {
+		d.trail = append(d.trail, d.at.Peek())
+	} else {
+		d.trail = nil
+		if r.page != pageLibrary {
+			d.query.Set("")
+		}
+	}
+	d.back.Set(len(d.trail))
+	d.at.Set(r)
+}
+
+func (d *desk) openSeries(id domain.SeriesID, shelf string) {
+	d.open(route{page: pageSeries, series: id, shelf: shelf})
+}
+
+func (d *desk) scroll(name string) *ui.ScrollState {
+	v := d.scrolls[name]
+	if v == nil {
+		v = ui.NewScrollState()
+		d.scrolls[name] = v
+	}
+	return v
+}
+
+func (d *desk) goBack() {
+	if n := len(d.trail); n > 0 {
+		r := d.trail[n-1]
+		d.trail = d.trail[:n-1]
+		d.back.Set(n - 1)
+		d.turn = from(-16, 0)
+		if d.at.Peek().page == pageSeries {
+			d.turn = fade // the cover flies back
+		}
+		d.at.Set(r)
+	}
+}
+
+func (d *desk) addFolder(path string) {
+	if path == "" {
+		return
+	}
+	d.run(func(ctx context.Context) func() {
+		root, err := d.App.AddRoot(ctx, path)
+		return func() {
+			if err != nil {
+				d.Logger.Error("add folder", "error", err)
+				d.fail(failure(err))
+				return
+			}
+			d.reload()
+			d.scanRoots([]domain.LibraryRoot{root})
+		}
+	})
+}
+
+func (d *desk) scanRoots(roots []domain.LibraryRoot) {
+	d.run(func(ctx context.Context) func() {
+		d.scans.Lock()
+		defer d.scans.Unlock()
+		var problems int
+		var failed error
+		for _, root := range roots {
+			var last time.Time
+			d.c.Post(func() { d.scan.Set(&scanning{root: root}) })
+			r, err := d.App.Scan(ctx, root.ID, func(p library.Progress) {
+				// Only what a person can follow reaches the window.
+				if now := time.Now(); now.Sub(last) > 80*time.Millisecond {
+					last = now
+					d.c.Post(func() {
+						if d.scan.Peek() != nil {
+							d.scan.Set(&scanning{root, p.Processed, p.Discovered, p.Path})
+						}
+					})
+				}
+			})
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				failed = err
+				d.Logger.Error("scan", "root", root.Path, "error", err)
+			}
+			for _, p := range r.Problems {
+				problems++
+				d.Logger.Warn("scan", "path", p.Path, "error", p.Err)
+			}
+			d.c.Post(d.reload)
+		}
+		return func() {
+			d.scan.Set(nil)
+			d.reload()
+			switch {
+			case failed != nil:
+				d.fail(failure(failed))
+			case problems > 0:
+				d.fail("扫描完成，部分文件无法读取时长")
+			}
+		}
+	})
+}
+
+// week is the online schedule next to what the library has of it.
+type week struct {
+	schedule.Week
+	owned  map[int]domain.SeriesID
+	failed error
+	busy   bool
+}
+
+func (d *desk) loadWeek(force bool) {
+	if !d.prefs.Peek().Schedule {
+		d.week.Set(nil)
+		return
+	}
+	if old := d.week.Peek(); old != nil && old.busy {
+		return
+	} else if old != nil {
+		v := *old
+		v.busy = true
+		d.week.Set(&v)
+	} else {
+		d.week.Set(&week{busy: true})
+	}
+	d.run(func(ctx context.Context) func() {
+		w, ok := d.Schedule.Cached()
+		v := &week{Week: w}
+		if force || !ok || !w.Complete() || time.Since(w.FetchedAt) > 12*time.Hour {
+			if fresh, err := d.Schedule.Fetch(ctx); err == nil {
+				v.Week = fresh
+			} else {
+				d.Logger.Warn("schedule", "error", err)
+				v.failed = err
+			}
+		}
+		v.owned = d.owned(ctx, v.Week)
+		return func() {
+			if d.prefs.Peek().Schedule {
+				d.week.Set(v)
+			}
+		}
+	})
+}
+
+func (d *desk) owned(ctx context.Context, w schedule.Week) map[int]domain.SeriesID {
+	var names [][]string
+	var ids []int
+	for _, day := range w.Days {
+		for _, e := range day {
+			names, ids = append(names, []string{e.Title, e.Original}), append(ids, e.ID)
+		}
+	}
+	found, err := d.App.Match(ctx, names)
+	if err != nil {
+		return nil
+	}
+	out := map[int]domain.SeriesID{}
+	for i, id := range found {
+		if id != 0 {
+			out[ids[i]] = id
+		}
+	}
+	return out
+}

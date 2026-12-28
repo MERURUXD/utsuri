@@ -1,0 +1,563 @@
+package desktop
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"utsuri/internal/app"
+	"utsuri/internal/domain"
+	"utsuri/internal/playback"
+	"utsuri/internal/settings"
+)
+
+var speeds = []float64{0.5, 0.75, 1, 1.25, 1.5, 2, 3}
+
+// ending is what shows once an episode has played to its end.
+type ending uint8
+
+const (
+	endNone    ending = iota
+	endNext           // another episode follows
+	endMissing        // one follows, but has no file here
+	endDone           // that was the last one
+)
+
+// billing is what the library knows about the item playing.
+type billing struct {
+	key    string // of the item
+	ep     *domain.EpisodeView
+	series *domain.Series
+	eps    []domain.EpisodeView
+	next   *domain.EpisodeView // whether or not it has a file
+}
+
+// streams are the tracks of the file playing, and the subtitle files beside
+// it.
+type streams struct {
+	tracks []playback.Track
+	files  []domain.SubtitleTrack
+}
+
+// player is one stay in the player, over any number of episodes. Its fields
+// belong to the main thread, but for what the comments name.
+type player struct {
+	grown *ui.Signal[bool] // the stage is about to fill the window
+	*desk
+	req    app.PlayRequest
+	origin any // the identity of the picture it grew from
+	ctx    context.Context
+	cancel context.CancelFunc
+	work   chan func(context.Context) // commands, run in order
+	once   sync.Once
+
+	mu     sync.Mutex
+	pb     *app.Playback // under mu until open is set, then fixed
+	closed bool          // under mu
+
+	open    *ui.Signal[*app.Playback]
+	video   *ui.VideoPlayer
+	screen  Screen
+	snap    *ui.Signal[playback.Snapshot]
+	bill    *ui.Signal[*billing]
+	tracks  *ui.Signal[*streams]
+	delay   *ui.Signal[time.Duration]
+	err     *ui.Signal[error]
+	end     *ui.Signal[ending]
+	left    *ui.Signal[int] // seconds until the next episode, -1 for no countdown
+	started *ui.Signal[bool]
+	aim     *ui.Signal[time.Duration] // where a seek heads, -1 for nowhere
+	bar     *ui.Signal[bool]          // whether the controls show
+	hold    *ui.Signal[int]           // open menus, which keep them
+
+	want     time.Duration
+	seeking  bool // a seek waits in work
+	rest     func()
+	tick     func()
+	entered  bool // full screen, by itself
+	leaving  bool
+	fromHere string // the item bill was asked for
+}
+
+func (d *desk) play(r app.PlayRequest, origin any) {
+	if d.player.Peek() != nil {
+		return
+	}
+	set := d.prefs.Peek()
+	r.Manual = true
+	r.StartOver = r.StartOver || !set.Resume
+	r.AudioLanguages = []string{set.AudioLanguage}
+	switch set.SubtitleLanguage {
+	case "off":
+		r.NoSubtitles = true
+	case "zh-Hant":
+		r.SubtitleLanguages = []string{"zh-Hant", "zh-Hans", "zh"}
+	case "ja":
+		r.SubtitleLanguages = []string{"ja", "zh-Hans", "zh"}
+	default:
+		r.SubtitleLanguages = []string{"zh-Hans", "zh", "zh-Hant"}
+	}
+	p := &player{
+		desk: d, req: r, origin: origin, work: make(chan func(context.Context), 32),
+		open: ui.NewSignal[*app.Playback](nil), snap: ui.NewSignal(playback.Snapshot{State: playback.StateOpening, Index: -1, Speed: d.prefs.Peek().Speed, Volume: d.prefs.Peek().Volume}),
+		bill: ui.NewSignal[*billing](nil), tracks: ui.NewSignal(&streams{}),
+		delay: ui.NewSignal(time.Duration(0)), err: ui.NewSignal[error](nil), end: ui.NewSignal(endNone), left: ui.NewSignal(-1),
+		started: ui.NewSignal(false), aim: ui.NewSignal(time.Duration(-1)), bar: ui.NewSignal(true), grown: ui.NewSignal(false), hold: ui.NewSignal(0),
+	}
+	p.ctx, p.cancel = context.WithCancel(d.ctx)
+	d.player.Set(p)
+	// The controls come when the picture has nearly arrived under them.
+	d.c.After(openTime*3/5, func() { p.grown.Set(true) })
+	// The pages go once the picture has grown over them.
+	d.c.After(openTime+80*time.Millisecond, func() {
+		if d.player.Peek() == p {
+			d.under.Set(true)
+		}
+	})
+	d.jobs.Go(p.serve)
+	p.begin()
+}
+
+// serve runs commands one after another, so that quick presses keep order.
+func (p *player) serve() {
+	for {
+		select {
+		case fn := <-p.work:
+			fn(p.ctx)
+		case <-p.ctx.Done():
+			return
+		}
+	}
+}
+
+func (p *player) begin() {
+	p.err.Set(nil)
+	set := p.prefs.Peek()
+	p.jobs.Go(func() {
+		pb, err := p.App.OpenPlayer(p.ctx, p.req)
+		if err == nil {
+			p.mu.Lock()
+			late := p.closed
+			if !late {
+				p.pb = pb
+			}
+			p.mu.Unlock()
+			if late {
+				p.release(pb)
+				return
+			}
+			if set.Speed != 1 {
+				err = pb.SetSpeed(p.ctx, set.Speed)
+			}
+			if err == nil && set.Volume != 100 {
+				err = pb.SetVolume(p.ctx, set.Volume)
+			}
+			if err != nil {
+				p.Logger.Warn("initial playback settings", "error", err)
+			}
+		}
+		if err != nil && pb == nil {
+			if p.ctx.Err() == nil {
+				p.Logger.Error("open player", "error", err)
+				p.c.Post(func() { p.err.Set(err) })
+			}
+			return
+		}
+		p.c.Post(func() { p.attach(pb) })
+		for u := range pb.Updates {
+			p.c.Post(func() { p.apply(u) })
+		}
+	})
+}
+
+func (p *player) release(pb *app.Playback) {
+	if err := pb.Close(); err != nil {
+		p.Logger.Error("close player", "error", err)
+	}
+}
+
+func (p *player) attach(pb *app.Playback) {
+	if p.leaving {
+		return
+	}
+	if p.Screen != nil {
+		if v := p.Screen(); v != nil {
+			p.screen = v
+			p.video = ui.NewEngineVideoPlayer(v)
+		}
+	}
+	p.open.Set(pb)
+	if p.prefs.Peek().AutoFullscreen && !p.full() {
+		p.entered = true
+		p.ToggleFullScreen()
+	}
+	p.wake()
+}
+
+func (p *player) full() bool { return p.c.TitleBar().Peek().ControlsLeft == 0 }
+
+func (p *player) apply(u playback.Update) {
+	if p.leaving {
+		return
+	}
+	s := u.Snapshot
+	if u.Kind == playback.UpdateItemEnded {
+		if u.Outcome == playback.OutcomeEOF {
+			p.finish()
+		}
+		p.reload()
+		return
+	}
+	if u.Kind == playback.UpdateClosed {
+		return
+	}
+	p.snap.Set(s)
+	if !s.Seeking && !p.seeking {
+		p.aim.Set(-1)
+	}
+	switch s.State {
+	case playback.StateFailed:
+		if s.Err != nil {
+			p.err.Set(s.Err)
+		} else {
+			p.err.Set(domain.E(domain.CodeOpenFailed, "play", nil))
+		}
+	case playback.StatePlaying, playback.StatePaused:
+		if p.err.Peek() != nil {
+			p.err.Set(nil)
+		}
+		if p.end.Peek() != endNone {
+			p.end.Set(endNone)
+			p.countdown(-1)
+		}
+	}
+	if s.Item.Path != p.fromHere {
+		p.fromHere = s.Item.Path
+		p.aim.Set(-1)
+		p.identify(s.Item)
+	}
+	if u.Kind == playback.UpdateTracks || u.Kind == playback.UpdateState && s.State == playback.StatePlaying {
+		p.listTracks()
+	}
+	if u.Kind == playback.UpdateState {
+		p.wake()
+	}
+}
+
+func (p *player) identify(item playback.Item) {
+	pb := p.open.Peek()
+	if pb == nil {
+		p.mu.Lock()
+		pb = p.pb
+		p.mu.Unlock()
+	}
+	p.jobs.Go(func() {
+		b := &billing{key: item.Path}
+		var err error
+		var prefs domain.AssetPrefs
+		b.ep, b.series, err = pb.Identify(p.ctx, item)
+		if err == nil && b.series != nil {
+			b.eps, err = p.App.Episodes(p.ctx, b.series.ID)
+			for _, a := range b.ep.Assets {
+				if a.Path == item.Path {
+					prefs, _ = p.App.Prefs(p.ctx, a.Asset.ID)
+				}
+			}
+			b.eps = slices.DeleteFunc(b.eps, func(e domain.EpisodeView) bool { return e.Episode.Kind.Extra() && e.Episode.ID != b.ep.Episode.ID })
+			if i := slices.IndexFunc(b.eps, func(e domain.EpisodeView) bool { return e.Episode.ID == b.ep.Episode.ID }); i >= 0 {
+				// A file of several episodes is followed by the first it lacks.
+				for _, e := range b.eps[i+1:] {
+					if !slices.ContainsFunc(e.Assets, func(a domain.AssetView) bool { return a.Path == item.Path }) {
+						b.next = &e
+						break
+					}
+				}
+			}
+		}
+		if err != nil && p.ctx.Err() == nil {
+			p.Logger.Error("identify", "error", err)
+		}
+		p.c.Post(func() {
+			if p.fromHere == item.Path {
+				p.bill.Set(b)
+				p.delay.Set(prefs.SubtitleDelay)
+			}
+		})
+	})
+}
+
+func (p *player) listTracks() {
+	p.do(func(ctx context.Context, pb *app.Playback) error {
+		ts, err := pb.Tracks(ctx)
+		if err != nil {
+			return nil // a file on its way in or out has none
+		}
+		subs, _ := pb.Sidecars()
+		p.c.Post(func() { p.tracks.Set(&streams{ts, subs}) })
+		return nil
+	})
+}
+
+// do queues a command. Presses beyond what the queue holds are dropped, as
+// the engine is stuck then.
+func (p *player) do(fn func(context.Context, *app.Playback) error) {
+	pb := p.open.Peek()
+	if pb == nil {
+		return
+	}
+	select {
+	case p.work <- func(ctx context.Context) {
+		if err := fn(ctx, pb); err != nil && ctx.Err() == nil && domain.CodeOf(err) != domain.CodeInvalidState {
+			p.Logger.Warn("playback command", "error", err)
+			p.c.Post(func() { p.fail(failure(err)) })
+		}
+	}:
+	default:
+	}
+}
+
+func (p *player) playing() bool { return p.snap.Get().State == playback.StatePlaying }
+
+func (p *player) toggle() {
+	if p.end.Peek() == endNone {
+		p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Toggle(ctx) })
+	}
+	p.wake()
+}
+
+// now is the position to show: a seek shows where it goes at once.
+func (p *player) now() time.Duration {
+	if v := p.aim.Get(); v >= 0 {
+		return v
+	}
+	return p.snap.Get().Position
+}
+
+// seek goes to v. While one seek runs, later ones replace each other.
+func (p *player) seek(v time.Duration) {
+	s := p.snap.Peek()
+	if s.State != playback.StatePlaying && s.State != playback.StatePaused {
+		return
+	}
+	p.want = max(0, min(v, s.Duration))
+	p.aim.Set(p.want)
+	p.wake()
+	if p.seeking {
+		return
+	}
+	p.seeking = true
+	p.send()
+}
+
+func (p *player) send() {
+	to := p.want
+	p.do(func(ctx context.Context, pb *app.Playback) error {
+		err := pb.SeekTo(ctx, to, playback.SeekExact)
+		p.c.Post(func() {
+			if err == nil && p.want != to {
+				p.send()
+				return
+			}
+			p.seeking = false
+			if err != nil {
+				p.aim.Set(-1)
+			}
+		})
+		return err
+	})
+}
+
+func (p *player) step(way float64) {
+	from := p.snap.Peek().Position
+	if v := p.aim.Peek(); v >= 0 {
+		from = v
+	}
+	p.seek(from + time.Duration(way*float64(p.prefs.Peek().SeekStep)*float64(time.Second)))
+}
+
+func (p *player) speed(v float64) {
+	p.do(func(ctx context.Context, pb *app.Playback) error { return pb.SetSpeed(ctx, v) })
+}
+
+func (p *player) volume(v float64) {
+	v = max(0, min(v, 100))
+	p.do(func(ctx context.Context, pb *app.Playback) error {
+		if v > 0 && pb.Snapshot().Muted {
+			if err := pb.SetMuted(ctx, false); err != nil {
+				return err
+			}
+		}
+		return pb.SetVolume(ctx, v)
+	})
+	p.wake()
+}
+
+func (p *player) mute() {
+	p.do(func(ctx context.Context, pb *app.Playback) error { return pb.SetMuted(ctx, !pb.Snapshot().Muted) })
+	p.wake()
+}
+
+func (p *player) previous() {
+	p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Previous(ctx) })
+}
+
+// follows says whether the engine has an item after this one.
+func (p *player) follows() bool {
+	pb := p.open.Get()
+	return pb != nil && p.snap.Get().Index+1 < len(pb.Playlist())
+}
+
+func (p *player) advance() {
+	p.countdown(-1)
+	if !p.follows() {
+		return
+	}
+	p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Next(ctx) })
+}
+
+// jump plays an episode of the same series, through the playlist when it has it.
+func (p *player) jump(e domain.EpisodeView) {
+	a := local(e)
+	pb := p.open.Peek()
+	if a == nil || pb == nil {
+		return
+	}
+	p.countdown(-1)
+	if i := slices.IndexFunc(pb.Playlist(), func(i playback.Item) bool { return i.Path == a.Path }); i >= 0 {
+		p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Jump(ctx, i) })
+		return
+	}
+	p.restart(app.PlayRequest{EpisodeID: e.Episode.ID})
+}
+
+// restart opens something else in the same player.
+func (p *player) restart(r app.PlayRequest) {
+	d := p.desk
+	p.quit(func() { d.play(r, p.origin) })
+}
+
+func (p *player) finish() {
+	switch b := p.bill.Peek(); {
+	case p.follows():
+		p.end.Set(endNext)
+		if set := p.prefs.Peek(); set.AutoNext {
+			if set.NextDelay == 0 {
+				p.advance()
+				return
+			}
+			p.countdown(set.NextDelay)
+		}
+	case b != nil && b.next != nil:
+		p.end.Set(endMissing)
+	default:
+		p.end.Set(endDone)
+	}
+	p.bar.Set(true)
+}
+
+func (p *player) countdown(n int) {
+	if p.tick != nil {
+		p.tick()
+		p.tick = nil
+	}
+	p.left.Set(n)
+	switch {
+	case n > 0:
+		p.tick = p.c.After(time.Second, func() { p.tick = nil; p.countdown(n - 1) })
+	case n == 0:
+		p.advance()
+	}
+}
+
+// wake shows the controls, and hides them once the pointer has rested.
+func (p *player) controls() bool { return p.bar.Get() && p.grown.Get() }
+
+func (p *player) wake() {
+	if p.rest != nil {
+		p.rest()
+		p.rest = nil
+	}
+	p.bar.Set(true)
+	p.rest = p.c.After(time.Duration(p.prefs.Peek().HideAfter*float64(time.Second)), func() {
+		p.rest = nil
+		if p.playing() && p.hold.Peek() == 0 && p.aim.Peek() < 0 && p.err.Peek() == nil && p.end.Peek() == endNone {
+			p.bar.Set(false)
+		}
+	})
+}
+
+func (p *player) keep(open bool) {
+	if open {
+		p.hold.Set(p.hold.Peek() + 1)
+	} else {
+		p.hold.Set(max(0, p.hold.Peek()-1))
+		p.wake()
+	}
+}
+
+// back leaves the player: the page returns under it, and its picture shrinks
+// into the card it came from.
+func (p *player) back() { p.quit(nil) }
+
+func (p *player) quit(then func()) {
+	if p.leaving {
+		return
+	}
+	p.leaving = true
+	for _, stop := range []func(){p.rest, p.tick} {
+		if stop != nil {
+			stop()
+		}
+	}
+	d := p.desk
+	if v := p.snap.Peek().Volume; p.open.Peek() != nil && v != d.prefs.Peek().Volume {
+		d.set(func(s *settings.Settings) { s.Volume = v })
+	}
+	if p.entered && p.full() && then == nil {
+		p.ToggleFullScreen()
+	}
+	if p.playing() {
+		p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Pause(ctx) })
+	}
+	end := func() {
+		if p.video != nil {
+			p.video.Close()
+		}
+		d.jobs.Go(func() {
+			p.shut()
+			d.c.Post(func() {
+				d.reload()
+				if then != nil {
+					then()
+				}
+			})
+		})
+	}
+	if then != nil {
+		d.player.Set(nil)
+		end()
+		return
+	}
+	d.under.Set(false)
+	d.player.Set(nil)
+	// The last picture stays up until it has landed.
+	d.c.After(openTime+80*time.Millisecond, end)
+}
+
+// shut closes the engine and waits until the position is saved. It may run on
+// any thread, and more than once.
+func (p *player) shut() {
+	p.once.Do(func() {
+		p.mu.Lock()
+		p.closed = true
+		pb := p.pb
+		p.mu.Unlock()
+		p.cancel()
+		if pb != nil {
+			p.release(pb)
+		}
+	})
+}

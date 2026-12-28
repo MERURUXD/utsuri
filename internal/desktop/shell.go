@@ -1,0 +1,445 @@
+package desktop
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strconv"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"utsuri/internal/desktop/glass"
+	"utsuri/internal/domain"
+	"utsuri/internal/settings"
+)
+
+func (d *desk) themes(c *ui.Context) {
+	type look struct {
+		appearance string
+		shades
+	}
+	ui.Watch(func() look { return look{d.prefs.Get().Appearance, d.shades.Get()} }, func(v, _ look) {
+		light, dark := themeOf(false, v.shades), themeOf(true, v.shades)
+		switch v.appearance {
+		case "light":
+			c.SetTheme(light)
+		case "dark":
+			c.SetTheme(dark)
+		default:
+			c.SetTheme(nil)
+			c.SetThemes(light, dark)
+		}
+	})
+}
+
+func (d *desk) sideTarget() float32 {
+	if d.prefs.Get().SidebarHidden {
+		return railWidth
+	}
+	return sideWidth
+}
+
+// left is where a page's content starts. Rows that scroll sideways start
+// there too, but pass under the sidebar as they move.
+func (d *desk) left() float32 { return d.sideTarget() + 24 }
+
+// edge is left while the sidebar folds, for what is cheap to lay out on the
+// way. The rest is laid out once and drifts into place.
+func (d *desk) edge() float32  { return d.side.Get() + 24 }
+func (d *desk) drift() float32 { return d.edge() - d.left() }
+
+// room is the width a page has for its content.
+func (d *desk) room() float32 { return d.c.Size().Get().Width - d.left() - edge }
+
+// View is the main window.
+func (d *Desk) View() {
+	c := ui.Current()
+	d.c = c
+	d.follow()
+	d.themes(c)
+	d.reload()
+	c.Post(func() { d.loadWeek(false) })
+	if d.prefs.Peek().ScanOnLaunch {
+		d.run(func(ctx context.Context) func() {
+			roots, err := d.App.Roots(ctx)
+			if err != nil || len(roots) == 0 {
+				return nil
+			}
+			return func() { d.scanRoots(roots) }
+		})
+	}
+	d.side = ui.AnimateTo(d.sideTarget, ui.Animation{Duration: foldTime, Ease: glide})
+	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(ground), s.Overflow(s.Clip), s.FontSize(13), s.TextColor(ink))
+	root.OnFileDragOver(func(over bool) { d.drop.Set(over) }).OnFileDrop(func(files []string) {
+		d.drop.Set(false)
+		for _, f := range files {
+			d.addFolder(f)
+		}
+	}).Children(func() {
+		// Under a player the pages are gone, and come back as it goes: so a
+		// picture that grew into it finds the card it came from.
+		ui.Show(func() bool { return !d.under.Get() }, func() {
+			ui.Box().Style(cover).Children(func() {
+				ui.DynamicOn(d.at.Get, func(r route) {
+					ui.Box().Style(cover, d.turn).Children(func() { d.page(r) })
+				})
+				d.bar()
+				d.sidebar()
+				ui.Show(d.drop.Get, d.dropHint)
+			})
+		})
+		d.toasts()
+		ui.DynamicOn(d.player.Get, func(p *player) {
+			if p != nil {
+				p.view()
+			}
+		})
+	})
+}
+
+func (d *desk) rescan() {
+	if v := d.shelf.Peek(); v != nil && d.scan.Peek() == nil {
+		d.scanRoots(v.roots)
+	}
+}
+
+func (d *desk) toggleSide() {
+	if d.player.Peek() == nil {
+		d.set(func(v *settings.Settings) { v.SidebarHidden = !v.SidebarHidden })
+	}
+}
+
+func (d *desk) page(r route) {
+	switch r.page {
+	case pageHome:
+		d.home()
+	case pageSchedule:
+		d.schedulePage()
+	case pageExplore:
+		d.explorePage()
+	case pageLibrary:
+		d.library(r.filter)
+	case pageHistory:
+		d.historyPage()
+	case pageDownloads:
+		d.downloadsPage()
+	case pagePending:
+		d.pendingPage()
+	case pageFolders:
+		d.foldersPage()
+	case pageSeries:
+		d.seriesPage(r)
+	}
+}
+
+var filters = []domain.SeriesFilter{domain.FilterAll, domain.FilterWatching, domain.FilterUnwatched, domain.FilterWatched, domain.FilterFavorite}
+
+func filterName(f domain.SeriesFilter) string {
+	switch f {
+	case domain.FilterWatching:
+		return "在看"
+	case domain.FilterUnwatched:
+		return "未看"
+	case domain.FilterWatched:
+		return "看完"
+	case domain.FilterFavorite:
+		return "收藏"
+	}
+	return "全部"
+}
+
+func (d *desk) title(r route) string {
+	if r.page == pagePending {
+		return "待确认"
+	}
+	if r.page == pageFolders {
+		return "媒体库文件夹"
+	}
+	if i := slices.IndexFunc(places, func(v sidePlace) bool { return v.page == r.page }); r.page != pageHome && i >= 0 {
+		return places[i].label
+	}
+	return ""
+}
+
+type sidePlace struct {
+	label string
+	icon  *mark
+	page  pageKind
+	y     float32
+}
+
+var places = []sidePlace{
+	{"首页", iconHome, pageHome, 60},
+	{"放送日历", iconCalendar, pageSchedule, 60 + sideRow + 2},
+	{"探索", iconExplore, pageExplore, 60 + 2*(sideRow+2)},
+	{"追番", iconFollow, pageLibrary, 74 + 3*(sideRow+2)},
+	{"观看历史", iconHistory, pageHistory, 74 + 4*(sideRow+2)},
+	{"下载", iconDownload, pageDownloads, 74 + 5*(sideRow+2)},
+}
+
+const (
+	sideRow = 36
+	sidePad = 12
+)
+
+// sidebar is a pane of glass along the window, over the rows that scroll
+// under it. It folds into a rail on which every icon stays where it was.
+func (d *desk) sidebar() {
+	open := func() float32 { return (d.side.Get() - railWidth) / (sideWidth - railWidth) }
+	words := func() float32 { return max(0, min(open()*2-1, 1)) } // in the wider half only
+	at := func() int {
+		d.back.Get()
+		r := d.at.Get()
+		if len(d.trail) > 0 {
+			r = d.trail[0]
+		}
+		return slices.IndexFunc(places, func(v sidePlace) bool { return v.page == r.page })
+	}
+	spot := ui.AnimateTo(func() float32 { return places[max(at(), 0)].y }, slide)
+	row := func(label string, icon *mark, y s.Attr, on func() bool, do func()) {
+		b := ui.ButtonBase().Label(label).Tooltip(func() string {
+			if d.prefs.Get().SidebarHidden {
+				return label
+			}
+			return ""
+		}).OnClick(do)
+		over := hovering(b)
+		cues := []func() bool{over}
+		if on != nil {
+			cues = append(cues, on)
+			ui.Watch(on, func(on, _ bool) {
+				if on {
+					b.Current(ui.CurrentPage)
+				} else {
+					b.Current(ui.CurrentNone)
+				}
+			})
+		}
+		b.Style(s.Position(s.Absolute), s.Left(sidePad), s.Width(func() s.Length { return s.Px(d.side.Get() - 2*sidePad) }), s.Height(sideRow), y,
+			s.Radius(sideRow/2), s.Overflow(s.Clip), s.Justify(s.Start), s.TextColor(ink)).Children(func() {
+			underlay(over, func() bool { return on != nil && on() }, sideRow/2)
+			ui.Row().Style(s.Width(sideWidth-2*sidePad), s.NoShrink(true), s.Padding(0, 12, 0, railWidth/2-sidePad-10), s.Gap(11)).Children(func() {
+				glyph(icon, 20, cues...).Style(fadeColors, s.TextColor(func() s.Color {
+					if on != nil && on() {
+						return accent
+					}
+					return ink
+				}))
+				ui.Text(label).Style(s.Grow(1), cut, s.TextAlign(s.Start), s.FontSize(14), s.FontWeight(s.Medium), s.Opacity(words))
+			})
+		})
+	}
+	side := ui.Box().DragWindow().Role(ui.RoleNavigation).Label("侧栏")
+	side.Material(glassFor(glass.Sidebar, false)).Style(
+		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(func() s.Length { return s.Px(d.side.Get()) }), s.Overflow(s.Clip),
+	).Children(func() {
+		live(ui.Box().PassThrough(true).Style(cover), func() { spot.Get(); d.side.Get() }, func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y, W: 1, H: r.H}, hairline, 0)
+			p.Fill(ui.Rect{X: r.X + sidePad, Y: r.Y + spot.Peek(), W: r.W - 2*sidePad, H: sideRow}, picked, sideRow/2)
+		})
+		for i, v := range places {
+			row(v.label, v.icon, s.Top(v.y), func() bool { return at() == i }, func() {
+				r := route{page: v.page}
+				if v.page == pageLibrary {
+					if d.at.Peek().page == pageLibrary {
+						d.query.Set("")
+					}
+					r.filter = d.filter
+				}
+				d.open(r)
+			})
+		}
+		ui.Show(func() bool { return d.scan.Get() != nil }, d.scanNote)
+		row("设置", iconGear, s.Bottom(12), nil, d.OpenSettings)
+	})
+}
+
+func (d *desk) scanNote() {
+	ui.Column().Style(s.Position(s.Absolute), s.Left(sidePad+12), s.Right(sidePad+12), s.Bottom(56), s.Gap(6), s.Overflow(s.Clip), fade).Children(func() {
+		ui.Text(func() string {
+			if v := d.scan.Get(); v != nil {
+				return "正在扫描“" + filepath.Base(v.root.Path) + "”"
+			}
+			return ""
+		}).Style(s.FontSize(12), s.FontWeight(s.Medium), cut)
+		progress(d.scanned, 3, wash)
+	})
+}
+
+func (d *desk) scanned() float64 {
+	v := d.scan.Get()
+	if v == nil || v.discovered == 0 {
+		return 0
+	}
+	return float64(v.done) / float64(v.discovered)
+}
+
+// bar floats over the page: the title fades with what scrolls under it, the
+// controls stand on glass.
+func (d *desk) bar() {
+	c := d.c
+	frame := c.TitleBar()
+	// The fold button keeps to the sidebar's edge, past the window's own
+	// buttons.
+	at := func() float32 { return max(d.side.Get(), frame.Get().ControlsLeft) + 12 }
+	// Artwork reaches the top of a page, text must not run into the controls:
+	// so the ground comes in as the artwork scrolls away.
+	veil := func() float32 {
+		over := func(name string, art float32) float32 { return max(0, min((d.scroll(name).Y()-art)/80, 1)) }
+		switch r := d.at.Get(); r.page {
+		case pageHome:
+			return over("home", 180)
+		case pageSeries:
+			return over(seriesScroll(r.series), 90)
+		}
+		return 1
+	}
+	ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(func() s.Length { return s.Px(d.top()) }), s.Opacity(veil),
+		ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: ground, At: 0}, {Color: ground, At: 0.62}, {Color: groundUp, At: 1}}}))
+	ui.DynamicOn(func() pageKind { return d.at.Get().page }, d.choices)
+	ui.Row().DragWindow().Style(
+		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(barTop+barHeight+4), s.Padding(barTop, 16, 4, 0), s.Gap(8),
+		s.PaddingLeft(at),
+	).Children(func() {
+		iconButton("切换侧栏", iconSidebar, barHeight, d.toggleSide)
+		ui.Show(func() bool { return d.back.Get() > 0 }, func() { iconButton("返回", iconChevronLeft, barHeight, d.goBack) })
+		ui.Text(func() string { return d.title(d.at.Get()) }).ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: enterTime}}).Style(h3, s.FontSize(17), s.NoShrink(true))
+		ui.Spacer()
+		ui.DynamicOn(d.at.Get, d.tools)
+		d.searchField()
+	})
+}
+
+func (d *desk) searchField() {
+	var in ui.Element
+	search := func() {
+		if d.query.Peek() != "" && d.at.Peek().page != pageLibrary {
+			d.open(route{page: pageLibrary})
+		}
+	}
+	ui.Row().Material(glassFor(glass.Clear, false)).Style(s.Height(barHeight), s.Radius(barHeight/2), s.MinWidth(150), s.TextColor(ink), s.Padding(0, 6, 0, 13), s.Gap(8), s.Width(222)).Children(func() {
+		glyph(iconSearch, 16)
+		f := ui.TextInputBase(d.query).Placeholder("番名、原名、别名").OnChange(search)
+		f.Label("搜索").Ref(&in).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13), s.TextColor(ink), s.PlaceholderColor(muted), s.Height(barHeight))
+		f.OnKey(func(e ui.KeyEvent) bool {
+			if e.Key == ui.KeyEscape && d.query.Peek() != "" {
+				d.query.Set("")
+				return true
+			}
+			return false
+		})
+		ui.Show(func() bool { return d.query.Get() != "" }, func() {
+			iconButton("清除搜索", iconClose, 24, func() { d.query.Set("") })
+		})
+	})
+	d.find = func() { in.Focus() }
+}
+
+// top is where a page's content starts below the bar, and below the choices
+// some pages have under it.
+func (d *desk) top() float32 {
+	if d.hasChoices(d.at.Get().page) {
+		return pageTop + choicesH
+	}
+	return pageTop
+}
+
+func (d *desk) hasChoices(k pageKind) bool {
+	switch k {
+	case pageLibrary:
+		v := d.shelf.Get()
+		return v != nil && len(v.roots) > 0
+	case pageExplore:
+		return d.ranked()
+	}
+	return false
+}
+
+// choices says which part of a page shows. It stands apart from the page, so
+// that it stays while the parts change places.
+func (d *desk) choices(k pageKind) {
+	ui.Show(func() bool { return d.hasChoices(k) }, func() {
+		ui.Row().PassThrough(true).Style(s.Position(s.Absolute), s.Top(pageTop-2), s.Right(edge), s.Left(func() s.Length { return s.Px(d.edge()) }), s.Gap(10), fade).Children(func() {
+			switch k {
+			case pageLibrary:
+				d.filterChoice()
+			case pageExplore:
+				d.rankChoice()
+			}
+		})
+	})
+}
+
+func (d *desk) filterChoice() {
+	chosen := ui.NewSignal(slices.Index(filters, d.at.Peek().filter))
+	var items []segment
+	for _, f := range filters {
+		items = append(items, segment{filterName(f), func() string {
+			if v := d.shelf.Get(); v != nil {
+				return strconv.Itoa(v.counts[f])
+			}
+			return ""
+		}})
+	}
+	segments(chosen, "显示哪些番剧", items...)
+	ui.Watch(func() domain.SeriesFilter { return d.at.Get().filter }, func(f, _ domain.SeriesFilter) {
+		if d.at.Peek().page == pageLibrary {
+			chosen.Set(slices.Index(filters, f))
+		}
+	})
+	ui.Watch(chosen.Get, func(i, _ int) {
+		if d.at.Peek().page == pageLibrary {
+			d.open(route{page: pageLibrary, filter: filters[i]})
+		}
+	})
+	ui.Show(func() bool { v := d.shelf.Get(); return v != nil && len(v.pending) > 0 }, func() {
+		barButton(func() string { return plural(len(d.shelf.Get().pending), "个文件待确认") }, iconQuestion, func() { d.open(route{page: pagePending}) })
+	})
+}
+
+// tools are the page's own controls in the bar.
+func (d *desk) tools(r route) {
+	switch r.page {
+	case pageLibrary:
+		size := ui.NewSignal(float64(d.prefs.Peek().PosterWidth))
+		ui.Row().Material(glassFor(glass.Clear, false)).Style(s.Height(barHeight), s.Radius(barHeight/2), s.NoShrink(true), s.TextColor(ink), s.Padding(0, 14), s.Gap(8)).Children(func() {
+			glyph(iconGrid, 13)
+			slider(size, 160, 280, ui.SliderOptions{Step: 10}).Label("海报大小").Style(s.Width(110)).OnChange(func() {
+				v := int(size.Peek())
+				d.set(func(p *settings.Settings) { p.PosterWidth = v })
+			})
+			glyph(iconGrid, 18)
+		})
+		names := map[domain.SeriesSort]string{domain.SortRecentWatch: "最近观看", domain.SortRecentAdded: "最近添加", domain.SortTitle: "番名", domain.SortYear: "年份"}
+		open := ui.NewSignal(false)
+		b := button(func() string { return names[d.sort.Get()] }, dressing{dress: glassy, size: medium36, icon: iconSort, open: open.Get}, func() { open.Set(!open.Peek()) }).HasPopup(ui.PopupMenu)
+		floating(b, open, ui.Placement{Align: s.End}, 180, func() {
+			for _, k := range []domain.SeriesSort{domain.SortRecentWatch, domain.SortRecentAdded, domain.SortTitle, domain.SortYear} {
+				option(names[k], func() bool { return d.sort.Get() == k }, func() { d.sort.Set(k); open.Set(false) }, nil)
+			}
+		})
+		roundButton("媒体库文件夹", iconFolders, barHeight, dressing{dress: glassy}, func() { d.open(route{page: pageFolders}) })
+	case pageSchedule, pageExplore:
+		ui.Show(func() bool { return d.prefs.Get().Schedule }, func() {
+			barButton("刷新", iconRefresh, func() { d.loadWeek(true) }).Disabled(func() bool { w := d.week.Get(); return w != nil && w.busy })
+		})
+	case pageFolders:
+		accentButton("添加文件夹", iconPlus, func() { d.addFolder(d.PickFolder()) })
+	case pageHistory:
+		ask := ui.NewSignal(false)
+		ui.Show(func() bool { v := d.shelf.Get(); return v != nil && len(v.history) > 0 }, func() {
+			barButton("清空", nil, func() { ask.Set(true) })
+		})
+		ui.AlertDialog(ask, "清空观看历史？", "不影响观看进度，清空后无法恢复",
+			ui.AlertButton{Label: "取消"},
+			ui.AlertButton{Label: "清空", Destructive: true, OnClick: func() { d.change("clear history", d.App.ClearHistory) }})
+	}
+}
+
+func (d *desk) dropHint() {
+	ui.Column().Style(cover, center, s.Gap(12), s.Background(ground.Alpha(0.86)), fade).Children(func() {
+		glyph(iconFolder, 56).Style(s.TextColor(accent))
+		ui.Text("松开以添加文件夹").Style(h2)
+	})
+}

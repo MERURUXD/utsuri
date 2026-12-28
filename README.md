@@ -2,7 +2,7 @@
 
 本地优先的动漫媒体库与播放核心：扫描你已经下载好的番剧，识别剧集，用 libmpv 播放，并记住看到哪里。
 
-目前只有核心和命令行，**还没有图形界面**。设计上，未来的界面与命令行一样，只调用 `internal/app`。
+有 macOS 桌面端和命令行，两者都只调用 `internal/app`。
 
 ## 现在能做什么
 
@@ -28,7 +28,21 @@ CGO_ENABLED=0 go build -o bin/utsuri ./cmd/utsuri
 ./bin/utsuri doctor
 ```
 
-## 使用
+## 桌面端
+
+```bash
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.17 build -skip-dmg -skip-notarize
+```
+
+在 `cmd/utsuri-desktop` 里运行，应用生成在 `dist/darwin-arm64/Utsuri.app`。它使用 Homebrew 安装的 libmpv 和 ffprobe。
+
+开发时可以直接运行，`-data` 换一个资料目录，不影响平时用的媒体库：
+
+```bash
+go run ./cmd/utsuri-desktop -data /tmp/utsuri-dev
+```
+
+## 命令行
 
 ```bash
 ./bin/utsuri scan ~/Movies/Anime
@@ -62,7 +76,7 @@ go test -tags mpv ./...
 
 第二条使用真实 libmpv，画面和声音都是空输出，不会弹窗或出声。
 
-规则见 [AGENTS.md](AGENTS.md)，文档从 [架构](docs/architecture.md) 开始：[数据模型](docs/data-model.md)、[播放器接入](docs/player-integration.md)、[UI 接入分析](docs/ui-integration.md)、[系统组件能力清单](docs/ui-capabilities.md)、[界面设计说明](docs/design-brief.md)、[路线图](docs/roadmap.md)、[依赖](docs/dependencies.md)。
+规则见 [AGENTS.md](AGENTS.md)，文档从 [架构](docs/architecture.md) 开始：[数据模型](docs/data-model.md)、[播放器接入](docs/player-integration.md)、[UI 接入分析](docs/ui-integration.md)、[系统组件能力清单](docs/ui-capabilities.md)、[界面设计说明](docs/design-brief.md)、[界面与动画规范](docs/design-system.md)、[路线图](docs/roadmap.md)、[依赖](docs/dependencies.md)。
 
 ## 许可证
 

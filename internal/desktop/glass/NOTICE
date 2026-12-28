@@ -1,0 +1,6 @@
+regular.kage, lens.kage and the drawing code in glass.go and lens.go come from Sukimi Desktop
+(https://github.com/MERURUXD/sukimi-desktop), Copyright 2026 MERURUXD,
+licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Changes: the shader's parts are joined in one file; the driver keeps surfaces
+and control lenses only, without morphing, neighbor colors in the rim, the color laboratory and the older renderers.
