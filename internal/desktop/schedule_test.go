@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -251,4 +255,37 @@ func TestCalendarRefreshFails(t *testing.T) {
 	up.Store(true)
 	r.press("重试")
 	r.until("the second try", func() bool { w := r.desk.week.Peek(); return !w.busy && w.failed == nil })
+}
+
+// A day without shows turns the page gray; the same cover then colors it again.
+func TestCalendarTintComesBack(t *testing.T) {
+	r := newRig(t, "海雾")
+	file := filepath.Join(t.TempDir(), "cover.png")
+	img := image.NewRGBA(image.Rect(0, 0, 40, 60))
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{200, 40, 40, 255}), image.Point{}, draw.Src)
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const address = "https://example.test/cover.png"
+	r.desk.calendarCover(address).Set(calendarCover{file: file})
+	var w schedule.Week
+	w.Days[time.Monday] = []schedule.Entry{{ID: 1, Title: "有封面", Cover: address}}
+	openWeek(t, r, w, nil)
+	behind := func(day int) color.RGBA {
+		r.press(dayLabel(day))
+		r.desk.jobs.Wait()
+		r.rest()
+		return r.Image().RGBAAt(1430, 6)
+	}
+	tinted, gray := behind(0), behind(1)
+	if tinted == gray {
+		t.Fatalf("the cover does not color the page: %v", tinted)
+	}
+	if got := behind(0); got != tinted {
+		t.Errorf("the color behind is %v, was %v", got, tinted)
+	}
 }

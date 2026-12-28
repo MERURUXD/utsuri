@@ -196,13 +196,13 @@ func (d *calendar) followTint() {
 	}, func(v, _ source) {
 		turn++
 		mine := turn
+		look.Set(coverLook{}) // so that the same look as before counts as new
 		switch {
 		case v.none:
 			d.tint.Set(raised)
 		case v.missing:
 			d.tint.Set(v.tone.color())
 		case v.file != "":
-			look.Set(coverLook{})
 			d.resolveCoverLook(v.file, v.tone, look, func() bool { return mine == turn })
 		}
 	})
