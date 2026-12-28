@@ -158,6 +158,9 @@ func startOnlinePlayer(t *testing.T, r *rig) *player {
 	r.press("开始播放")
 	p := r.desk.player.Peek()
 	waitReady(r, func() bool { return p.snap.Peek().State == playback.StatePlaying })
+	// The series is read in the background, and advancing the clock takes no real
+	// time: without this wait a search may start from the file name instead.
+	waitReady(r, func() bool { b := p.bill.Peek(); return b != nil && b.series != nil })
 	p.started.Set(true)
 	r.Advance(time.Second)
 	return p
