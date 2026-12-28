@@ -357,6 +357,6 @@ func (d *desk) openEntry(w *week, e schedule.Entry) {
 	if id := w.owned[e.ID]; id != 0 {
 		d.openSeries(id, "")
 	} else if d.prefs.Peek().Schedule {
-		d.open(route{page: pageSubject, entry: e})
+		d.openListed(e)
 	}
 }

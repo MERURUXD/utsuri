@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/png"
 	"net/http"
@@ -42,7 +43,7 @@ func TestSubjectPage(t *testing.T) {
 			}
 			return 200, `{"id":7,"name":"風","name_cn":"风","summary":"` + strings.Repeat("风吹过山谷。", 100) + `","tags":[{"name":"奇幻"}],"images":{"large":"https://lain.bgm.tv/cover"}}`
 		case "/v0/episodes":
-			return 200, `{"data":[{"type":0,"ep":1,"name":"山谷","airdate":"2024-03-04"}]}`
+			return 200, `{"data":[{"id":71,"type":0,"ep":1,"name":"山谷","airdate":"2024-03-04"}]}`
 		case "/cover":
 			return 200, cover.String()
 		}
@@ -54,12 +55,13 @@ func TestSubjectPage(t *testing.T) {
 	r.press("春风")
 	r.see("重试")
 	r.see("春风")
-	r.see("8.0 分（53 人评分）")
+	r.see("Bangumi 8.0")
+	r.see("周一播出")
 	r.see("在 Bangumi 查看")
 	r.rest()
 	r.press("重试")
 	r.see("山谷")
-	r.see("2024-03-04")
+	r.see("3月4日")
 	r.see("奇幻")
 	r.see("展开")
 	r.press("展开")
@@ -127,5 +129,58 @@ func TestSubjectOwned(t *testing.T) {
 	r.press("返回")
 	if r.desk.at.Peek().page != pageSchedule {
 		t.Fatal("extra history entry")
+	}
+}
+
+// Without a file a series has the same page: only what plays is missing.
+func TestListedArtwork(t *testing.T) {
+	release := make(chan struct{})
+	r := metadataRig(t, func(req *http.Request) (int, string) {
+		switch req.URL.Path {
+		case "/v0/subjects/7":
+			return 200, `{"id":7,"name":"風","name_cn":"春风","summary":"风吹过山谷。"}`
+		case "/v0/episodes":
+			select {
+			case <-release:
+			case <-req.Context().Done():
+			}
+			return 200, `{"data":[{"id":71,"type":0,"ep":1,"name":"山谷","airdate":"2024-03-04"},{"id":72,"type":0,"ep":2,"name":"河流","airdate":"2024-03-11"}],"total":2}`
+		}
+		return 404, ""
+	})
+	file := filepath.Join(r.dir, "still.png")
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 32, 18))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.desk.calls.artworkAvailable = func() bool { return true }
+	r.desk.calls.fetchSubjectArt = func(_ context.Context, m domain.Metadata) (bool, error) { return m.Subject.ID == 7, nil }
+	r.desk.calls.subjectArtwork = func(context.Context, domain.Metadata) (domain.Artwork, error) {
+		return domain.Artwork{Backdrop: file}, nil
+	}
+	r.desk.calls.fetchListedStill = func(_ context.Context, m domain.Metadata, ep int) (domain.Still, error) {
+		if len(m.Episodes) != 2 {
+			t.Error("asked for a still without the episodes")
+		}
+		return domain.Still{File: file, Veiled: file}, nil
+	}
+	r.desk.set(func(p *settings.Settings) { p.Metadata, p.Artwork = true, true })
+	showCalendar(r, schedule.Entry{ID: 7, Title: "春风", Weekday: time.Monday})
+	r.press("春风")
+	r.see("风吹过山谷。") // though the episodes are still on their way
+	r.see("正在获取剧集…")
+	close(release)
+	r.see("3月4日")
+	r.see("未看剧照已模糊")
+	r.desk.jobs.Wait()
+	r.rest()
+	if r.desk.backdropFor(listed(7)) != file || r.HasText("无文件") || r.HasText("正在获取剧集…") || r.HasText("播放第 1 集") {
+		t.Fatalf("listed page: %q", r.Texts())
+	}
+	if missed := r.Untracked(); len(missed) > 0 {
+		t.Errorf("untracked reads: %q", missed)
 	}
 }

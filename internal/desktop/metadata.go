@@ -18,6 +18,7 @@ type metadataSync struct {
 	ctx                    context.Context
 	cancel                 context.CancelFunc
 	running, again, notify bool
+	completing             bool
 }
 
 func (d *desk) metadataConsent(on, notify bool) {
@@ -69,6 +70,27 @@ func (d *desk) syncMetadata(notify bool) {
 				next := m.notify
 				m.again, m.notify = false, false
 				d.syncMetadata(next)
+			} else {
+				d.completeEpisodes()
+			}
+		}
+	})
+}
+
+// completeEpisodes runs beside later syncs, which must not wait for it.
+func (d *desk) completeEpisodes() {
+	m := &d.metadata
+	if m.completing || m.ctx == nil || m.ctx.Err() != nil {
+		return
+	}
+	m.completing = true
+	ctx := m.ctx
+	d.run(func(context.Context) func() {
+		err := d.App.CompleteEpisodes(ctx, func() { d.c.Post(d.reload) })
+		return func() {
+			m.completing = false
+			if err != nil && ctx.Err() == nil {
+				d.Logger.Warn("complete episodes", "code", domain.CodeOf(err))
 			}
 		}
 	})

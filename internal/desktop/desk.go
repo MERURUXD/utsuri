@@ -63,7 +63,6 @@ const (
 	pagePending
 	pageFolders
 	pageSeries
-	pageSubject
 )
 
 func (k pageKind) nested() bool { return k >= pagePending }
@@ -72,8 +71,8 @@ type route struct {
 	entry  schedule.Entry
 	page   pageKind
 	filter domain.SeriesFilter
-	series domain.SeriesID
-	shelf  string // where the cover of series was opened
+	series domain.SeriesID // or listed(entry.ID), when the library does not have it
+	shelf  string          // where the cover of series was opened
 }
 
 // shelf is one reading of the library. It is replaced, never changed.
@@ -402,6 +401,14 @@ func (d *desk) open(r route) {
 
 func (d *desk) openSeries(id domain.SeriesID, shelf string) {
 	d.open(route{page: pageSeries, series: id, shelf: shelf})
+}
+
+// listed stands for a subject that is not in the library where a series is asked
+// for. The library itself only gives out positive numbers.
+func listed(subject int) domain.SeriesID { return -domain.SeriesID(subject) }
+
+func (d *desk) openListed(e schedule.Entry) {
+	d.open(route{page: pageSeries, series: listed(e.ID), entry: e})
 }
 
 func (d *desk) scroll(name string) *ui.ScrollState {

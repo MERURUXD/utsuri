@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"utsuri/internal/app"
 	"utsuri/internal/domain"
+	"utsuri/internal/schedule"
 )
 
 type detail struct {
@@ -22,6 +24,12 @@ type detail struct {
 	eps     []domain.EpisodeView
 	seasons []app.Season
 	art     domain.Artwork
+
+	// Only of a series that is not in the library.
+	entry   *schedule.Entry
+	waiting bool // for the episodes
+	failed  bool
+	retry   func()
 }
 
 // artworkSync holds the consent-bound context for TMDB artwork fetches.
@@ -42,16 +50,16 @@ type detailCalls struct {
 	rate             func(context.Context, int, int) error
 	syncRatings      func(context.Context) error
 	pullRating       func(context.Context, int) (bool, error)
+	fetchListedStill func(context.Context, domain.Metadata, int) (domain.Still, error)
+	subjectArtwork   func(context.Context, domain.Metadata) (domain.Artwork, error)
+	fetchSubjectArt  func(context.Context, domain.Metadata) (bool, error)
 }
 
 func callsOf(a *app.App) detailCalls {
-	return detailCalls{a.ArtworkAvailable, a.Artwork, a.FetchArtwork, a.FetchStill, a.Seasons, a.Rating, a.Rate, a.SyncRatings, a.PullRating}
+	return detailCalls{a.ArtworkAvailable, a.Artwork, a.FetchArtwork, a.FetchStill, a.Seasons, a.Rating, a.Rate, a.SyncRatings, a.PullRating, a.FetchListedStill, a.SubjectArtwork, a.FetchSubjectArtwork}
 }
 
-const (
-	stripH = 360 // shared with subject.go
-	folded = 24  // episodes of a long season shown at first (shared with subject.go)
-)
+const folded = 24 // episodes of a long season shown at first
 
 func (d *desk) artworkConsent(on bool) {
 	if d.artwork.cancel != nil {
@@ -60,7 +68,14 @@ func (d *desk) artworkConsent(on bool) {
 		d.artwork.ctx = nil
 	}
 	if on {
-		d.artwork.ctx, d.artwork.cancel = context.WithCancel(d.ctx)
+		ctx, cancel := context.WithCancel(d.ctx)
+		d.artwork.ctx, d.artwork.cancel = ctx, cancel
+		d.run(func(context.Context) func() {
+			if err := d.App.PrepareArtwork(ctx); err != nil && ctx.Err() == nil {
+				d.Logger.Warn("prepare artwork", "code", domain.CodeOf(err))
+			}
+			return nil
+		})
 	}
 }
 
@@ -105,6 +120,9 @@ func (d *desk) seriesPage(r route) {
 			}
 		}
 	}
+	if known == nil && r.series < 0 {
+		known = d.listedDetail(r.entry)
+	}
 	view := ui.NewSignal(known)
 	choose := d.subjectPicker(view)
 	expanded := ui.NewSignal(false)
@@ -144,6 +162,7 @@ func (d *desk) seriesPage(r route) {
 	}
 
 	fetcher := newStillFetcher(d, r.series, art, alive)
+	fetcher.view = view
 
 	// The bar stands on the hero and takes its ink from it.
 	ui.Watch(func() bool { return art.Get().Backdrop != "" && bpLook.Get().darkLeft }, func(dark, _ bool) {
@@ -208,13 +227,22 @@ func (d *desk) seriesPage(r route) {
 		d.resolveLogo(art.Peek().Logos, k.darkHero, k.wash, k.hue, k.hasHue, k.scale, logoSig, alive)
 	})
 
+	if r.series < 0 {
+		d.loadListed(r, view, art, alive)
+	}
 	// Load series, episodes, metadata, seasons and local artwork on open and library changes.
 	ui.Watch(func() int {
+		if r.series < 0 {
+			return 0
+		}
 		if v := d.shelf.Get(); v != nil {
 			return v.revision + 1
 		}
 		return 0
 	}, func(_, _ int) {
+		if r.series < 0 {
+			return
+		}
 		turn++
 		mine := turn
 		d.run(func(ctx context.Context) func() {
@@ -272,6 +300,11 @@ func (d *desk) seriesPage(r route) {
 					}
 					localArt.Stills = merged
 				}
+				if localArt.Backdrop != "" && localArt.Backdrop == prevArt.Backdrop && len(prevArt.Listed) > 0 {
+					merged := maps.Clone(prevArt.Listed)
+					maps.Copy(merged, localArt.Listed)
+					localArt.Listed = merged
+				}
 
 				det := &detail{card: card, eps: eps, meta: meta, titles: titles, seasons: seasons, art: localArt}
 				d.details[r.series] = det
@@ -315,6 +348,7 @@ func (d *desk) seriesPage(r route) {
 	type fetchKey struct {
 		on      bool
 		subject int
+		lists   int // stills can be told apart once their episodes are known
 	}
 	leave := func() {}
 	ui.OnCleanup(func() { leave() })
@@ -323,6 +357,14 @@ func (d *desk) seriesPage(r route) {
 		k := fetchKey{on: d.calls.artworkAvailable() && p.Metadata && p.Artwork}
 		if v := view.Get(); v != nil {
 			k.subject = v.meta.Subject.ID
+			if !v.meta.CheckedAt.IsZero() {
+				k.lists++
+			}
+			for _, l := range v.meta.More {
+				if !l.CheckedAt.IsZero() {
+					k.lists++
+				}
+			}
 		}
 		return k
 	}, func(k, _ fetchKey) {
@@ -334,11 +376,18 @@ func (d *desk) seriesPage(r route) {
 		ctx, cancel := context.WithCancel(d.artwork.ctx)
 		leave, fetcher.ctx = cancel, ctx
 		fetcher.again()
+		meta := view.Peek().meta
 		d.run(func(context.Context) func() {
-			changed, err := d.calls.fetchArtwork(ctx, r.series)
+			fetch := func() (bool, error) { return d.calls.fetchArtwork(ctx, r.series) }
+			read := func() (domain.Artwork, error) { return d.calls.artwork(ctx, r.series) }
+			if r.series < 0 {
+				fetch = func() (bool, error) { return d.calls.fetchSubjectArt(ctx, meta) }
+				read = func() (domain.Artwork, error) { return d.calls.subjectArtwork(ctx, meta) }
+			}
+			changed, err := fetch()
 			var fresh domain.Artwork
 			if err == nil && changed {
-				fresh, err = d.calls.artwork(ctx, r.series)
+				fresh, err = read()
 			}
 			if err != nil && ctx.Err() == nil {
 				d.Logger.Warn("fetch artwork", "series", r.series, "code", domain.CodeOf(err))
@@ -433,17 +482,6 @@ func (d *desk) seriesPage(r route) {
 }
 
 func seriesScroll(id domain.SeriesID) string { return "series/" + strconv.FormatInt(int64(id), 10) }
-
-// fact is shared with subject.go.
-func fact(name, text string) {
-	if text == "" {
-		return
-	}
-	ui.Row().Style(s.Align(s.Start), s.FontSize(13), s.FixedLineHeight(20)).Children(func() {
-		ui.Text(name).Style(s.Width(52), s.NoShrink(true), s.TextColor(muted))
-		ui.Text(text).Selectable().Style(s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0))
-	})
-}
 
 // heart answers a press by swelling for a moment.
 func (d *desk) heart(v domain.Series) {

@@ -139,8 +139,6 @@ func (d *desk) page(r route) {
 		d.foldersPage()
 	case pageSeries:
 		d.seriesPage(r)
-	case pageSubject:
-		d.subjectPage(r.entry)
 	}
 }
 

@@ -317,12 +317,12 @@ func TestFollowEntryPointsAndFilmExclusion(t *testing.T) {
 
 	// Subject page: TV shows follow button, film hides it once loaded.
 	fr.desk.set(func(p *settings.Settings) { p.Schedule = true })
-	fr.desk.open(route{page: pageSubject, entry: schedule.Entry{ID: 10, Title: "春风"}})
+	fr.desk.openListed(schedule.Entry{ID: 10, Title: "春风"})
 	drainDownloads(fr.rig)
 	if !fr.HasText("追更") {
 		t.Fatalf("missing follow button on TV subject page: %q", fr.Texts())
 	}
-	fr.desk.open(route{page: pageSubject, entry: schedule.Entry{ID: 11, Title: "夏影"}})
+	fr.desk.openListed(schedule.Entry{ID: 11, Title: "夏影"})
 	drainDownloads(fr.rig)
 	if fr.HasText("追更") || fr.HasText("追更中") {
 		t.Fatalf("film subject page must not show follow button: %q", fr.Texts())
@@ -354,7 +354,7 @@ func TestFollowCreateEditCancelAndGroupReset(t *testing.T) {
 		return fr.dir
 	}
 	fr.desk.set(func(p *settings.Settings) { p.Schedule = true })
-	fr.desk.open(route{page: pageSubject, entry: schedule.Entry{ID: 42, Title: "春风"}})
+	fr.desk.openListed(schedule.Entry{ID: 42, Title: "春风"})
 	drainDownloads(fr.rig)
 
 	fr.press("追更")

@@ -29,7 +29,7 @@ var tones = [...]s.Color{
 
 func (t tone) color() s.Color { return tones[int(t)%len(tones)] }
 
-func toneOf(id domain.SeriesID) tone { return tone(int64(id) % int64(len(tones))) }
+func toneOf(id domain.SeriesID) tone { return tone(max(id, -id) % domain.SeriesID(len(tones))) }
 
 // sleeve is what shows without a picture: a plain color and a quiet mark. A nil
 // mark is the icon of a film.

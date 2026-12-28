@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -22,7 +23,8 @@ type stillFetcher struct {
 	art      *ui.Signal[*domain.Artwork]
 	alive    func() bool
 	slots    chan struct{}
-	asked    map[domain.EpisodeID]bool
+	view     *ui.Signal[*detail]
+	asked    map[stillID]bool
 	ctx      context.Context // nil while nothing may be fetched
 
 	eps    []app.SeasonEpisode // on show last
@@ -36,7 +38,7 @@ func newStillFetcher(d *desk, seriesID domain.SeriesID, art *ui.Signal[*domain.A
 		art:      art,
 		alive:    alive,
 		slots:    make(chan struct{}, 3),
-		asked:    map[domain.EpisodeID]bool{},
+		asked:    map[stillID]bool{},
 	}
 }
 
@@ -57,18 +59,16 @@ func (f *stillFetcher) fetchRange(eps []app.SeasonEpisode, lo, hi int) {
 	curArt := f.art.Peek()
 	for i := lo; i < hi; i++ {
 		ep := eps[i]
-		if ep.Local == nil {
+		id := stillIDOf(ep)
+		if id == (stillID{}) || f.asked[id] {
 			continue
 		}
-		id := ep.Local.Episode.ID
-		if f.asked[id] {
-			continue
-		}
-		if st, ok := curArt.Stills[id]; ok && st.File != "" {
+		if id.of(curArt).File != "" {
 			f.asked[id] = true
 			continue
 		}
 		f.asked[id] = true
+		meta := f.view.Peek().meta
 		f.d.run(func(context.Context) func() {
 			select {
 			case f.slots <- struct{}{}:
@@ -79,10 +79,16 @@ func (f *stillFetcher) fetchRange(eps []app.SeasonEpisode, lo, hi int) {
 			if ctx.Err() != nil {
 				return nil
 			}
-			st, err := f.d.calls.fetchStill(ctx, f.seriesID, id)
+			var st domain.Still
+			var err error
+			if id.local != 0 {
+				st, err = f.d.calls.fetchStill(ctx, f.seriesID, id.local)
+			} else {
+				st, err = f.d.calls.fetchListedStill(ctx, meta, id.listed)
+			}
 			if err != nil {
 				if ctx.Err() == nil {
-					f.d.Logger.Warn("fetch still", "series", f.seriesID, "episode", id, "code", domain.CodeOf(err))
+					f.d.Logger.Warn("fetch still", "series", f.seriesID, "episode", id.local, "listed", id.listed, "code", domain.CodeOf(err))
 				}
 				return nil
 			}
@@ -94,12 +100,11 @@ func (f *stillFetcher) fetchRange(eps []app.SeasonEpisode, lo, hi int) {
 					return
 				}
 				next := *f.art.Peek()
-				stills := make(map[domain.EpisodeID]domain.Still, len(next.Stills)+1)
-				for k, v := range next.Stills {
-					stills[k] = v
+				if id.local != 0 {
+					next.Stills = with(next.Stills, id.local, st)
+				} else {
+					next.Listed = with(next.Listed, id.listed, st)
 				}
-				stills[id] = st
-				next.Stills = stills
 				f.art.Set(&next)
 				if det := f.d.details[f.seriesID]; det != nil {
 					det.art = next
@@ -109,18 +114,36 @@ func (f *stillFetcher) fetchRange(eps []app.SeasonEpisode, lo, hi int) {
 	}
 }
 
+// with leaves m alone, as others may be reading it.
+func with[K comparable, V any](m map[K]V, k K, v V) map[K]V {
+	out := make(map[K]V, len(m)+1)
+	maps.Copy(out, m)
+	out[k] = v
+	return out
+}
+
+// stillID names an episode of the library, or else one that Bangumi lists.
+type stillID struct {
+	local  domain.EpisodeID
+	listed int
+}
+
+func stillIDOf(ep app.SeasonEpisode) stillID {
+	if ep.Local != nil {
+		return stillID{local: ep.Local.Episode.ID}
+	}
+	return stillID{listed: ep.Online.ID}
+}
+
+func (id stillID) of(art *domain.Artwork) domain.Still {
+	if id.local != 0 {
+		return art.Stills[id.local]
+	}
+	return art.Listed[id.listed]
+}
+
 func seasonHasStills(sn app.Season, art *domain.Artwork) bool {
-	if art == nil || len(art.Stills) == 0 {
-		return false
-	}
-	for _, ep := range sn.Episodes {
-		if ep.Local != nil {
-			if st, ok := art.Stills[ep.Local.Episode.ID]; ok && st.File != "" {
-				return true
-			}
-		}
-	}
-	return false
+	return art != nil && slices.ContainsFunc(sn.Episodes, func(ep app.SeasonEpisode) bool { return stillIDOf(ep).of(art).File != "" })
 }
 
 func seasonTabName(sn app.Season) string {
@@ -206,7 +229,7 @@ func episodeAirDate(ep app.SeasonEpisode) string {
 	return ""
 }
 
-func (d *desk) episodeSubline(ep app.SeasonEpisode, a *domain.AssetView, k float64) string {
+func (d *desk) episodeSubline(ep app.SeasonEpisode, a *domain.AssetView, k float64, v *detail) string {
 	if k > 0 && a != nil && a.Progress != nil {
 		return "看到 " + clock(a.Progress.Position)
 	}
@@ -222,6 +245,7 @@ func (d *desk) episodeSubline(ep app.SeasonEpisode, a *domain.AssetView, k float
 		parts = append(parts, date)
 	}
 	switch {
+	case v.entry != nil: // nor has any other
 	case ep.Local == nil:
 		parts = append(parts, "无文件")
 	case a == nil && len(ep.Local.Assets) > 0:
@@ -270,11 +294,16 @@ func (d *desk) seriesEpisodesSection(
 		return seasons[i]
 	}
 
+	only := seasonTabName(seasons[0])
+	if v.entry != nil {
+		only = "剧集" // which season it is, its own name says
+	}
+
 	ui.Column().Style(s.MarginTop(18), s.Width(s.Fill)).Children(func() {
 		// Header row: tabs (or single heading) on the left, still-mode controls on the right.
 		ui.Row().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.MinHeight(34), s.Align(s.Center), s.Gap(14)).Children(func() {
 			if len(seasons) == 1 {
-				ui.Text(seasonTabName(seasons[0])).Role(ui.RoleHeading).Style(
+				ui.Text(only).Role(ui.RoleHeading).Style(
 					s.FontSize(18), s.FixedLineHeight(32), s.FontWeight(s.Bold), s.TextColor(ink), s.NoWrap(true),
 				)
 				ui.Spacer()
@@ -423,6 +452,9 @@ func (d *desk) seriesEpisodesSection(
 			}
 			wrap.Children(func() {
 				if len(sn.Episodes) == 0 {
+					if v.waiting {
+						ui.Text("正在获取剧集…").Style(small, s.PaddingLeft(d.edge), s.PaddingTop(8))
+					}
 					return
 				}
 				switch {
@@ -568,7 +600,7 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 	if title != "" {
 		line1 += "　" + title
 	}
-	sub := d.episodeSubline(ep, a, k)
+	sub := d.episodeSubline(ep, a, k, v)
 	accessLabel := strings.TrimSpace(name + " " + title)
 
 	card := ui.ButtonBase().Group().Label(accessLabel).OnClick(func() {
@@ -599,16 +631,8 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 				picBox.Style(carry(key, false))
 			}
 			picBox.Children(func() {
-				var epID domain.EpisodeID
-				if ep.Local != nil {
-					epID = ep.Local.Episode.ID
-				}
-				ui.DynamicOn(func() domain.Still {
-					if epID == 0 {
-						return domain.Still{}
-					}
-					return art.Get().Stills[epID]
-				}, func(st domain.Still) {
+				id := stillIDOf(ep)
+				ui.DynamicOn(func() domain.Still { return id.of(art.Get()) }, func(st domain.Still) {
 					if st.File == "" {
 						numSize := float32(38)
 						if w < 240 {
@@ -746,7 +770,7 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 			line1 = name
 		}
 	}
-	sub := d.episodeSubline(ep, a, k)
+	sub := d.episodeSubline(ep, a, k, v)
 	accessLabel := strings.TrimSpace(name + " " + title)
 
 	borderW, borderC := float32(1), hairline

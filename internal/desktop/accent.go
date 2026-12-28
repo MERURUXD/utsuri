@@ -162,6 +162,12 @@ func (d *desk) subject() *domain.Series {
 		return nil
 	}
 	if r := d.at.Get(); r.page == pageSeries {
+		if r.series < 0 {
+			d.backdrops.Get() // also says that the cover has come
+			if det := d.details[r.series]; det != nil {
+				return &det.card.Series
+			}
+		}
 		for i := range v.cards {
 			if v.cards[i].Series.ID == r.series {
 				return &v.cards[i].Series

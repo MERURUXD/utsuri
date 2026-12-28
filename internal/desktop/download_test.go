@@ -350,7 +350,7 @@ func TestDownloadEntryPoints(t *testing.T) {
 			r.desk.openSeries(id, "")
 		} else {
 			r.desk.set(func(p *settings.Settings) { p.Schedule = true })
-			r.desk.open(route{page: pageSubject, entry: schedule.Entry{ID: 8, Title: "春风"}})
+			r.desk.openListed(schedule.Entry{ID: 8, Title: "春风"})
 		}
 		drainDownloads(r)
 		r.rest()

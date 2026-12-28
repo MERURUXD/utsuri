@@ -183,19 +183,6 @@ func canFollow(sub domain.Subject) bool {
 	return sub.ID > 0 && (sub.Kind == "" || sub.Kind == domain.SeriesUnknown || sub.Kind == domain.SeriesTV)
 }
 
-func (d *desk) followButton(sub domain.Subject) {
-	ui.DynamicOn(func() bool {
-		_, ok := d.follows.list.Get().byID[sub.ID]
-		return ok
-	}, func(on bool) {
-		label, icon := "追更", iconFollow
-		if on {
-			label, icon = "追更中", iconFollowed
-		}
-		plainButton(label, icon, func() { d.showFollow(sub) })
-	})
-}
-
 // Without any episode known, which one is next is settled later.
 func canFollowNext(o domain.FollowOptions) bool { return o.Next > 0 || o.Aired == 0 }
 

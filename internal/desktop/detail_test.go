@@ -650,6 +650,14 @@ func TestArtworkConsentSettingsAndCancel(t *testing.T) {
 	started.Store(false)
 	r.desk.set(func(v *settings.Settings) { v.Artwork = true })
 	r.until("FetchArtwork restarted", started.Load)
+	// Stills need the episode list, which may arrive while the page is open.
+	started.Store(false)
+	m.More = []domain.SeasonSubject{{Season: 2, Subject: domain.Subject{ID: 62, Title: "星海 2"}, CheckedAt: time.Now()}}
+	if ok, err := r.app.SaveMetadata(t.Context(), m, "", nil); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	r.desk.reload()
+	r.until("FetchArtwork after a list", started.Load)
 }
 
 func TestDetailEmptyAndNoMetadataStates(t *testing.T) {

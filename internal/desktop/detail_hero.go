@@ -885,6 +885,13 @@ func (d *desk) seriesHeroText(v *detail, stateA bool, hasBackdrop bool, darkHero
 			// Progress and follow status line.
 			d.heroStatusLine(v, m, darkHero)
 
+			if v.failed {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Text("获取资料失败").Style(small, s.TextColor(soft))
+					button("重试", dressing{dress: link}, v.retry)
+				})
+			}
+
 			// Missing metadata & offline notices (kept from existing page).
 			if v.meta.SeriesID != 0 && v.meta.Subject.ID == 0 && v.meta.Origin != domain.OriginManual {
 				ui.Show(func() bool { return d.prefs.Get().Metadata }, func() {
@@ -965,6 +972,9 @@ func heroInfoLine(v *detail) string {
 	if c.Episodes > 0 {
 		parts = append(parts, seen(c.Watched, total))
 	}
+	if v.entry != nil {
+		parts = append(parts, weekdays[v.entry.Weekday]+"播出")
+	}
 	if sub.Score > 0 {
 		parts = append(parts, fmt.Sprintf("Bangumi %.1f", sub.Score))
 	}
@@ -1008,12 +1018,18 @@ func (d *desk) heroButtons(v *detail, m heroMetrics, hasBackdrop bool, dlg *edit
 		playLabel = "继续" + episodeName(*next)
 	case next != nil:
 		playLabel = "播放" + episodeName(*next)
+	case v.entry != nil && showDownload:
+		playLabel = "下载"
+	case v.entry != nil:
+		playLabel = "在 Bangumi 查看"
 	}
 
 	// Estimate row width so the row never wraps; collapse follow to icon when tight.
 	playW := ui.Current().ShapeText(playLabel, s.Of(s.FontSize(15), s.FontWeight(s.Semibold)), 0).Width + 62
 	iconCount := 2 // heart + more
-	if showDownload {
+	if v.entry != nil {
+		iconCount = 1
+	} else if showDownload {
 		iconCount++
 	}
 	neededWithLabel := playW + 8 + 106 + float32(iconCount)*48
@@ -1030,6 +1046,20 @@ func (d *desk) heroButtons(v *detail, m heroMetrics, hasBackdrop bool, dlg *edit
 	compactFollow := neededWithLabel > avail
 
 	ui.Row().Style(s.Gap(4), s.Height(44), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		if v.entry != nil {
+			onBangumi := func() { d.visitSubject(sub.URL) }
+			if !showDownload {
+				heroButton(playLabel, iconExternal, false, onBangumi).Disabled(!ui.SafeToOpen(sub.URL))
+				return
+			}
+			heroButton(playLabel, iconDownload, false, func() { d.showReleases(sub) })
+			ui.Box().Style(s.Width(8), s.NoShrink(true))
+			if showFollow {
+				d.heroFollowButton(sub, compactFollow)
+			}
+			iconButton("在 Bangumi 查看", iconExternal, 44, onBangumi).Disabled(!ui.SafeToOpen(sub.URL))
+			return
+		}
 		heroButton(playLabel, iconPlay, false, func() {
 			d.play(app.PlayRequest{SeriesID: c.Series.ID, StartOver: c.Next == nil}, heroKey{c.Series.ID})
 		}).Disabled(c.Playable == 0)
