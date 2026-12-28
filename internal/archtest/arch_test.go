@@ -30,6 +30,8 @@ var allowed = map[string][]string{
 	"internal/watch":            {"internal/domain", "internal/playback"},
 	"internal/store/sqlite":     {"internal/domain", "internal/library", "internal/watch", "internal/parser"},
 	"internal/schedule":         {"internal/domain"},
+	"internal/release":          {"internal/domain"},
+	"internal/download":         {"internal/domain"},
 	"internal/settings":         {"internal/domain"},
 	"internal/app":              {"internal/bangumi", "internal/danmaku", "internal/domain", "internal/library", "internal/parser", "internal/playback", "internal/probe", "internal/subtitle", "internal/watch"},
 	"internal/desktop/glass":    {},
@@ -41,6 +43,7 @@ var allowed = map[string][]string{
 var restricted = map[string][]string{
 	"github.com/ebitengine/purego": {"internal/playback/mpv"},
 	"modernc.org/sqlite":           {"internal/store/sqlite"},
+	"github.com/anacrolix":         {"internal/download"},
 	"github.com/egoist/mygo":       {"internal/desktop", "internal/desktop/glass", "cmd/utsuri-desktop"},
 }
 
