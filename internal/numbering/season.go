@@ -27,19 +27,40 @@ func SplitSeason(name string) (string, int) {
 		return parser.MatchKey(name), 0
 	}
 	token := strings.ToUpper(cmp.Or(m[1], m[2], m[3], m[4]))
-	n, err := strconv.Atoi(token)
-	if err != nil {
-		for i, r := range []string{"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"} {
-			if token == r || token == string([]rune("一二三四五六七八九十")[i]) {
-				n = i + 1
-				break
-			}
-		}
-	}
+	n := numeral(token)
 	if n == 0 {
 		return parser.MatchKey(name), -1
 	}
 	return parser.MatchKey(strings.TrimSpace(strings.TrimSuffix(name, m[0]))), n
+}
+
+var partSuffix = regexp.MustCompile(`(?i)(?:第\s*([0-9一二三四五六七八九十]+)\s*(?:部分|クール)|\bpart[ ._]*([0-9]+|I{1,3}|IV)|((?:[后後]半|下半)(?:部分|クール)?))\s*$`)
+
+// SplitPart returns the match key of a name without the part of a season it
+// ends in, and that part: 0 when it names none.
+func SplitPart(name string) (string, int) {
+	name = strings.TrimSpace(norm.NFKC.String(name))
+	m := partSuffix.FindStringSubmatch(name)
+	if m == nil || m[0] == name {
+		return parser.MatchKey(name), 0
+	}
+	n := 2 // the later half
+	if token := strings.ToUpper(cmp.Or(m[1], m[2])); token != "" {
+		n = numeral(token)
+	}
+	return parser.MatchKey(strings.TrimSpace(strings.TrimSuffix(name, m[0]))), n
+}
+
+func numeral(token string) int {
+	n, err := strconv.Atoi(token)
+	if err != nil {
+		for i, r := range []string{"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"} {
+			if token == r || token == string([]rune("一二三四五六七八九十")[i]) {
+				return i + 1
+			}
+		}
+	}
+	return n
 }
 
 // TrimSeason returns a name without the season it ends in, otherwise as written
@@ -145,4 +166,39 @@ func Missing(m domain.Metadata, eps []domain.EpisodeView) int {
 		}
 	}
 	return 0
+}
+
+// MissingParts returns the seasons whose files run on past all that their
+// subjects list, where nobody has chosen those subjects or looked in vain for
+// another part.
+func MissingParts(m domain.Metadata, eps []domain.EpisodeView) []int {
+	taken := map[int]bool{} // with a season of its own, or settled
+	settled := map[int]bool{}
+	if main := max(1, Season(m, eps)); m.Subject.ID > 0 {
+		taken[main] = true
+		settled[main] = m.Origin == domain.OriginManual
+	}
+	for _, l := range m.More {
+		taken[l.Season] = true
+		settled[l.Season] = settled[l.Season] || l.Subject.ID == 0 || l.Origin == domain.OriginManual
+	}
+	places := New(m, eps)
+	next, total := places.end()
+	var out []int
+	for _, v := range regular(eps) {
+		if _, ok := places.FindEpisode(v); ok {
+			continue
+		}
+		number, absolute := numbers(v.Episode)
+		season := SeasonOf(v)
+		beyond := season > 0 && places.sure[season] && number > places.counts[season]
+		if season == 0 && !taken[next] {
+			season, beyond = next-1, max(number, absolute) > total
+		}
+		if beyond && season > 0 && !settled[season] && !slices.Contains(out, season) {
+			out = append(out, season)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

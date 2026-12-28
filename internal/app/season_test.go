@@ -22,6 +22,7 @@ type fakeBangumi struct {
 	searches, lists int
 	hidden          map[int]bool // not found by a search
 	down            map[int]bool
+	split           bool // the first season goes on in another subject
 }
 
 func (b *fakeBangumi) serve(r *http.Request) (int, string) {
@@ -37,6 +38,13 @@ func (b *fakeBangumi) serve(r *http.Request) (int, string) {
 		{1, "星海", "2020-01-01", 28, "TV", 1}, {2, "星海 第二季", "2021-01-01", 10, "TV", 1},
 		{3, "星海 第三季", "2022-01-01", 12, "TV", 39}, {4, "星海 终章", "2022-07-01", 12, "TV", 51},
 		{5, "星海 第二季", "1990-01-01", 13, "TV", 1},
+	}
+	if b.split {
+		all = []subject{
+			{1, "星海", "2020-01-01", 12, "TV", 1}, {2, "星海 第2部分", "2020-10-01", 13, "TV", 13},
+			{3, "星海 第二季", "2021-10-01", 12, "TV", 26}, {4, "星海 第2部分", "2019-10-01", 13, "TV", 1},
+			{5, "星海日记 第2部分", "2020-10-01", 13, "TV", 1},
+		}
 	}
 	if r.URL.Path == "/v0/search/subjects" {
 		b.searches++
@@ -393,4 +401,61 @@ type roundTrip func(*http.Request) string
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(f(r)))}, nil
+}
+
+func TestSyncParts(t *testing.T) { synctest.Test(t, testSyncParts) }
+
+func testSyncParts(t *testing.T) {
+	a, b := seasonApp(t)
+	b.split = true
+	named := addShow(t, a, "星海", [2]int{1, 1}, [2]int{1, 13}, [2]int{1, 25}, [2]int{2, 1})
+	syncAll(t, a)
+	expect(t, links(t, a, named), "1:1:auto 1:2:auto 2:3:auto")
+	expect(t, titles(t, a, named), "1/1=1-1 1/13=2-1 1/25=2-13 2/1=3-1")
+	searches := b.searches
+	if syncAll(t, a); b.searches != searches {
+		t.Fatal("asked again")
+	}
+	// It stays through a refresh, also when no search finds it.
+	b.hidden[2] = true
+	now := time.Now()
+	a.d.Clock = func() time.Time { return now.Add(15 * 24 * time.Hour) }
+	syncAll(t, a)
+	expect(t, links(t, a, named), "1:1:auto 1:2:auto 2:3:auto")
+	// What the user leaves out stays out.
+	b.hidden[2] = false
+	followOK(t, a.LinkSeason(t.Context(), named, 1, 1))
+	syncAll(t, a)
+	expect(t, links(t, a, named), "1:1:manual 2:3:auto")
+}
+
+func TestSyncPartsWithoutSeasons(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := seasonApp(t)
+		b.split = true
+		id := addShow(t, a, "星海", [2]int{0, 1}, [2]int{0, 13}, [2]int{0, 26})
+		syncAll(t, a)
+		expect(t, links(t, a, id), "1:1:auto 1:2:auto 2:3:auto")
+		expect(t, titles(t, a, id), "0/1=1-1 0/13=2-1 0/26=3-1")
+	})
+}
+
+func TestSyncPartsInVain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := seasonApp(t)
+		b.split = true
+		b.hidden[2] = true
+		id := addShow(t, a, "星海", [2]int{1, 1}, [2]int{1, 13})
+		syncAll(t, a)
+		expect(t, links(t, a, id), "1:1:auto 1:0:auto")
+		searches := b.searches
+		if syncAll(t, a); b.searches != searches {
+			t.Fatal("asked again")
+		}
+		b.hidden[2] = false
+		now := time.Now()
+		a.d.Clock = func() time.Time { return now.Add(8 * 24 * time.Hour) }
+		syncAll(t, a)
+		expect(t, links(t, a, id), "1:1:auto 1:2:auto")
+	})
 }

@@ -313,7 +313,8 @@ func rearrange(known, m domain.Metadata, eps []domain.EpisodeView) domain.Metada
 		}
 	}
 	m.More = slices.DeleteFunc(m.More, func(l domain.SeasonSubject) bool {
-		return l.Season == m.Season && (moved && m.Origin == domain.OriginManual || l.Origin != domain.OriginManual || l.Subject.ID == 0)
+		return l.Season == m.Season && (moved && m.Origin == domain.OriginManual || l.Origin != domain.OriginManual || l.Subject.ID == 0) &&
+			(known.Subject.ID != m.Subject.ID || l.Subject.ID == 0) // else it is a further part
 	})
 	return m
 }
@@ -437,7 +438,7 @@ func (a *App) mainDue(s domain.Series, m domain.Metadata, eps []domain.EpisodeVi
 
 func (a *App) seasonsDue(m domain.Metadata, eps []domain.EpisodeView) bool {
 	now := a.d.Clock().Truncate(time.Millisecond)
-	return !refused(m) && numbering.Missing(m, eps) > 0 ||
+	return !refused(m) && (numbering.Missing(m, eps) > 0 || len(numbering.MissingParts(m, eps)) > 0) ||
 		slices.ContainsFunc(m.More, func(l domain.SeasonSubject) bool { return subjectDue(l.Subject, l.Origin, l.CheckedAt, now) })
 }
 
@@ -528,7 +529,7 @@ func (a *App) refreshSeasons(ctx context.Context, s domain.Series, old domain.Me
 			continue
 		}
 		dirty = true
-		if l.Subject.ID == 0 || !manual && matchSeason(s, l.Season, base, []domain.Subject{l.Subject}) != l.Subject.ID {
+		if l.Subject.ID == 0 || !manual && matchSeason(s, l.Season, base, []domain.Subject{l.Subject}) != l.Subject.ID && !laterPart(old, eps, l) {
 			continue // looked for again below
 		}
 		fresh, err := a.seasonSubject(ctx, old, l.Subject.ID, l.Season, l.Origin)
@@ -539,7 +540,35 @@ func (a *App) refreshSeasons(ctx context.Context, s domain.Series, old domain.Me
 	}
 	var candidates []domain.Subject
 	searched := false
+	tried := map[int]bool{}
 	for failure == nil && !refused(m) {
+		// Before the next season, or the files of a later part would pass for it.
+		parts := slices.DeleteFunc(numbering.MissingParts(m, eps), func(n int) bool { return tried[n] })
+		if len(parts) > 0 {
+			season := parts[0]
+			tried[season] = true
+			linked := subjectsOf(m, eps, season)
+			if len(linked) == 0 {
+				continue
+			}
+			options, err := a.SearchSubjects(ctx, linked[0].Title)
+			if err != nil {
+				failure = err
+				break
+			}
+			l := domain.SeasonSubject{Season: season, Origin: domain.OriginAuto, CheckedAt: a.d.Clock()}
+			if id := matchPart(linked, unlinked(m, options, true)); id != 0 {
+				if l, failure = a.seasonSubject(ctx, old, id, season, domain.OriginAuto); failure != nil {
+					break
+				}
+				tried[season] = false // there may be a third
+			} else if !slices.ContainsFunc(eps, func(v domain.EpisodeView) bool { return numbering.SeasonOf(v) == season }) {
+				continue // the files may as well be of the next season
+			}
+			m.More = append(m.More, l)
+			dirty = true
+			continue
+		}
 		season := numbering.Missing(m, eps)
 		if season == 0 {
 			break
@@ -572,6 +601,54 @@ func (a *App) refreshSeasons(ctx context.Context, s domain.Series, old domain.Me
 	}
 	saved, err := a.SaveSeasons(ctx, m, old)
 	return saved && !reflect.DeepEqual(learned(old), learned(m)), cmp.Or(failure, err)
+}
+
+// subjectsOf lists the parts of a season in order.
+func subjectsOf(m domain.Metadata, eps []domain.EpisodeView, season int) []domain.Subject {
+	var out []domain.Subject
+	for _, l := range numbering.Ordered(m, eps) {
+		if l.Season == season && l.Subject.ID > 0 {
+			out = append(out, l.Subject)
+		}
+	}
+	return out
+}
+
+// matchPart finds the one subject that must follow the given parts of a season:
+// it has the same name but for the part, and that is the next one.
+func matchPart(linked, options []domain.Subject) int {
+	names := map[string]bool{}
+	for _, sub := range linked {
+		for _, name := range append([]string{sub.Title, sub.Original}, sub.Aliases...) {
+			if key, _ := numbering.SplitPart(name); key != "" {
+				names[key] = true
+			}
+		}
+	}
+	last, found := linked[len(linked)-1], 0
+	for _, sub := range options {
+		if sub.ID <= 0 || sub.ID == found || sub.Episodes <= 0 || last.AirDate == "" || sub.AirDate <= last.AirDate || sub.Kind != last.Kind {
+			continue
+		}
+		if !slices.ContainsFunc(append([]string{sub.Title, sub.Original}, sub.Aliases...), func(name string) bool {
+			key, n := numbering.SplitPart(name)
+			return n == len(linked)+1 && names[key]
+		}) {
+			continue
+		}
+		if found != 0 {
+			return 0
+		}
+		found = sub.ID
+	}
+	return found
+}
+
+// laterPart says that l still follows the other subjects of its season.
+func laterPart(m domain.Metadata, eps []domain.EpisodeView, l domain.SeasonSubject) bool {
+	linked := subjectsOf(m, eps, l.Season)
+	i := slices.IndexFunc(linked, func(sub domain.Subject) bool { return sub.ID == l.Subject.ID })
+	return i > 0 && matchPart(linked[:i], []domain.Subject{l.Subject}) == l.Subject.ID
 }
 
 // learned is what a user can see of the other seasons.

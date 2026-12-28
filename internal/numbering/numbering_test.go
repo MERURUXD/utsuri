@@ -163,3 +163,23 @@ func TestTrimSeason(t *testing.T) {
 		}
 	}
 }
+
+// Names as they are on Bangumi.
+func TestSplitPart(t *testing.T) {
+	for _, v := range []struct {
+		name, rest string
+		part       int
+	}{
+		{"间谍过家家 第2部分", "间谍过家家", 2}, {"SPY×FAMILY 第2クール", "SPY×FAMILY", 2},
+		{"Re：从零开始的异世界生活 第二季 后半部分", "Re：从零开始的异世界生活 第二季", 2},
+		{"Re:ゼロから始める異世界生活 2nd season 後半クール", "Re:ゼロから始める異世界生活 2nd season", 2},
+		{"進撃の巨人 Season 3 Part.2", "進撃の巨人 Season 3", 2}, {"进击的巨人 最终季", "进击的巨人 最终季", 0},
+		{"転生したらスライムだった件 第4期 第3・4クール", "転生したらスライムだった件 第4期 第3・4クール", 0},
+		{"ジョジョの奇妙な冒険 第2部", "ジョジョの奇妙な冒険 第2部", 0}, {"Counterpart 2", "Counterpart 2", 0},
+	} {
+		want, _ := SplitPart(v.rest)
+		if key, n := SplitPart(v.name); key != want || n != v.part {
+			t.Errorf("%s: %q %d", v.name, key, n)
+		}
+	}
+}
