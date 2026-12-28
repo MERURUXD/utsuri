@@ -41,7 +41,7 @@ func main() {
 	}
 }
 
-func run() error {
+func run() (err error) {
 	data := flag.String("data", "", "directory for the library, settings and cache")
 	flag.Parse()
 	mygo.App.SetName("Utsuri")
@@ -60,7 +60,14 @@ func run() error {
 	if err := os.MkdirAll(*data, 0o700); err != nil {
 		return err
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	log, closeLog := openLog(*data)
+	defer closeLog()
+	defer func() {
+		// Apps opened from the Finder have no visible stderr.
+		if err != nil {
+			log.Error("exit", "error", err)
+		}
+	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	db, err := sqlite.Open(ctx, filepath.Join(*data, "library.db"), sqlite.Options{Key: parser.MatchKey})
