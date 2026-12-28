@@ -1,7 +1,16 @@
+.DS_Store
 /bin/
 /dist/
 *.db
 *.db-wal
 *.db-shm
-.DS_Store
 coverage.out
+
+# Local decisions, plans and reports
+/docs/
+
+# Local agent configuration
+/CLAUDE.md
+/AGENTS.override.md
+/.claude/
+/.agents/

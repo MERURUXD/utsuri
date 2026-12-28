@@ -76,8 +76,8 @@ go test -tags mpv ./...
 
 第二条使用真实 libmpv，画面和声音都是空输出，不会弹窗或出声。
 
-规则见 [AGENTS.md](AGENTS.md)，文档从 [架构](docs/architecture.md) 开始：[数据模型](docs/data-model.md)、[播放器接入](docs/player-integration.md)、[UI 接入分析](docs/ui-integration.md)、[系统组件能力清单](docs/ui-capabilities.md)、[界面设计说明](docs/design-brief.md)、[界面与动画规范](docs/design-system.md)、[路线图](docs/roadmap.md)、[依赖](docs/dependencies.md)。
+贡献规则见 [AGENTS.md](AGENTS.md)，界面规范见 [design/foundations.md](design/foundations.md)。
 
 ## 许可证
 
-尚未决定。Homebrew 的 mpv 是 GPL 构建，公开分发前要先处理，见 [依赖](docs/dependencies.md)。
+尚未决定。Homebrew 的 mpv 是 GPL 构建，公开分发前要先处理，见 [NOTICE](NOTICE)。

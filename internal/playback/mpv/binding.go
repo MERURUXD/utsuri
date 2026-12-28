@@ -147,6 +147,9 @@ func bind(path string) (a *api, err error) {
 			err = fmt.Errorf("binding: %v", r)
 		}
 		if err != nil {
+			// Only a library that was never used may go. mpv registers
+			// Objective-C classes and leaves system threads behind, which crash
+			// once its code is gone, so a bound library stays loaded.
 			unload(h)
 		}
 	}()

@@ -2,6 +2,16 @@
 
 Utsuri is a local-first anime library and player. Go core, SQLite, libmpv, MyGo. `cmd/utsuri` and `cmd/utsuri-desktop` are the clients of `internal/app`.
 
+Judge behavior by the current source, tests and running app. Change only the files a task needs.
+
+## Read by task
+
+- **Interface**: [design/foundations.md](design/foundations.md), before changing looks, motion or wording. Code and tests are in `internal/desktop`; windows and menus are in `cmd/utsuri-desktop`.
+- **Core**: `internal/app` holds the use cases. Below it, `library` scans, `playback` runs a session, `watch` decides what counts as watched, `subtitle` finds subtitle files. Interfaces are declared by the package that uses them; `store/sqlite` and `playback/mpv` implement them.
+- **Licenses and copied source**: [NOTICE](NOTICE).
+
+`docs/` is ignored by Git and holds local decisions, plans and reports. Never force it in, and never refer to it from tracked files. A rule others must follow belongs here, in `design/`, in a test or in a code comment.
+
 ## Boundaries (enforced by `internal/archtest`)
 
 - `domain` imports only the standard library.
@@ -26,7 +36,7 @@ Utsuri is a local-first anime library and player. Go core, SQLite, libmpv, MyGo.
 
 ## Code
 
-- Go 1.27, `gofmt`, standard library first. A new dependency needs a reason in `docs/dependencies.md`.
+- Go 1.27, `gofmt`, standard library first. A new dependency needs a reason in the commit message; copied source needs an entry in `NOTICE`.
 - Identifiers, comments and logs are English. User-facing failures carry a `domain.Code` so that a UI can localize them.
 - `context.Context` is the first parameter of anything that blocks. Wrap errors with `%w` or `domain.E`.
 - Comments explain why, not what.
@@ -39,6 +49,8 @@ Utsuri is a local-first anime library and player. Go core, SQLite, libmpv, MyGo.
 - Prefer `testing/synctest` or explicit signals to sleeps.
 - Real libmpv tests use the build tag `mpv`: `go test -tags mpv ./...`. They run with null audio and video output and skip nothing silently: a missing library is a failure.
 - A passing mock test is not evidence that libmpv works.
+
+- A change that shows needs a check in the running app: `go run ./cmd/utsuri-desktop -data <temporary folder>`.
 
 ## Git
 
