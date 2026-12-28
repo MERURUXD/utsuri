@@ -1,0 +1,5 @@
+CREATE TABLE downloads (
+  id INTEGER PRIMARY KEY,
+  hash TEXT NOT NULL UNIQUE,
+  record BLOB NOT NULL
+);

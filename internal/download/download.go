@@ -1,0 +1,384 @@
+// Package download runs BitTorrent downloads.
+package download
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
+	"golang.org/x/time/rate"
+	"utsuri/internal/domain"
+)
+
+// Store keeps opaque restart records in insertion order. Updating a record preserves its position.
+type Store interface {
+	LoadDownloads(context.Context) ([][]byte, error)
+	SaveDownload(context.Context, string, []byte) error
+	DeleteDownload(context.Context, string) error
+}
+
+type Options struct {
+	Store    Store
+	Dir      string
+	Logger   *slog.Logger
+	Clock    func() time.Time
+	Limits   domain.DownloadLimits
+	loopback func(string, string) (net.PacketConn, error)
+}
+
+type record struct {
+	domain.Download
+	ownership
+	Torrent   []byte
+	Magnet    string
+	AutoTitle bool
+}
+
+type task struct {
+	record
+	torrent          *torrent.Torrent
+	disk             *disk
+	started, sampled time.Time
+	read, written    int64
+}
+
+type Manager struct {
+	mu         sync.Mutex
+	opt        Options
+	tasks      []*task
+	client     *torrent.Client
+	upload     *rate.Limiter
+	snapshot   atomic.Pointer[[]domain.Download]
+	subs       map[*subscription]bool
+	wake, stop chan struct{}
+	wg         sync.WaitGroup
+	closed     bool
+	closeErr   error
+}
+
+func New(o Options) (*Manager, error) {
+	if o.Store == nil {
+		return nil, invalid()
+	}
+	if o.Clock == nil {
+		o.Clock = time.Now
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.DiscardHandler)
+	}
+	m := &Manager{
+		opt:    o,
+		upload: rate.NewLimiter(uploadRate(o.Limits.Upload), 64<<10),
+		subs:   make(map[*subscription]bool),
+		stop:   make(chan struct{}),
+		wake:   make(chan struct{}, 1),
+	}
+	rows, err := o.Store.LoadDownloads(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		t := new(task)
+		if err = json.Unmarshal(row, &t.record); err != nil {
+			return nil, domain.E(domain.CodeInternal, "load download", err)
+		}
+		switch t.State {
+		case domain.DownloadPaused, domain.DownloadDone, domain.DownloadFailed:
+		default:
+			t.State = domain.DownloadQueued
+		}
+		t.Down, t.Up, t.Peers = 0, 0, 0
+		m.tasks = append(m.tasks, t)
+	}
+	m.publish(false)
+	m.wg.Go(m.run)
+	m.signal()
+	return m, nil
+}
+
+func (m *Manager) signal() {
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Manager) run() {
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	var poll <-chan time.Time
+	for {
+		select {
+		case <-m.stop:
+			return
+		case <-m.wake:
+		case <-poll:
+		}
+		m.mu.Lock()
+		if !m.closed {
+			for _, t := range m.tasks {
+				if t.torrent != nil {
+					if err := m.update(t); err != nil {
+						m.fail(t, err)
+					}
+				}
+			}
+			m.schedule()
+			poll = nil
+			if m.client != nil {
+				poll = tick.C
+			}
+			m.publish(false)
+		}
+		m.mu.Unlock()
+	}
+}
+
+func (m *Manager) find(hash string) int {
+	return slices.IndexFunc(m.tasks, func(t *task) bool { return t.Hash == hash })
+}
+
+func (m *Manager) save(ctx context.Context, t *task) error {
+	data, err := json.Marshal(t.record)
+	if err != nil {
+		return domain.E(domain.CodeInternal, "save download", err)
+	}
+	return m.opt.Store.SaveDownload(ctx, t.Hash, data)
+}
+
+func (m *Manager) publish(notify bool) {
+	list := make([]domain.Download, len(m.tasks))
+	for k, t := range m.tasks {
+		list[len(list)-1-k] = t.Download
+	}
+	m.snapshot.Store(&list)
+	if notify {
+		for s := range m.subs {
+			s.notify()
+		}
+	}
+}
+
+// No engine or database lock on the UI thread.
+func (m *Manager) List() []domain.Download {
+	list := slices.Clone(*m.snapshot.Load())
+	for k := range list {
+		list[k].Files = slices.Clone(list[k].Files)
+	}
+	return list
+}
+
+func (t *task) metadata(i *metainfo.Info) error {
+	names, size, err := layout(i)
+	if err != nil {
+		return err
+	}
+	if t.AutoTitle {
+		t.Title = i.BestName()
+	}
+	t.Files, t.Size = names, size
+	return nil
+}
+
+func (m *Manager) Add(ctx context.Context, r domain.DownloadRequest) (domain.Download, error) {
+	var zero domain.Download
+	if !filepath.IsAbs(r.Folder) || !utf8.ValidString(r.Folder) || strings.ContainsRune(r.Folder, 0) {
+		return zero, invalid()
+	}
+	s, err := parse(r.Torrent, r.Magnet)
+	if err != nil {
+		return zero, err
+	}
+	t := new(task)
+	t.Download = domain.Download{
+		Hash: s.InfoHash.HexString(), Title: r.Title,
+		Subject: r.Subject, Series: r.Series, Folder: filepath.Clean(r.Folder),
+		State: domain.DownloadQueued, AddedAt: m.opt.Clock(),
+	}
+	t.Owned = make(map[string]fileID)
+	t.Dirs = make(map[string]fileID)
+	t.AutoTitle = r.Title == ""
+	if t.AutoTitle {
+		t.Title = s.DisplayName
+	}
+	if len(r.Torrent) > 0 {
+		var info metainfo.Info
+		if bencode.Unmarshal(s.InfoBytes, &info) != nil || t.metadata(&info) != nil {
+			return zero, invalid()
+		}
+		t.Torrent = bytes.Clone(r.Torrent)
+	} else {
+		t.Magnet = r.Magnet
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return zero, closed()
+	}
+	if k := m.find(t.Hash); k >= 0 {
+		old := m.tasks[k]
+		if old.State != domain.DownloadFailed {
+			return zero, conflict()
+		}
+		if err = m.remove(ctx, k, false); err != nil {
+			return zero, err
+		}
+	}
+	if err = m.save(ctx, t); err != nil {
+		return zero, err
+	}
+	m.tasks = append(m.tasks, t)
+	m.publish(true)
+	m.signal()
+	out := t.Download
+	out.Files = slices.Clone(out.Files)
+	return out, nil
+}
+
+func closed() error { return domain.E(domain.CodeClosed, "downloads", nil) }
+
+func (m *Manager) change(ctx context.Context, hash string, apply func(*task)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return closed()
+	}
+	k := m.find(hash)
+	if k < 0 {
+		return domain.E(domain.CodeNotFound, "download", nil)
+	}
+	t := m.tasks[k]
+	prev := t.Download
+	apply(t)
+	m.signal()
+	if err := m.save(ctx, t); err != nil {
+		t.Download = prev
+		if t.torrent == nil && active(t.State) {
+			t.State = domain.DownloadQueued
+		}
+		return err
+	}
+	m.publish(prev.State != t.State)
+	return nil
+}
+
+func active(s domain.DownloadState) bool {
+	return s == domain.DownloadChecking || s == domain.DownloadFetching || s == domain.DownloadRunning
+}
+
+func (m *Manager) Pause(ctx context.Context, hash string) error {
+	return m.change(ctx, hash, func(t *task) {
+		if t.State != domain.DownloadDone {
+			t.drop()
+			t.State, t.Code = domain.DownloadPaused, ""
+		}
+	})
+}
+
+func (m *Manager) Resume(ctx context.Context, hash string) error {
+	return m.change(ctx, hash, func(t *task) {
+		if t.State == domain.DownloadPaused || t.State == domain.DownloadFailed {
+			t.State, t.Code = domain.DownloadQueued, ""
+		}
+	})
+}
+
+func (m *Manager) MarkImported(ctx context.Context, hash string) error {
+	return m.change(ctx, hash, func(t *task) { t.Imported = true })
+}
+
+func (m *Manager) Remove(ctx context.Context, hash string, files bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return closed()
+	}
+	k := m.find(hash)
+	if k < 0 {
+		return domain.E(domain.CodeNotFound, "download", nil)
+	}
+	return m.remove(ctx, k, files)
+}
+
+func (m *Manager) remove(ctx context.Context, k int, files bool) error {
+	t := m.tasks[k]
+	if err := m.opt.Store.DeleteDownload(ctx, t.Hash); err != nil {
+		return err
+	}
+	t.drop()
+	m.tasks = slices.Delete(m.tasks, k, k+1)
+	m.publish(true)
+	m.signal()
+	return diskError(t.cleanup(files))
+}
+
+func (m *Manager) SetLimits(l domain.DownloadLimits) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	m.opt.Limits = l
+	m.upload.SetLimit(uploadRate(l.Upload))
+	m.schedule()
+	m.publish(false)
+	m.signal()
+}
+
+func (t *task) drop() {
+	if t.torrent != nil {
+		if t.disk != nil && t.State != domain.DownloadDone {
+			t.Done = t.torrent.BytesCompleted()
+		}
+		t.torrent.Drop()
+		t.torrent = nil
+		t.disk = nil
+	}
+	t.Down, t.Up, t.Peers = 0, 0, 0
+}
+
+func (m *Manager) closeClient() {
+	if m.client != nil {
+		if err := errors.Join(m.client.Close()...); err != nil {
+			m.opt.Logger.Warn("close torrent client", "err", err)
+		}
+		m.client = nil
+	}
+}
+
+func (m *Manager) Close() error {
+	m.mu.Lock()
+	if !m.closed {
+		m.closed = true
+		close(m.stop)
+		for s := range m.subs {
+			close(s.stop)
+			delete(m.subs, s)
+		}
+		for _, t := range m.tasks {
+			if t.torrent == nil {
+				continue
+			}
+			t.drop()
+			m.closeErr = errors.Join(m.closeErr, m.save(context.Background(), t))
+		}
+		m.closeClient()
+		m.publish(false)
+	}
+	m.mu.Unlock()
+	m.wg.Wait()
+	return m.closeErr
+}

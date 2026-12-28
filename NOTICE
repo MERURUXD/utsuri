@@ -34,3 +34,6 @@ LGPL-2.1-or-later by default, GPL when configured with --enable-gpl, and may
 not be redistributed when configured with --enable-nonfree.
 
 Go modules are listed in go.mod. Each carries its license in its own source.
+The BitTorrent engine, github.com/anacrolix/torrent, and some of the modules it
+needs are under the Mozilla Public License 2.0. They are used unmodified; whoever
+passes on a build must say where their source is, which is the address above.
