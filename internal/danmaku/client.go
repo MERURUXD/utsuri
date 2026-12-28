@@ -32,6 +32,13 @@ const (
 	hashed   = 16 << 20
 )
 
+var (
+	// ErrUnauthorized reports that the service rejected the app credentials.
+	ErrUnauthorized = errors.New("credentials rejected")
+	// ErrLimited reports that the service rate-limited the app.
+	ErrLimited = errors.New("rate limited")
+)
+
 // Client talks to the dandanplay open network. AppID and Secret are issued at
 // https://doc.dandanplay.com/open/ and must not be committed or logged.
 type Client struct {
@@ -195,10 +202,11 @@ func (c *Client) call(ctx context.Context, method, path string, q url.Values, bo
 	data, err := c.fetch(ctx, method, path, q, body)
 	if err == nil {
 		var status struct {
+			Success *bool  `json:"success"`
 			Code    int    `json:"errorCode"`
 			Message string `json:"errorMessage"`
 		}
-		if err = json.Unmarshal(data, &status); err == nil && status.Code != 0 {
+		if err = json.Unmarshal(data, &status); err == nil && (status.Code != 0 || (status.Success != nil && !*status.Success)) {
 			err = fmt.Errorf("error %d: %s", status.Code, status.Message)
 		}
 		if err == nil {
@@ -211,7 +219,7 @@ func (c *Client) call(ctx context.Context, method, path string, q url.Values, bo
 		}
 		err = domain.E(domain.CodeUnavailable, "dandanplay: response", err)
 	}
-	if old != nil && ctx.Err() == nil && json.Unmarshal(old, into) == nil {
+	if old != nil && !refresh && ctx.Err() == nil && json.Unmarshal(old, into) == nil {
 		return at, nil
 	}
 	return time.Time{}, err
@@ -225,11 +233,22 @@ func (c *Client) base() string {
 }
 
 func (c *Client) fetch(ctx context.Context, method, path string, q url.Values, body []byte) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		code := domain.CodeCanceled
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = domain.CodeTimeout
+		}
+		return nil, domain.E(code, "dandanplay", err)
+	}
 	address := c.base() + path
 	if len(q) > 0 {
 		address += "?" + q.Encode()
 	}
-	r, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
+	var reqBody io.Reader
+	if body != nil {
+		reqBody = bytes.NewReader(body)
+	}
+	r, err := http.NewRequestWithContext(ctx, method, address, reqBody)
 	if err != nil {
 		return nil, domain.E(domain.CodeInvalidArgument, "dandanplay", err)
 	}
@@ -268,14 +287,31 @@ func (c *Client) fetch(ctx context.Context, method, path string, q url.Values, b
 		var timeout interface{ Timeout() bool }
 		if errors.Is(err, context.Canceled) {
 			code = domain.CodeCanceled
-		} else if errors.As(err, &timeout) && timeout.Timeout() {
+		} else if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
 			code = domain.CodeTimeout
 		}
 		return nil, domain.E(code, "dandanplay", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, domain.E(domain.CodeUnavailable, "dandanplay", fmt.Errorf("%s %s", resp.Status, resp.Header.Get("X-Error-Message")))
+		msg := strings.TrimSpace(resp.Header.Get("X-Error-Message"))
+		detail := resp.Status
+		if msg != "" {
+			detail += " " + msg
+		}
+		switch resp.StatusCode {
+		case http.StatusTooManyRequests:
+			return nil, domain.E(domain.CodeUnavailable, "dandanplay", fmt.Errorf("%w: %s", ErrLimited, detail))
+		case http.StatusUnauthorized:
+			return nil, domain.E(domain.CodeUnavailable, "dandanplay", fmt.Errorf("%w: %s", ErrUnauthorized, detail))
+		case http.StatusForbidden:
+			if isLimitMessage(msg) {
+				return nil, domain.E(domain.CodeUnavailable, "dandanplay", fmt.Errorf("%w: %s", ErrLimited, detail))
+			}
+			return nil, domain.E(domain.CodeUnavailable, "dandanplay", fmt.Errorf("%w: %s", ErrUnauthorized, detail))
+		default:
+			return nil, domain.E(domain.CodeUnavailable, "dandanplay", errors.New(detail))
+		}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err == nil && len(data) > maxBytes {
@@ -330,6 +366,16 @@ func (c *Client) save(file string, data []byte, at time.Time) {
 	if os.Chtimes(f.Name(), at, at) == nil && os.Rename(f.Name(), file) == nil {
 		c.prune()
 	}
+}
+
+func isLimitMessage(msg string) bool {
+	low := strings.ToLower(msg)
+	for _, s := range []string{"limit", "quota", "too many", "rate"} {
+		if strings.Contains(low, s) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) prune() {

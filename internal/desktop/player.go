@@ -523,6 +523,7 @@ func (p *player) quit(then func()) {
 		return
 	}
 	p.leaving = true
+	p.danmaku.close()
 	p.stopMedia()
 	for _, stop := range []func(){p.rest, p.tick} {
 		if stop != nil {

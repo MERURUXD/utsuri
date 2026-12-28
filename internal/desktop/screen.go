@@ -50,6 +50,7 @@ func (p *player) view() {
 		ui.Show(func() bool { return p.end.Get() != endNone }, p.after)
 		ui.Show(func() bool { return p.err.Get() != nil }, p.trouble)
 		p.chrome()
+		p.danmakuOnlineView()
 	})
 	free := func(fn func()) func() {
 		return func() {

@@ -20,6 +20,7 @@ import (
 
 	"utsuri/internal/app"
 	"utsuri/internal/bangumi"
+	"utsuri/internal/danmaku"
 	"utsuri/internal/desktop"
 	"utsuri/internal/library"
 	"utsuri/internal/parser"
@@ -88,6 +89,9 @@ func run() error {
 	deps.Vault = vault{}
 	deps.Bangumi = &bangumi.Client{}
 	deps.CoverDir = filepath.Join(*data, "covers")
+	if id, secret := dandanplayKeys(); id != "" && secret != "" {
+		deps.Danmaku = &danmaku.Client{AppID: id, Secret: secret, Dir: filepath.Join(*data, "danmaku")}
+	}
 
 	w := &windows{log: log}
 	w.desk = desktop.New(desktop.Host{

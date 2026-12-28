@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
+	"utsuri/internal/domain"
 	"utsuri/internal/playback"
 	"utsuri/internal/settings"
 )
@@ -83,10 +84,50 @@ func prepareComments(ctx context.Context, data app.Danmaku) *comments {
 	return out
 }
 
+type danmakuStatus uint8
+
+const (
+	danmakuIdle danmakuStatus = iota
+	danmakuLoading
+	danmakuReady
+	danmakuFailed
+)
+
 type danmakuState struct {
-	list   ui.Signal[*comments]
+	list       ui.Signal[*comments]
+	source     ui.Signal[app.DanmakuSource]
+	title      ui.Signal[string]
+	origin     ui.Signal[domain.Origin]
+	total      ui.Signal[int]
+	candidates ui.Signal[[]app.DanmakuEpisode]
+	status     ui.Signal[danmakuStatus]
+	err        ui.Signal[error]
+	picker     ui.Signal[bool]
+
+	seq    uint64
+	path   string
+	manual bool
 	cancel context.CancelFunc
 	clock  commentClock
+}
+
+func (d *danmakuState) close() {
+	d.seq++
+	if d.cancel != nil {
+		d.cancel()
+		d.cancel = nil
+	}
+	d.picker.Set(false)
+}
+
+func (d *danmakuState) reset() {
+	d.list.Set(nil)
+	d.source.Set(app.DanmakuNone)
+	d.title.Set("")
+	d.origin.Set("")
+	d.total.Set(0)
+	d.candidates.Set(nil)
+	d.err.Set(nil)
 }
 
 func (p *player) updateDanmaku(u playback.Update) {
@@ -97,27 +138,15 @@ func (p *player) updateDanmaku(u playback.Update) {
 	if !changed {
 		return
 	}
-	if d.cancel != nil {
-		d.cancel()
-	}
-	d.list.Set(nil)
+	d.close()
+	d.path = s.Item.Path
+	d.manual = false
+	d.reset()
 	if s.Item.Path == "" {
+		d.status.Set(danmakuIdle)
 		return
 	}
-	ctx, cancel := context.WithCancel(p.ctx)
-	d.cancel = cancel
-	p.jobs.Go(func() {
-		data, err := p.App.Danmaku(ctx, s.Item.Path, app.DanmakuOptions{})
-		if err != nil && ctx.Err() == nil {
-			p.Logger.Warn("load danmaku", "error", err)
-		}
-		list := prepareComments(ctx, data)
-		p.c.Post(func() {
-			if ctx.Err() == nil && !p.leaving {
-				d.list.Set(list)
-			}
-		})
-	})
+	p.loadDanmaku(false, false)
 }
 
 type commentClock struct {
@@ -368,16 +397,16 @@ func (d *desk) danmakuSettings() {
 	rows = append(rows,
 		d.whenDanmaku(d.flag("显示固定弹幕", "", func(v *settings.Settings) *bool { return &v.DanmakuFixed })),
 		d.whenDanmaku(d.flag("合并重复弹幕", "", func(v *settings.Settings) *bool { return &v.DanmakuMerge })))
+	if d.App.DanmakuAvailable() {
+		rows = append(rows, d.flag("在线匹配弹幕", "向 dandanplay 发送文件名、大小、时长和前 16 MiB 哈希", func(v *settings.Settings) *bool { return &v.DanmakuOnline }))
+	}
 	group("弹幕", rows...)
 }
 
 func (p *player) danmakuMenu() {
 	b := iconButtonText("弹幕", func() string { return "弹幕" })
-	p.menu(b, 320, func(func()) {
-		ui.Show(func() bool {
-			v := p.danmaku.list.Get()
-			return v != nil && len(v.all) == 0
-		}, func() { heading("没有弹幕文件") })
+	p.menu(b, 320, func(shut func()) {
+		p.danmakuSourceSection(shut)
 		p.showDanmaku()()
 		heading("显示区域")
 		for _, area := range []int{25, 50, 75, 100} {
