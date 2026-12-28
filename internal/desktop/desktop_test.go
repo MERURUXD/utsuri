@@ -170,9 +170,15 @@ func TestSearchWithoutMatches(t *testing.T) {
 	if !slices.Contains(r.Announcements(), "没有找到“灯塔”") {
 		t.Errorf("announced %q", r.Announcements())
 	}
-	r.press("搜索全部")
-	r.see("")
+	if r.HasText("查看全部") {
+		t.Error("nothing is found elsewhere either")
+	}
 	r.press("清除搜索")
+	r.see("没有收藏")
+	r.press("搜索")
+	r.Type("海雾")
+	r.see("仅搜索了当前分类")
+	r.press("查看全部")
 	r.until("the wall again", func() bool { _, ok := r.AccessNamed("海雾与口琴，未看"); return ok })
 }
 

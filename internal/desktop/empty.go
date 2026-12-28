@@ -160,18 +160,18 @@ func (d *desk) nothingFound() {
 	})
 }
 
-func (d *desk) noMatch(text string, wider bool) {
+func (d *desk) noMatch(text string, elsewhere bool) {
 	hint := ""
-	if wider {
+	if elsewhere {
 		hint = "仅搜索了当前分类"
 	}
 	title := "没有找到“" + text + "”"
 	d.c.Announce(title)
 	d.blankPage(blank{nil, title, hint, func() {
-		plainButton("清除搜索", iconClose, func() { d.query.Set("") })
-		if wider {
-			button("搜索全部", dressing{dress: ghost, size: medium36, icon: iconSearch}, func() { d.open(route{page: pageLibrary}) })
+		if elsewhere {
+			accentButton("查看全部", iconGrid, func() { d.open(route{page: pageLibrary}) })
 		}
+		plainButton("清除搜索", iconClose, func() { d.query.Set("") })
 	}})
 }
 

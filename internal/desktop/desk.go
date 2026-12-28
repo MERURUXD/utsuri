@@ -79,7 +79,7 @@ type route struct {
 type shelf struct {
 	cards    []domain.SeriesCard // most recently watched first
 	added    []domain.SeriesCard
-	counts   map[domain.SeriesFilter]int
+	titles   []app.Title
 	resume   []domain.ContinueItem
 	pending  []domain.AssetView
 	roots    []domain.LibraryRoot
@@ -151,11 +151,11 @@ type desk struct {
 	side  *ui.Animated
 
 	// What a page needs to look as it was left, when it is shown again.
-	scrolls  map[string]*ui.ScrollState
-	listings map[domain.SeriesFilter]*listing
-	details  map[domain.SeriesID]*detail
-	find     func() // moves the focus to the search field
-	drop     *ui.Signal[bool]
+	scrolls    map[string]*ui.ScrollState
+	collection *ui.Signal[*collected] // of the library page
+	details    map[domain.SeriesID]*detail
+	find       func() // moves the focus to the search field
+	drop       *ui.Signal[bool]
 
 	explore *explorer
 }
@@ -169,7 +169,7 @@ func New(h Host) *Desk {
 		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
 		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), day: ui.NewSignal(0), covers: map[string]*ui.Signal[calendarCover]{}, pictures: map[domain.SeriesID]*ui.Signal[*domain.Artwork]{}, player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade,
-		scrolls: map[string]*ui.ScrollState{}, listings: map[domain.SeriesFilter]*listing{}, details: map[domain.SeriesID]*detail{},
+		scrolls: map[string]*ui.ScrollState{}, collection: ui.NewSignal[*collected](nil), details: map[domain.SeriesID]*detail{},
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	d.downloads.list = ui.NewSignal(&downloadList{})
@@ -254,9 +254,10 @@ func (d *desk) reload() {
 	if !d.loads.begin() {
 		return
 	}
+	sort := d.sort.Peek()
 	d.run(func(ctx context.Context) func() {
 		for {
-			v, err := d.read(ctx)
+			v, err := d.read(ctx, sort)
 			if err != nil {
 				if ctx.Err() == nil {
 					d.Logger.Error("read library", "error", err)
@@ -267,6 +268,9 @@ func (d *desk) reload() {
 						v.revision = old.revision + 1
 					}
 					d.shelf.Set(v)
+					if d.collection.Peek() == nil || d.at.Peek().page != pageLibrary && d.query.Peek() == "" {
+						d.collection.Set(&collected{titles: v.titles})
+					}
 					d.matchWeek()
 					d.matchOpen()
 				})
@@ -278,8 +282,8 @@ func (d *desk) reload() {
 	})
 }
 
-func (d *desk) read(ctx context.Context) (*shelf, error) {
-	v := &shelf{counts: map[domain.SeriesFilter]int{}, totals: map[domain.RootID]rootTotal{}}
+func (d *desk) read(ctx context.Context, sort domain.SeriesSort) (*shelf, error) {
+	v := &shelf{totals: map[domain.RootID]rootTotal{}}
 	if d.App.DownloadsAvailable() {
 		v.paths = make(map[string]domain.SeriesID)
 	}
@@ -290,13 +294,8 @@ func (d *desk) read(ctx context.Context) (*shelf, error) {
 	if v.added, err = d.App.Series(ctx, domain.SeriesQuery{Sort: domain.SortRecentAdded, Limit: 24}); err != nil {
 		return nil, err
 	}
-	v.counts[domain.FilterAll] = len(v.cards)
-	for _, f := range []domain.SeriesFilter{domain.FilterWatching, domain.FilterUnwatched, domain.FilterWatched, domain.FilterFavorite} {
-		cards, err := d.App.Series(ctx, domain.SeriesQuery{Filter: f})
-		if err != nil {
-			return nil, err
-		}
-		v.counts[f] = len(cards)
+	if v.titles, err = d.App.Collection(ctx, "", sort); err != nil {
+		return nil, err
 	}
 	if v.resume, err = d.App.Continue(ctx, 12); err != nil {
 		return nil, err
@@ -394,6 +393,9 @@ func (d *desk) open(r route) {
 		d.turn = from(0, -20)
 	}
 	if r.page == pageLibrary {
+		if r.filter != d.filter {
+			d.scroll("library").ScrollTo(0, 0)
+		}
 		d.filter = r.filter
 	}
 	if r.page == pageSchedule {

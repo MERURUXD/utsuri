@@ -78,8 +78,10 @@ const listAge = 24 * time.Hour
 func (d *desk) loadListed(r route, view *ui.Signal[*detail], art *ui.Signal[*domain.Artwork], alive func() bool) {
 	e := r.entry
 	again := ui.NewSignal(1)
+	// Who follows it has asked for it, with the calendar or without.
+	_, followed := d.follows.list.Peek().byID[e.ID]
 	ui.Watch(func() int {
-		if !d.prefs.Get().Schedule {
+		if !d.prefs.Get().Schedule && !followed {
 			return 0
 		}
 		return again.Get()

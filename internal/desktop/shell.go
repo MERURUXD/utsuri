@@ -84,7 +84,7 @@ func (d *Desk) View() {
 		// picture that grew into it finds the card it came from.
 		ui.Show(func() bool { return !d.under.Get() }, func() {
 			ui.Box().Style(cover).Children(func() {
-				ui.DynamicOn(d.at.Get, func(r route) {
+				ui.DynamicOn(d.place, func(r route) {
 					ui.Box().Style(cover, d.turn).Children(func() { d.page(r) })
 				})
 				d.bar()
@@ -119,6 +119,16 @@ func (d *desk) toggleSide() {
 	}
 }
 
+// place is where the user is. The library shows its tabs itself, so that they
+// can share their covers.
+func (d *desk) place() route {
+	r := d.at.Get()
+	if r.page == pageLibrary {
+		r.filter = ""
+	}
+	return r
+}
+
 func (d *desk) page(r route) {
 	switch r.page {
 	case pageHome:
@@ -128,7 +138,7 @@ func (d *desk) page(r route) {
 	case pageExplore:
 		d.explorePage()
 	case pageLibrary:
-		d.library(r.filter)
+		d.library()
 	case pageHistory:
 		d.historyPage()
 	case pageDownloads:
@@ -333,7 +343,7 @@ func (d *desk) bar() {
 		})
 		ui.Text(func() string { return d.title(d.at.Get()) }).ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: enterTime}}).Style(h3, s.FontSize(17), s.NoShrink(true))
 		ui.Spacer()
-		ui.DynamicOn(d.at.Get, d.tools)
+		ui.DynamicOn(d.place, d.tools)
 		ui.DynamicOn(func() bool { return d.at.Get().page == pageExplore && d.exploring() }, func(on bool) {
 			if on {
 				d.exploreSearch()
@@ -405,8 +415,8 @@ func (d *desk) filterChoice() {
 	var items []segment
 	for _, f := range filters {
 		items = append(items, segment{filterName(f), func() string {
-			if v := d.shelf.Get(); v != nil {
-				return strconv.Itoa(v.counts[f])
+			if v := d.collection.Get(); v != nil {
+				return strconv.Itoa(len(v.in(f)))
 			}
 			return ""
 		}})
@@ -431,24 +441,7 @@ func (d *desk) filterChoice() {
 func (d *desk) tools(r route) {
 	switch r.page {
 	case pageLibrary:
-		size := ui.NewSignal(float64(d.prefs.Peek().PosterWidth))
-		ui.Row().Material(glassFor(glass.Clear, false)).Style(s.Height(barHeight), s.Radius(barHeight/2), s.NoShrink(true), s.TextColor(ink), s.Padding(0, 14), s.Gap(8)).Children(func() {
-			glyph(iconGrid, 13)
-			slider(size, 160, 280, ui.SliderOptions{Step: 10}).Label("海报大小").Style(s.Width(110)).OnChange(func() {
-				v := int(size.Peek())
-				d.set(func(p *settings.Settings) { p.PosterWidth = v })
-			})
-			glyph(iconGrid, 18)
-		})
-		names := map[domain.SeriesSort]string{domain.SortRecentWatch: "最近观看", domain.SortRecentAdded: "最近添加", domain.SortTitle: "番名", domain.SortYear: "年份"}
-		open := ui.NewSignal(false)
-		b := button(func() string { return names[d.sort.Get()] }, dressing{dress: glassy, size: medium36, icon: iconSort, open: open.Get}, func() { open.Set(!open.Peek()) }).HasPopup(ui.PopupMenu)
-		floating(b, open, ui.Placement{Align: s.End}, 180, func() {
-			for _, k := range []domain.SeriesSort{domain.SortRecentWatch, domain.SortRecentAdded, domain.SortTitle, domain.SortYear} {
-				option(names[k], func() bool { return d.sort.Get() == k }, func() { d.sort.Set(k); open.Set(false) }, nil)
-			}
-		})
-		roundButton("媒体库文件夹", iconFolders, barHeight, dressing{dress: glassy}, func() { d.open(route{page: pageFolders}) })
+		d.wallTools()
 	case pageSchedule:
 		ui.Show(func() bool { return d.prefs.Get().Schedule }, d.refreshButton)
 	case pageExplore:

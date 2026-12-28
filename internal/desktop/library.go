@@ -3,8 +3,8 @@ package desktop
 import (
 	"context"
 	"fmt"
-	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	s "github.com/egoist/mygo/style"
@@ -14,22 +14,76 @@ import (
 	"utsuri/internal/domain"
 )
 
-// listing is the answer to one query.
-type listing struct {
-	cards []domain.SeriesCard
-	query domain.SeriesQuery
+// collected is what the library page has to show: everything that a search
+// finds. The tabs only choose from it, so that a cover that stays can move.
+type collected struct {
+	titles []app.Title
+	text   string
 }
 
-func (d *desk) library(filter domain.SeriesFilter) {
-	dlg := d.newEditDialog()
-	list := ui.NewSignal(d.listings[filter]) // shown at once, so that a cover flying back finds its place
-	turn := 0
-	type key struct {
-		q        domain.SeriesQuery
-		revision int
+func (v *collected) in(f domain.SeriesFilter) []app.Title {
+	if v == nil {
+		return nil
 	}
+	return slices.DeleteFunc(slices.Clone(v.titles), func(t app.Title) bool { return !t.In(f) })
+}
+
+func (d *desk) library() {
+	dlg := d.newEditDialog()
+	list := d.collection
+	d.collect(list)
+	d.wallCovers(list)
+	d.metadataStrip(pageTop + choicesH)
+	// The filter stays as the page leaves for another.
+	filter := ui.NewSignal(d.at.Peek().filter)
+	ui.Watch(func() domain.SeriesFilter {
+		if r := d.at.Get(); r.page == pageLibrary {
+			return r.filter
+		}
+		return filter.Peek()
+	}, func(f, _ domain.SeriesFilter) { filter.Set(f) })
+	type state struct {
+		loaded, shown, others, roots bool
+		filter                       domain.SeriesFilter
+		text                         string
+	}
+	ui.DynamicOn(func() state {
+		l, v, f := list.Get(), d.shelf.Get(), filter.Get()
+		if l == nil || v == nil {
+			return state{}
+		}
+		if len(l.in(f)) > 0 {
+			return state{loaded: true, shown: true}
+		}
+		return state{true, false, len(l.titles) > 0, len(v.roots) > 0, f, l.text}
+	}, func(st state) {
+		switch {
+		case !st.loaded:
+		case st.shown:
+			d.wall(list, filter, dlg)
+		case st.text != "":
+			d.noMatch(st.text, st.others)
+		case st.others:
+			d.blankPage(d.unfilled(st.filter))
+		case !st.roots:
+			d.addFirst()
+		default:
+			d.nothingFound()
+		}
+	})
+}
+
+// collect keeps list up to date with the library, the follows and the search.
+func (d *desk) collect(list *ui.Signal[*collected]) {
+	type key struct {
+		text     string
+		sort     domain.SeriesSort
+		revision int
+		follows  *followList
+	}
+	turn := 0
 	ui.Watch(func() key {
-		k := key{q: domain.SeriesQuery{Text: d.query.Get(), Filter: filter, Sort: d.sort.Get()}}
+		k := key{text: d.query.Get(), sort: d.sort.Get(), follows: d.follows.list.Get()}
 		if v := d.shelf.Get(); v != nil {
 			k.revision = v.revision
 		}
@@ -38,47 +92,23 @@ func (d *desk) library(filter domain.SeriesFilter) {
 		turn++
 		mine := turn
 		d.run(func(ctx context.Context) func() {
-			cards, err := d.App.Series(ctx, k.q)
+			titles, err := d.App.Collection(ctx, k.text, k.sort)
 			if err != nil {
-				d.Logger.Error("list series", "error", err)
+				if ctx.Err() == nil {
+					d.Logger.Error("list series", "error", err)
+				}
+				return nil
 			}
 			return func() {
-				if mine == turn {
-					d.listings[filter] = &listing{cards, k.q}
-					list.Set(d.listings[filter])
+				if mine != turn {
+					return
 				}
+				if old := list.Peek(); old != nil && old.text != k.text {
+					d.scroll("library").ScrollTo(0, 0)
+				}
+				list.Set(&collected{titles, k.text})
 			}
 		})
-	})
-	d.metadataStrip(pageTop + choicesH)
-	type state struct {
-		loaded, empty, searched, roots bool
-		text                           string
-	}
-	ui.DynamicOn(func() state {
-		l, v := list.Get(), d.shelf.Get()
-		if l == nil || v == nil {
-			return state{}
-		}
-		st := state{true, len(l.cards) == 0, l.query.Text != "", len(v.roots) > 0, ""}
-		if st.empty {
-			st.text = l.query.Text
-		}
-		return st
-	}, func(st state) {
-		switch {
-		case !st.loaded:
-		case !st.empty:
-			d.wall(list, filter, dlg)
-		case st.searched:
-			d.noMatch(st.text, filter != domain.FilterAll)
-		case !st.roots:
-			d.addFirst()
-		case filter == domain.FilterAll:
-			d.nothingFound()
-		default:
-			d.blankPage(d.unfilled(filter))
-		}
 	})
 }
 
@@ -96,48 +126,6 @@ func (d *desk) unfilled(filter domain.SeriesFilter) blank {
 	return blank{duo(duoCheck, 48), "全部看过", "", nil}
 }
 
-func (d *desk) wall(list *ui.Signal[*listing], filter domain.SeriesFilter, dlg *editDialog) {
-	scroll := d.scroll("library/" + string(filter))
-	chosen := ui.NewSignal[domain.SeriesID](0)
-	ui.DynamicOn(func() float32 {
-		// Cells fill the row, so posters grow or shrink a little to fit.
-		w := float32(d.prefs.Get().PosterWidth)
-		n := max(1, math.Round(float64((d.room()+gridGap)/(w+gridGap))))
-		w = (d.room() - gridGap*float32(n-1)) / float32(n)
-		return float32(int(w/contentStep) * contentStep)
-	}, func(w float32) {
-		w = max(w, 120)
-		grid := ui.GridView(func() []domain.SeriesCard { return list.Get().cards }, func(c domain.SeriesCard) domain.SeriesID { return c.Series.ID },
-			func(c domain.SeriesCard, r ui.ListRow) {
-				// The poster is the cell: nothing around it, and its shadow
-				// may leave it.
-				r.Element().Style(s.Padding(0), s.Overflow(s.Visible), s.Background(s.Hex("#00000000")))
-				d.posterWith(c, w, w*1.5, "library", dlg)
-				ui.Show(func() bool { return r.Selected() && r.Focused() }, func() {
-					ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(-4), s.Left(-4), s.Width(w+8), s.Height(w*1.5+8), s.Radius(16), s.BorderWidth(3), s.BorderColor(accent))
-				})
-			}).
-			CellSize(w, w*1.5).Select(chosen).ItemLabel(func(c domain.SeriesCard) string { return c.Series.Title }).
-			OnActivate(func(c domain.SeriesCard) { d.openSeries(c.Series.ID, "library") }).Label("番剧")
-		top := func() float32 { return pageTop + choicesH + d.stripSpace() }
-		ui.Show(func() bool { return len(d.shelf.Get().offline()) > 0 }, func() {
-			ui.Row().Style(s.Position(s.Absolute), s.Top(func() s.Length { return s.Px(top()) }), s.Right(edge), s.Left(func() s.Length { return s.Px(d.edge()) }), s.ZIndex(2),
-				s.Height(44), s.Padding(0, 16), s.Gap(11), s.Radius(12), s.Background(surface), s.Shadow(rest)).Children(func() {
-				glyph(iconUnplugged, 18)
-				ui.Text(d.offlineNote).Style(s.FontSize(14), cut)
-			})
-		})
-		padding := func() float32 {
-			if v := d.shelf.Get(); v != nil && len(v.offline()) > 0 {
-				return top() + 62
-			}
-			return top()
-		}
-		grid.TrackScroll(scroll)
-		grid.Style(cover, s.Gap(gridGap), s.PaddingTop(padding), s.PaddingRight(edge-4), s.PaddingBottom(edge), s.PaddingLeft(d.left), s.X(d.drift))
-	})
-}
-
 func (d *desk) offlineNote() string {
 	v := d.shelf.Get()
 	off := v.offline()
@@ -152,13 +140,29 @@ func (d *desk) offlineNote() string {
 }
 
 func (d *desk) seriesMenu(c domain.SeriesCard, dlg *editDialog) func(m *ui.Menu) {
+	return d.titleMenu(app.Title{Card: c}, dlg)
+}
+
+// titleMenu leaves out what a title without files, or without a follow, has no
+// use for.
+func (d *desk) titleMenu(t app.Title, dlg *editDialog) func(m *ui.Menu) {
+	c := t.Card
+	owned := c.Series.ID != 0
 	return func(m *ui.Menu) {
-		m.Item("打开番剧页").OnClick(func() { d.openSeries(c.Series.ID, "") })
-		label := "收藏"
-		if c.Series.Favorite {
-			label = "取消收藏"
+		m.Item("打开番剧页").OnClick(func() { d.openTitle(t, "") })
+		if owned {
+			label := "收藏"
+			if c.Series.Favorite {
+				label = "取消收藏"
+			}
+			m.Item(label).OnClick(func() { d.favorite(c.Series) })
 		}
-		m.Item(label).OnClick(func() { d.favorite(c.Series) })
+		if t.Follow != nil {
+			d.followItems(m, *t.Follow)
+		}
+		if !owned {
+			return
+		}
 		m.Separator()
 		m.Item("全部标记为看过").OnClick(func() { d.watchAll(c.Series.ID, true) })
 		m.Item("全部标记为未看").OnClick(func() { d.watchAll(c.Series.ID, false) })
@@ -166,6 +170,29 @@ func (d *desk) seriesMenu(c domain.SeriesCard, dlg *editDialog) func(m *ui.Menu)
 		m.Item("重命名…").OnClick(func() { dlg.openRename(c.Series) })
 		m.Item("合并到其他番剧…").Disabled(d.mergeUnavailable()).OnClick(func() { dlg.openMerge(c) })
 	}
+}
+
+func (d *desk) followItems(m *ui.Menu, f domain.Follow) {
+	id := f.Subject.ID
+	m.Separator()
+	if offer := d.offerOf(f); offer != nil {
+		label := "选择资源…"
+		if offer.episode > 0 {
+			label = "选择第 " + number(offer.episode) + " 集的资源…"
+		}
+		m.Item(label).OnClick(func() { d.showFollowOffer(f, *offer) })
+	}
+	do := func(op string, work func(context.Context) error) func() {
+		return func() { d.try(op, work, d.reloadFollows) }
+	}
+	m.Item("立即检查更新").OnClick(do("check follow", func(ctx context.Context) error { return d.checkFollow(ctx, id) }))
+	pause := "暂停追更"
+	if f.Paused {
+		pause = "继续追更"
+	}
+	m.Item(pause).OnClick(do("pause follow", func(ctx context.Context) error { return d.App.SetFollowPaused(ctx, id, !f.Paused) }))
+	m.Item("编辑追更…").OnClick(func() { d.showFollow(f.Subject) })
+	m.Item("取消追更").OnClick(do("delete follow", func(ctx context.Context) error { return d.App.DeleteFollow(ctx, id) }))
 }
 
 func (d *desk) favorite(v domain.Series) {
