@@ -223,9 +223,9 @@ func TestMergeSeriesWithTrailAndHistory(t *testing.T) {
 	r.desk.reload()
 
 	r.press("追番")
-	r.until("wall ready", func() bool { _, ok := r.AccessNamed("铁皮花园，未看"); return ok })
+	r.until("wall ready", func() bool { _, ok := r.AccessNamed("铁皮花园，0 / 3"); return ok })
 	r.rest()
-	r.press("铁皮花园，未看")
+	r.press("铁皮花园，0 / 3")
 	r.see("第 3 集")
 	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.rest()

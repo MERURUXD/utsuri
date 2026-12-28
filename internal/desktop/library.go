@@ -239,7 +239,7 @@ func status(c domain.SeriesCard) string {
 	switch {
 	case c.Episodes > 0 && c.Watched >= c.Episodes:
 		return "看完"
-	case c.Watched == 0 && c.LastWatchedAt == nil:
+	case c.Watched == 0 && !c.Started:
 		return "未看"
 	}
 	return fmt.Sprintf("%d / %d", c.Watched, c.Episodes)

@@ -398,3 +398,24 @@ func TestLibraryShowsWhatIsUnplugged(t *testing.T) {
 		t.Error("what is unplugged can be played")
 	}
 }
+
+// The line under a cover says what the tab says it is in, from the first
+// minutes of the first episode on.
+func TestLibraryCaptionAgreesWithTab(t *testing.T) {
+	for _, v := range []struct {
+		card  domain.SeriesCard
+		stage domain.SeriesFilter
+		want  string
+	}{
+		{domain.SeriesCard{Episodes: 5}, domain.FilterUnwatched, "未看"},
+		{domain.SeriesCard{Episodes: 5, Started: true}, domain.FilterWatching, "0 / 5"},
+		{domain.SeriesCard{Episodes: 5, Watched: 2}, domain.FilterWatching, "2 / 5"},
+	} {
+		if got := (&desk{}).captionText(app.Title{Card: v.card, Stage: v.stage}).text; got != v.want {
+			t.Errorf("%+v reads %q, want %q", v.card, got, v.want)
+		}
+		if got := status(v.card); got != v.want {
+			t.Errorf("the name of %+v ends in %q, want %q", v.card, got, v.want)
+		}
+	}
+}

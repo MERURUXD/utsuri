@@ -75,7 +75,7 @@ func (d *desk) captionText(t app.Title) caption {
 		return caption{text: "看完　" + strconv.Itoa(year), rank: rankRest}
 	case c.Episodes == 0:
 		return caption{text: "等待更新", rank: rankAwaited}
-	case c.Watched == 0 && c.LastWatchedAt == nil:
+	case t.Stage == domain.FilterUnwatched:
 		return caption{text: "未看", rank: rankRest}
 	}
 	return caption{text: fmt.Sprintf("%d / %d", c.Watched, c.Episodes+t.Missing), rank: rankRest}
