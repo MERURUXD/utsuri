@@ -61,6 +61,18 @@ go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.17 build -skip-dmg -skip-nota
 go run ./cmd/utsuri-desktop -data /tmp/utsuri-dev
 ```
 
+没有合适的视频时，可以生成一套测试媒体（需要 ffmpeg），它会显示启动命令：
+
+```bash
+go run ./cmd/utsuri-testlib /tmp/utsuri-test
+```
+
+运行日志在资料目录的 `logs/utsuri.log`，崩溃信息在 `logs/crash.log`。提交前运行全部检查：
+
+```bash
+scripts/check.sh
+```
+
 在线弹幕和 Bangumi 登录需要开发者密钥，没有密钥的构建不显示这两项，其余功能不受影响。密钥不在仓库里，自己构建时可以用环境变量提供：`UTSURI_DANDANPLAY_ID`、`UTSURI_DANDANPLAY_SECRET`、`UTSURI_BANGUMI_ID`、`UTSURI_BANGUMI_SECRET`。
 
 ## 命令行

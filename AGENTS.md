@@ -52,6 +52,8 @@ Judge behavior by the current source, tests and running app. Change only the fil
 - A passing mock test is not evidence that libmpv works.
 
 - A change that shows needs a check in the running app: `go run ./cmd/utsuri-desktop -data <temporary folder>`.
+- `scripts/check.sh` runs all of the above checks, `-q` only the quick ones. `go run ./cmd/utsuri-testlib <new folder>` makes media to try the app with; `testmedia.NewLibrary` gives tests the same.
+- Journeys through the desktop with real libmpv are in `cmd/utsuri-desktop/journey_test.go`. A bug found in use gets a regression test.
 
 ## Git
 
