@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"utsuri/internal/domain"
@@ -219,4 +220,69 @@ func TestMatchOneDay(t *testing.T) {
 	if got := Match(r, domain.Subject{ID: 9, Episodes: 3}, eps); len(got) != 0 {
 		t.Fatal(got)
 	}
+}
+
+// body gives a byte after each wait, then stays silent or ends.
+type body struct {
+	ctx   context.Context
+	waits []time.Duration
+	hangs bool
+}
+
+func (b *body) Close() error { return nil }
+func (b *body) Read(p []byte) (int, error) {
+	if len(b.waits) == 0 && !b.hangs {
+		return 0, io.EOF
+	}
+	wait := time.Hour
+	if len(b.waits) > 0 {
+		wait, b.waits = b.waits[0], b.waits[1:]
+	}
+	select {
+	case <-time.After(wait):
+		p[0] = 'x'
+		return 1, nil
+	case <-b.ctx.Done():
+		return 0, b.ctx.Err()
+	}
+}
+
+// The mapping took 32 seconds on a slow line and was cut off after 30.
+func TestSlowTransfer(t *testing.T) {
+	for _, hangs := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			c := New("https://example.invalid")
+			c.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, ContentLength: -1, Body: &body{r.Context(), []time.Duration{20 * time.Second, 20 * time.Second, 20 * time.Second}, hangs}}, nil
+			})
+			start := time.Now()
+			data, err := c.get(t.Context(), "https://example.invalid/", 100, false)
+			switch took := time.Since(start); {
+			case !hangs && (err != nil || string(data) != "xxx"):
+				t.Fatalf("slow transfer: %q %v", data, err)
+			case hangs && (domain.CodeOf(err) != domain.CodeTimeout || took != 90*time.Second):
+				t.Fatalf("silent transfer: %v after %v", err, took)
+			}
+		})
+	}
+}
+
+func TestConnectAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		c := New("https://example.invalid")
+		c.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+			if calls++; calls < 3 {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+		})
+		if data, err := c.get(t.Context(), "https://example.invalid/", 100, false); err != nil || string(data) != "ok" {
+			t.Fatal(string(data), err)
+		}
+		calls = -10
+		if _, err := c.get(t.Context(), "https://example.invalid/", 100, false); domain.CodeOf(err) != domain.CodeUnavailable || calls != -7 {
+			t.Fatal(err, calls)
+		}
+	})
 }

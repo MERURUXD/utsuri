@@ -19,6 +19,12 @@ import (
 	"utsuri/internal/domain"
 )
 
+const (
+	stall    = 30 * time.Second // without a byte
+	longest  = 10 * time.Minute // for the mapping on a slow line
+	attempts = 3                // to connect
+)
+
 type Client struct {
 	Transport      http.RoundTripper
 	base           string
@@ -79,7 +85,20 @@ func (c *Client) get(ctx context.Context, address string, limit int64, release b
 			return nil, failure(ctx.Err())
 		}
 	}
-	client := http.Client{Transport: c.Transport, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	// A slow line may need minutes for the mapping, so only silence is a failure.
+	ctx, cancel := context.WithTimeout(ctx, longest)
+	defer cancel()
+	ctx, silent := context.WithCancelCause(ctx)
+	defer silent(nil)
+	quiet := time.AfterFunc(stall, func() { silent(context.DeadlineExceeded) })
+	defer quiet.Stop()
+	failed := func(err error) error {
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
+		return failure(err)
+	}
+	client := http.Client{Transport: c.Transport, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		host := strings.ToLower(r.URL.Hostname())
 		if release && len(via) < 5 && r.URL.Scheme == "https" && r.URL.User == nil && (host == "github.com" || strings.HasSuffix(host, ".githubusercontent.com")) {
 			return nil
@@ -92,8 +111,15 @@ func (c *Client) get(ctx context.Context, address string, limit int64, release b
 	}
 	req.Header.Set("User-Agent", "utsuri")
 	resp, err := client.Do(req)
+	for n := 1; err != nil && n < attempts && ctx.Err() == nil; n++ {
+		select {
+		case <-time.After(time.Duration(n) * 300 * time.Millisecond):
+			resp, err = client.Do(req)
+		case <-ctx.Done():
+		}
+	}
 	if err != nil {
-		return nil, failure(err)
+		return nil, failed(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -116,11 +142,25 @@ func (c *Client) get(ctx context.Context, address string, limit int64, release b
 	if resp.ContentLength > limit {
 		return nil, failure(nil)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	data, err := io.ReadAll(io.LimitReader(heard{resp.Body, quiet}, limit+1))
 	if err != nil || int64(len(data)) > limit {
-		return nil, failure(err)
+		return nil, failed(err)
 	}
 	return data, nil
+}
+
+// heard puts off the end of a transfer while it moves.
+type heard struct {
+	io.Reader
+	quiet *time.Timer
+}
+
+func (h heard) Read(p []byte) (int, error) {
+	n, err := h.Reader.Read(p)
+	if n > 0 {
+		h.quiet.Reset(stall)
+	}
+	return n, err
 }
 
 var picturePath = regexp.MustCompile(`^/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$`)
