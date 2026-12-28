@@ -28,6 +28,10 @@ func (a *App) SearchSubjects(ctx context.Context, text string) ([]domain.Subject
 	return a.d.Bangumi.Search(ctx, text, 20)
 }
 
+// Bangumi's episode list can hang while the rest of it answers.
+const episodesWait = 15 * time.Second
+
+// Subject returns a zero CheckedAt when the episode list could not be had.
 func (a *App) Subject(ctx context.Context, id int) (domain.Metadata, error) {
 	if a.d.Bangumi == nil {
 		return domain.Metadata{}, offlineMetadata()
@@ -39,7 +43,13 @@ func (a *App) Subject(ctx context.Context, id int) (domain.Metadata, error) {
 	if err != nil {
 		return domain.Metadata{}, err
 	}
-	eps, err := a.d.Bangumi.Episodes(ctx, id)
+	wait, cancel := context.WithTimeout(ctx, episodesWait)
+	defer cancel()
+	eps, err := a.d.Bangumi.Episodes(wait, id)
+	if code := domain.CodeOf(err); err != nil && ctx.Err() == nil && (code == domain.CodeTimeout || code == domain.CodeUnavailable) {
+		a.d.Logger.Warn("subject episodes", "subject", id, "code", code)
+		return domain.Metadata{Subject: sub}, nil
+	}
 	if err != nil {
 		return domain.Metadata{}, err
 	}
@@ -117,6 +127,15 @@ func (a *App) linkSubject(ctx context.Context, id domain.SeriesID, subject int, 
 		m, err = a.Subject(ctx, subject)
 		if err != nil {
 			return false, err
+		}
+		if m.CheckedAt.IsZero() { // the next sync asks again
+			known, err := a.Metadata(ctx, id)
+			if err != nil {
+				return false, err
+			}
+			if known.Subject.ID == subject {
+				m.Episodes = known.Episodes
+			}
 		}
 		if a.d.CoverDir != "" {
 			// The pictures live on another host. Without them the rest is

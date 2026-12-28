@@ -313,3 +313,53 @@ func TestMetadataWithoutPictures(t *testing.T) {
 		}
 	})
 }
+
+func TestMetadataWithoutEpisodes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		up := false
+		a := metadataApp(t, func(r *http.Request) (int, string) {
+			switch r.URL.Path {
+			case "/v0/subjects/7":
+				return 200, `{"id":7,"name":"Sky","images":{"large":"https://lain.bgm.tv/art"}}`
+			case "/v0/episodes":
+				if up {
+					return 200, `{"data":[{"type":0,"ep":1,"name":"One"}],"total":1}`
+				}
+				<-r.Context().Done()
+			case "/art":
+				return 200, "GIF89a"
+			}
+			return 503, ""
+		})
+		id, err := a.CreateSeries(ctx, "Sky", domain.SeriesTV)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check := func(episodes int, complete bool) {
+			t.Helper()
+			m, err := a.Metadata(ctx, id)
+			if err != nil || m.Subject.ID != 7 || m.Origin != domain.OriginManual || len(m.Episodes) != episodes || m.CheckedAt.IsZero() == complete {
+				t.Fatal(m, err)
+			}
+			if card, err := a.SeriesByID(ctx, id); err != nil || card.Series.CoverPath == "" {
+				t.Fatal("no cover", err)
+			}
+		}
+		began := time.Now()
+		if err = a.LinkSubject(ctx, id, 7); err != nil || time.Since(began) > episodesWait {
+			t.Fatal(time.Since(began), err)
+		}
+		check(0, false)
+		up = true
+		if _, err = a.SyncMetadata(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		check(1, true)
+		up = false
+		if err = a.RefreshMetadata(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		check(1, false) // what was known stays
+	})
+}
