@@ -430,3 +430,20 @@ func TestOldCacheIsIncomplete(t *testing.T) {
 		t.Errorf("Cached() = %+v, %v; want an incomplete week", w, ok)
 	}
 }
+
+func TestCoverAddress(t *testing.T) {
+	for raw, want := range map[string]string{
+		"": "",
+		" http://lain.bgm.tv/pic/cover/l/ab/cd/1.jpg ": "https://lain.bgm.tv/r/400/pic/cover/l/ab/cd/1.jpg",
+		"https://lain.bgm.tv/pic/cover/l/ab/cd/1.jpg":  "https://lain.bgm.tv/r/400/pic/cover/l/ab/cd/1.jpg",
+		"http://lain.bgm.tv/img/other.png":             "https://lain.bgm.tv/img/other.png",
+	} {
+		if got := coverAddress(raw); got != want {
+			t.Errorf("%q: %q", raw, got)
+		}
+	}
+	w, err := parseCalendar([]byte(`[{"weekday":{"id":1},"items":[{"id":1,"name":"a","images":{"large":"http://lain.bgm.tv/pic/cover/l/x.jpg"}},{"id":2,"name":"b","images":null}]}]`), time.Now())
+	if err != nil || len(w.Days[time.Monday]) != 2 || w.Days[time.Monday][0].Cover != "https://lain.bgm.tv/r/400/pic/cover/l/x.jpg" || w.Days[time.Monday][1].Cover != "" {
+		t.Error(w, err)
+	}
+}

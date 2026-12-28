@@ -35,6 +35,7 @@ type Entry struct {
 	AirDate  time.Time    `json:"air_date"`
 	Weekday  time.Weekday `json:"weekday"`
 	URL      string       `json:"url"`
+	Cover    string       `json:"cover,omitempty"` // address of the picture
 	// What people on Bangumi say: a score from 0 to 10 with the number of
 	// votes behind it, and how many are watching. All are 0 when not given.
 	Score float64 `json:"score,omitempty"`
@@ -43,7 +44,7 @@ type Entry struct {
 }
 
 // format counts the changes to what a Week holds.
-const format = 2
+const format = 3
 
 // Week holds entries grouped by time.Weekday (Sunday = 0).
 type Week struct {
@@ -223,7 +224,10 @@ type apiItem struct {
 	NameCN     string `json:"name_cn"`
 	AirDate    string `json:"air_date"`
 	AirWeekday int    `json:"air_weekday"`
-	Rating     struct {
+	Images     struct {
+		Large string `json:"large"`
+	} `json:"images"`
+	Rating struct {
 		Total int     `json:"total"`
 		Score float64 `json:"score"`
 	} `json:"rating"`
@@ -275,6 +279,7 @@ func parseCalendar(data []byte, fetchedAt time.Time) (Week, error) {
 				AirDate:  airDate,
 				Weekday:  wd,
 				URL:      strings.TrimSpace(item.URL),
+				Cover:    coverAddress(item.Images.Large),
 				Score:    item.Rating.Score,
 				Votes:    item.Rating.Total,
 				Doing:    item.Collection.Doing,
@@ -282,6 +287,21 @@ func parseCalendar(data []byte, fetchedAt time.Time) (Week, error) {
 		}
 	}
 	return week, nil
+}
+
+// coverAddress is the picture at the size the rest of the API gives out: the
+// calendar has it as large as it was uploaded, or else too small, and over
+// plain HTTP.
+func coverAddress(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if rest, ok := strings.CutPrefix(raw, "http://"); ok {
+		raw = "https://" + rest
+	}
+	const host = "https://lain.bgm.tv"
+	if path, ok := strings.CutPrefix(raw, host+"/pic/cover/l/"); ok {
+		return host + "/r/400/pic/cover/l/" + path
+	}
+	return raw
 }
 
 func bangumiWeekday(id int) (time.Weekday, bool) {
