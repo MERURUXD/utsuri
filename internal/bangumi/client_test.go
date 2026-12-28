@@ -190,3 +190,31 @@ func TestRetryCancellationAndPageBound(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowse(t *testing.T) {
+	var body string
+	c := fakeClient(func(r *http.Request) *http.Response {
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = r.Method + " " + r.URL.RequestURI() + " " + string(data)
+		return response(200, `{"total":43,"data":[
+			{"id":9,"name":"A","name_cn":"甲&amp;乙","date":"2025-07-02","images":{"large":"l","common":"c"},"rating":{"score":8.1,"total":123},"collection":{"doing":7}},
+			{"id":0,"name":"nothing"}]}`)
+	})
+	got, err := c.Browse(t.Context(), domain.SubjectQuery{From: "2025-07-01", Until: "2025-10-01", Tags: []string{"奇幻"}, ByScore: true, MinVotes: 50}, 40)
+	want := domain.SubjectList{Total: 43, Next: 42, Items: []domain.SubjectBrief{{ID: 9, Title: "甲&乙", Original: "A", AirDate: "2025-07-02", CoverURL: "c", URL: "https://bgm.tv/subject/9", Score: 8.1, Votes: 123, Doing: 7}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if want := `POST /v0/search/subjects?limit=20&offset=40 {"filter":{"air_date":["\u003e=2025-07-01","\u003c2025-10-01"],"nsfw":false,"rating_count":["\u003e=50"],"tag":["奇幻"],"type":[2]},"keyword":"","sort":"score"}`; body != want {
+		t.Errorf("asked %s", body)
+	}
+	if got, err = c.Browse(t.Context(), domain.SubjectQuery{Text: "雪"}, 41); err != nil || got.Next != 0 {
+		t.Errorf("the last page leads to %d, %v", got.Next, err)
+	}
+	if want := `POST /v0/search/subjects?limit=20&offset=41 {"filter":{"nsfw":false,"type":[2]},"keyword":"雪","sort":"heat"}`; body != want {
+		t.Errorf("asked %s", body)
+	}
+}

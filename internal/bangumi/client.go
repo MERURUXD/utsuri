@@ -229,8 +229,9 @@ type subject struct {
 		Total, Rank int
 		Count       map[string]int
 	}
-	Tags    []struct{ Name string }
-	Infobox []struct {
+	Collection struct{ Doing int }
+	Tags       []struct{ Name string }
+	Infobox    []struct {
 		Key   string
 		Value any
 	}
@@ -291,6 +292,58 @@ func (c *Client) Search(ctx context.Context, text string, limit int) ([]domain.S
 	var out []domain.Subject
 	for _, s := range page.Data {
 		out = append(out, s.value())
+	}
+	return out, nil
+}
+
+// browseLimit is the most that Bangumi gives out at once.
+const browseLimit = 20
+
+// Browse reads one page of an answer from offset on.
+func (c *Client) Browse(ctx context.Context, q domain.SubjectQuery, offset int) (domain.SubjectList, error) {
+	filter := map[string]any{"type": []int{2}, "nsfw": false}
+	var dates []string
+	if q.From != "" {
+		dates = append(dates, ">="+q.From)
+	}
+	if q.Until != "" {
+		dates = append(dates, "<"+q.Until)
+	}
+	if len(dates) > 0 {
+		filter["air_date"] = dates
+	}
+	if len(q.Tags) > 0 {
+		filter["tag"] = q.Tags
+	}
+	if q.MinVotes > 0 {
+		filter["rating_count"] = []string{fmt.Sprintf(">=%d", q.MinVotes)}
+	}
+	sort := "heat"
+	if q.ByScore {
+		sort = "score"
+	}
+	body, err := json.Marshal(map[string]any{"keyword": q.Text, "sort": sort, "filter": filter})
+	if err != nil {
+		return domain.SubjectList{}, domain.E(domain.CodeInvalidArgument, "bangumi query", err)
+	}
+	var page struct {
+		Total int
+		Data  []subject
+	}
+	if err := c.decode(ctx, fmt.Sprintf("/v0/search/subjects?limit=%d&offset=%d", browseLimit, offset), body, &page); err != nil {
+		return domain.SubjectList{}, err
+	}
+	out := domain.SubjectList{Total: page.Total}
+	for _, s := range page.Data {
+		v := s.value()
+		if v.ID <= 0 || v.Title == "" {
+			continue
+		}
+		out.Items = append(out.Items, domain.SubjectBrief{ID: v.ID, Title: v.Title, Original: v.Original, AirDate: v.AirDate,
+			CoverURL: cmp.Or(clean(s.Images.Common), v.CoverURL), URL: v.URL, Score: v.Score, Votes: v.Votes, Doing: s.Collection.Doing})
+	}
+	if next := offset + len(page.Data); len(page.Data) > 0 && next < page.Total {
+		out.Next = next
 	}
 	return out, nil
 }
