@@ -71,3 +71,40 @@ func (a *App) FollowAiring(f domain.Follow, day time.Time) (domain.FollowEpisode
 	}
 	return best, least <= near
 }
+
+// Coming is the episode of a subject that the library waits for.
+type Coming struct {
+	Day    time.Time
+	Number float64 // 0 when only the weekday is known
+}
+
+// Coming tells when a subject that airs on weekday has its next episode that
+// the library does not have. That one can be out since the last broadcast. It
+// reports false when the episodes known say that nothing more comes, and asks
+// nothing online.
+func (a *App) Coming(ctx context.Context, id domain.SeriesID, subject int, weekday time.Weekday) (Coming, bool, error) {
+	now := a.d.Clock()
+	y, m, d := now.Date()
+	next := time.Date(y, m, d+(int(weekday-now.Weekday())+7)%7, 0, 0, 0, 0, now.Location())
+	known := false
+	for _, day := range []time.Time{next.AddDate(0, 0, -7), next, next.AddDate(0, 0, 7)} {
+		e, ok, err := a.Airing(ctx, id, subject, day)
+		if err != nil {
+			return Coming{}, false, err
+		}
+		if ok && e.Local == nil {
+			return Coming{day, e.Number}, true, nil
+		}
+		known = known || ok
+	}
+	if !known {
+		meta, err := a.Metadata(ctx, id)
+		if err != nil {
+			return Coming{}, false, err
+		}
+		for _, e := range episodesOf(meta, subject) {
+			known = known || e.Kind == domain.EpisodeRegular && e.AirDate != ""
+		}
+	}
+	return Coming{Day: next}, !known, nil
+}

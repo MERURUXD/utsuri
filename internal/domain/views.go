@@ -68,7 +68,14 @@ type ContinueItem struct {
 	Asset    AssetView
 	Resume   time.Duration
 	LastSeen time.Time
+	Arrived  time.Time // when the library got the episode
 }
+
+// New reports whether an episode came in after its series was last watched.
+func (c ContinueItem) New() bool { return c.Resume == 0 && c.Arrived.After(c.LastSeen) }
+
+// Away reports whether the file cannot be reached.
+func (c ContinueItem) Away() bool { return c.Asset.Path == "" }
 
 // HistoryItem is a history row with display data.
 type HistoryItem struct {

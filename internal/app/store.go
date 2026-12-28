@@ -25,6 +25,10 @@ type Catalog interface {
 	Pending(ctx context.Context) ([]domain.AssetView, error)
 
 	Continue(ctx context.Context, limit int) ([]domain.ContinueItem, error)
+	// UpNext is Continue in the order of the home page: what the user is
+	// watching by the time it was last seen, then new episodes by the time they
+	// came in, then what lies on a disconnected disk, which Continue leaves out.
+	UpNext(ctx context.Context, limit int) ([]domain.ContinueItem, error)
 	History(ctx context.Context, limit, offset int) ([]domain.HistoryItem, error)
 	// Plays are the history rows that started from since until before, the newest
 	// first. A zero time leaves that side open.
