@@ -23,6 +23,7 @@ type artworkState struct {
 	mu      sync.Mutex
 	flights map[string]*pictureFlight
 	swept   time.Time
+	records map[int]domain.ArtworkRecord // of subjects that are not in the library
 }
 
 type pictureFlight struct {
@@ -31,7 +32,7 @@ type pictureFlight struct {
 }
 
 func newArtworkState() artworkState {
-	return artworkState{gate: make(chan struct{}, 1), flights: map[string]*pictureFlight{}}
+	return artworkState{gate: make(chan struct{}, 1), flights: map[string]*pictureFlight{}, records: map[int]domain.ArtworkRecord{}}
 }
 
 func (a *App) ArtworkAvailable() bool { return a.d.Artwork != nil && a.d.ArtworkDir != "" }
@@ -47,6 +48,30 @@ func artLinks(m domain.Metadata) []int {
 		}
 	}
 	return ids
+}
+
+// A subject without a series is only looked at, so what is known of its
+// pictures lasts as long as the app runs. The files themselves stay cached.
+func (a *App) artRecord(ctx context.Context, m domain.Metadata) (domain.ArtworkRecord, error) {
+	if m.SeriesID > 0 {
+		return a.LoadArtwork(ctx, m.SeriesID)
+	}
+	a.art.mu.Lock()
+	defer a.art.mu.Unlock()
+	r := a.art.records[m.Subject.ID]
+	r.Logos = slices.Clone(r.Logos)
+	return r, nil
+}
+
+func (a *App) saveArtRecord(ctx context.Context, r domain.ArtworkRecord, m domain.Metadata) (bool, error) {
+	if m.SeriesID > 0 {
+		return a.SaveArtwork(ctx, m.SeriesID, r, m)
+	}
+	r.Logos = slices.Clone(r.Logos)
+	a.art.mu.Lock()
+	defer a.art.mu.Unlock()
+	a.art.records[m.Subject.ID] = r
+	return true, nil
 }
 
 const day = 24 * time.Hour
@@ -172,19 +197,49 @@ func stillPaths(m domain.Metadata, eps []domain.EpisodeView, r domain.ArtworkRec
 	return out
 }
 
+// listedPaths is stillPaths for the episodes that Bangumi lists.
+func listedPaths(m domain.Metadata, eps []domain.EpisodeView, r domain.ArtworkRecord) map[int]string {
+	out := map[int]string{}
+	for _, part := range numbering.Ordered(m, eps) {
+		for id, path := range artwork.Match(r, part.Subject, part.Episodes) {
+			if id > 0 && path != "" {
+				out[id] = path
+			}
+		}
+	}
+	return out
+}
+
 // Artwork returns only local files, including while offline.
 func (a *App) Artwork(ctx context.Context, id domain.SeriesID) (domain.Artwork, error) {
+	m, err := a.Metadata(ctx, id)
+	if err != nil {
+		return domain.Artwork{}, err
+	}
+	return a.artworkOf(ctx, m)
+}
+
+// SubjectArtwork is Artwork for a subject that is not in the library.
+func (a *App) SubjectArtwork(ctx context.Context, m domain.Metadata) (domain.Artwork, error) {
+	return a.artworkOf(ctx, foreign(m))
+}
+
+func foreign(m domain.Metadata) domain.Metadata {
+	m.SeriesID, m.More = 0, nil
+	return m
+}
+
+func (a *App) artworkOf(ctx context.Context, m domain.Metadata) (domain.Artwork, error) {
 	var out domain.Artwork
 	if a.d.ArtworkDir == "" {
 		return out, nil
 	}
 	a.sweepPictures()
-	m, err := a.Metadata(ctx, id)
 	ids := artLinks(m)
-	if err != nil || len(ids) == 0 {
-		return out, err
+	if len(ids) == 0 {
+		return out, nil
 	}
-	r, err := a.LoadArtwork(ctx, id)
+	r, err := a.artRecord(ctx, m)
 	if err != nil || len(r.Links) == 0 || r.Links[0] != ids[0] {
 		return out, err
 	}
@@ -199,31 +254,62 @@ func (a *App) Artwork(ctx context.Context, id domain.SeriesID) (domain.Artwork, 
 	if len(r.Seasons) == 0 {
 		return out, nil
 	}
-	eps, err := a.Episodes(ctx, id)
-	if err != nil {
-		return out, err
+	var eps []domain.EpisodeView
+	if m.SeriesID > 0 {
+		if eps, err = a.Episodes(ctx, m.SeriesID); err != nil {
+			return out, err
+		}
 	}
+	out.Stills, out.Listed = map[domain.EpisodeID]domain.Still{}, map[int]domain.Still{}
 	for ep, path := range stillPaths(m, eps, r, 0) {
-		files := a.files(path, true)
-		if a.cached(files.File, 170*day) && a.cached(files.Veiled, 170*day) {
-			if out.Stills == nil {
-				out.Stills = map[domain.EpisodeID]domain.Still{}
-			}
+		if files, ok := a.cachedStill(path); ok {
 			out.Stills[ep] = files
+		}
+	}
+	for ep, path := range listedPaths(m, eps, r) {
+		if files, ok := a.cachedStill(path); ok {
+			out.Listed[ep] = files
 		}
 	}
 	return out, nil
 }
 
+func (a *App) cachedStill(path string) (domain.Still, bool) {
+	files := a.files(path, true)
+	return files, a.cached(files.File, 170*day) && a.cached(files.Veiled, 170*day)
+}
+
+// retryAge is how long a series waits after a lookup that failed.
+const retryAge = 10 * time.Minute
+
+// PrepareArtwork gets the table of IDs that every series needs, so that
+// leaving a page does not break off its download.
+func (a *App) PrepareArtwork(ctx context.Context) error {
+	if !a.ArtworkAvailable() {
+		return nil
+	}
+	_, err := a.d.Artwork.Lookup(ctx, a.d.ArtworkDir, nil, a.d.Clock())
+	return err
+}
+
 // FetchArtwork refreshes the series pictures independently of the selected season.
 func (a *App) FetchArtwork(ctx context.Context, id domain.SeriesID) (bool, error) {
+	return a.fetchArtwork(ctx, func() (domain.Metadata, error) { return a.Metadata(ctx, id) })
+}
+
+// FetchSubjectArtwork is FetchArtwork for a subject that is not in the library.
+func (a *App) FetchSubjectArtwork(ctx context.Context, m domain.Metadata) (bool, error) {
+	return a.fetchArtwork(ctx, func() (domain.Metadata, error) { return foreign(m), nil })
+}
+
+func (a *App) fetchArtwork(ctx context.Context, read func() (domain.Metadata, error)) (bool, error) {
 	select {
 	case a.art.gate <- struct{}{}:
 		defer func() { <-a.art.gate }()
 	case <-ctx.Done():
 		return false, domain.E(domain.CodeCanceled, "artwork", ctx.Err())
 	}
-	m, err := a.Metadata(ctx, id)
+	m, err := read()
 	ids := artLinks(m)
 	if err != nil || len(ids) == 0 {
 		return false, err
@@ -232,7 +318,7 @@ func (a *App) FetchArtwork(ctx context.Context, id domain.SeriesID) (bool, error
 		return false, domain.E(domain.CodeUnsupported, "artwork", nil)
 	}
 	a.sweepPictures()
-	old, err := a.LoadArtwork(ctx, id)
+	old, err := a.artRecord(ctx, m)
 	if err != nil {
 		return false, err
 	}
@@ -272,12 +358,12 @@ func (a *App) FetchArtwork(ctx context.Context, id domain.SeriesID) (bool, error
 		}
 	}
 	if err != nil {
-		a.d.Logger.Warn("fetch artwork", "series", id, "code", domain.CodeOf(err))
+		a.d.Logger.Warn("fetch artwork", "series", m.SeriesID, "subject", m.Subject.ID, "code", domain.CodeOf(err))
 		r.Partial = true
-		r.CheckedAt = now
+		r.CheckedAt = now.Add(retryAge - day) // so that it is due again soon
 	}
 	if due || err != nil {
-		saved, e := a.SaveArtwork(ctx, id, r, m)
+		saved, e := a.saveArtRecord(ctx, r, m)
 		if !saved || e != nil {
 			return false, cmp.Or(e, err)
 		}
@@ -391,11 +477,39 @@ func (a *App) FetchStill(ctx context.Context, id domain.SeriesID, episode domain
 	if err != nil {
 		return zero, err
 	}
-	path := stillPaths(m, eps, r, episode)[episode]
+	return a.fetchStill(ctx, stillPaths(m, eps, r, episode)[episode])
+}
+
+// FetchListedStill gets the still of an episode that Bangumi lists for m, which
+// may be of a series or of a subject that is not in the library.
+func (a *App) FetchListedStill(ctx context.Context, m domain.Metadata, episode int) (domain.Still, error) {
+	var zero domain.Still
+	ids := artLinks(m)
+	if episode <= 0 || len(ids) == 0 {
+		return zero, nil
+	}
+	if !a.ArtworkAvailable() {
+		return zero, domain.E(domain.CodeUnsupported, "still", nil)
+	}
+	r, err := a.artRecord(ctx, m)
+	if err != nil || len(r.Links) == 0 || r.Links[0] != ids[0] {
+		return zero, err
+	}
+	var eps []domain.EpisodeView
+	if m.SeriesID > 0 {
+		if eps, err = a.Episodes(ctx, m.SeriesID); err != nil {
+			return zero, err
+		}
+	}
+	return a.fetchStill(ctx, listedPaths(m, eps, r)[episode])
+}
+
+func (a *App) fetchStill(ctx context.Context, path string) (domain.Still, error) {
+	var zero domain.Still
 	if path == "" {
 		return zero, nil
 	}
-	if _, err = a.fetchPicture(ctx, path, true); err != nil {
+	if _, err := a.fetchPicture(ctx, path, true); err != nil {
 		return zero, err
 	}
 	return a.files(path, true), nil

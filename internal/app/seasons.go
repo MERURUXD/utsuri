@@ -25,7 +25,7 @@ type SeasonEpisode struct {
 	Aired  bool // also when nobody knows the date
 }
 
-// Seasons arranges the episodes of a series.
+// Seasons arranges the episodes of a series, or without eps those Bangumi lists.
 func (a *App) Seasons(eps []domain.EpisodeView, m domain.Metadata) []Season {
 	today := a.d.Clock().In(time.FixedZone("Asia/Tokyo", 9*3600)).Format(time.DateOnly)
 	places := numbering.New(m, eps)
@@ -60,6 +60,10 @@ func (a *App) Seasons(eps []domain.EpisodeView, m domain.Metadata) []Season {
 	}
 	for _, part := range numbering.Ordered(m, eps) {
 		g := groups[part.Season]
+		if g == nil && len(eps) == 0 { // nothing in the library to go by
+			g = &Season{Number: part.Season}
+			groups[part.Season] = g
+		}
 		if g == nil || part.Subject.ID == 0 {
 			continue
 		}

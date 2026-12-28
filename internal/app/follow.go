@@ -616,7 +616,7 @@ func (a *App) checkFollow(ctx context.Context, f domain.Follow) error {
 	var m domain.Metadata
 	if follow.StaleList(f, a.d.Clock()) {
 		var err error
-		m, err = a.subject(ctx, id, 2*time.Minute) // nobody watches this wait
+		m, err = a.subject(ctx, id, patient) // nobody watches this wait
 		if ctx.Err() != nil {
 			return domain.E(domain.CodeCanceled, "follow refresh", ctx.Err())
 		}

@@ -126,7 +126,7 @@ func TestArtworkCache(t *testing.T) {
 	_, err = a.FetchArtwork(ctx, id)
 	followOK(t, err)
 	fail = false
-	now = now.Add(day)
+	now = now.Add(retryAge) // one failure must not cost a day
 	_, err = a.FetchArtwork(ctx, id)
 	followOK(t, err)
 	if works.Load() != 4 {
@@ -140,6 +140,20 @@ func TestArtworkCache(t *testing.T) {
 	got, err = a.Artwork(ctx, id)
 	if err != nil || got.Backdrop != art.Backdrop || len(got.Logos) != 3 {
 		t.Fatal(got, err)
+	}
+	// The same work without a series: Bangumi's own episodes have stills.
+	seen := domain.Metadata{Subject: domain.Subject{ID: 12, Episodes: 1}, Episodes: []domain.SubjectEpisode{regularEpisode(121, 1, "")}}
+	broken = false
+	changed, err := a.FetchSubjectArtwork(ctx, seen)
+	followOK(t, err)
+	st, err := a.FetchListedStill(ctx, seen, 121)
+	followOK(t, err)
+	got, err = a.SubjectArtwork(ctx, seen)
+	if err != nil || !changed || got.Backdrop != art.Backdrop || st.File == "" || got.Listed[121] != st || len(got.Stills) > 0 {
+		t.Fatal(changed, got, st, err)
+	}
+	if seasons := a.Seasons(nil, seen); len(seasons) != 1 || len(seasons[0].Episodes) != 1 || seasons[0].Episodes[0].Online.ID != 121 {
+		t.Fatal(seasons)
 	}
 	broken = false
 	now = now.Add(122 * day)

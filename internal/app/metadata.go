@@ -25,7 +25,31 @@ func (a *App) SearchSubjects(ctx context.Context, text string) ([]domain.Subject
 }
 
 // Bangumi's episode list can hang while the rest of it answers.
-const episodesWait = 15 * time.Second
+const (
+	episodesWait = 15 * time.Second
+	patient      = 2 * time.Minute // where the rest is on show already
+)
+
+// SubjectInfo is what Bangumi knows of a subject without its episodes.
+func (a *App) SubjectInfo(ctx context.Context, id int) (domain.Subject, error) {
+	if a.d.Bangumi == nil {
+		return domain.Subject{}, offlineMetadata()
+	}
+	if id <= 0 {
+		return domain.Subject{}, domain.E(domain.CodeInvalidArgument, "subject id", nil)
+	}
+	return a.d.Bangumi.Subject(ctx, id)
+}
+
+// SubjectEpisodes may take most of a minute.
+func (a *App) SubjectEpisodes(ctx context.Context, id int) ([]domain.SubjectEpisode, error) {
+	if a.d.Bangumi == nil {
+		return nil, offlineMetadata()
+	}
+	ctx, cancel := context.WithTimeout(ctx, patient)
+	defer cancel()
+	return a.d.Bangumi.Episodes(ctx, id)
+}
 
 // Subject returns a zero CheckedAt when the episode list could not be had.
 func (a *App) Subject(ctx context.Context, id int) (domain.Metadata, error) {
@@ -588,6 +612,97 @@ func (a *App) SyncMetadata(ctx context.Context, progress func(done, total int)) 
 		}
 	}
 	return changed, nil
+}
+
+// CompleteEpisodes waits as long as it takes for the episode lists that
+// SyncMetadata went on without, one at a time. found is called for each.
+func (a *App) CompleteEpisodes(ctx context.Context, found func()) error {
+	if a.d.Bangumi == nil {
+		return offlineMetadata()
+	}
+	type key struct {
+		series  domain.SeriesID
+		subject int
+	}
+	tried := map[key]bool{}
+	for failures := 0; ; {
+		// Read again each time: a sync may have added others meanwhile.
+		cards, err := a.Series(ctx, domain.SeriesQuery{})
+		if err != nil {
+			return err
+		}
+		var next key
+		for _, c := range cards {
+			m, err := a.Metadata(ctx, c.Series.ID)
+			if err != nil {
+				return err
+			}
+			for _, l := range append([]domain.SeasonSubject{{Subject: m.Subject, CheckedAt: m.CheckedAt}}, m.More...) {
+				if k := (key{c.Series.ID, l.Subject.ID}); next.subject == 0 && l.Subject.ID > 0 && l.CheckedAt.IsZero() && !tried[k] {
+					next = k
+				}
+			}
+			if next.subject != 0 {
+				break
+			}
+		}
+		if next.subject == 0 {
+			return nil
+		}
+		tried[next] = true
+		wait, cancel := context.WithTimeout(ctx, patient)
+		list, err := a.d.Bangumi.Episodes(wait, next.subject)
+		cancel()
+		if ctx.Err() != nil {
+			return domain.E(domain.CodeCanceled, "episode lists", ctx.Err())
+		}
+		if err != nil {
+			a.d.Logger.Warn("episode list", "subject", next.subject, "code", domain.CodeOf(err))
+			if failures++; failures == 3 {
+				return err
+			}
+			continue
+		}
+		failures = 0
+		if saved, err := a.saveEpisodes(ctx, next.series, next.subject, list); err != nil {
+			return err
+		} else if saved && found != nil {
+			found()
+		}
+	}
+}
+
+// saveEpisodes does nothing if the subject has been unlinked or completed.
+func (a *App) saveEpisodes(ctx context.Context, id domain.SeriesID, subject int, list []domain.SubjectEpisode) (bool, error) {
+	for range saveTries {
+		old, err := a.Metadata(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		m, saved := old, false
+		if m.Subject.ID == subject && m.CheckedAt.IsZero() {
+			m.Episodes, m.CheckedAt = list, a.d.Clock()
+			card, e := a.SeriesByID(ctx, id)
+			if e != nil {
+				return false, e
+			}
+			cover := ""
+			if a.d.CoverDir != "" && filepath.Dir(card.Series.CoverPath) == filepath.Clean(a.d.CoverDir) {
+				cover = card.Series.CoverPath
+			}
+			saved, err = a.SaveMetadata(ctx, m, cover, &old)
+		} else if i := slices.IndexFunc(m.More, func(l domain.SeasonSubject) bool { return l.Subject.ID == subject && l.CheckedAt.IsZero() }); i >= 0 {
+			m.More = slices.Clone(m.More)
+			m.More[i].Episodes, m.More[i].CheckedAt = list, a.d.Clock()
+			saved, err = a.SaveSeasons(ctx, m, old)
+		} else {
+			return false, nil
+		}
+		if saved || err != nil {
+			return saved, err
+		}
+	}
+	return false, nil
 }
 
 // matchSeason finds the one subject that must be a season of s. The year of s is

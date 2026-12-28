@@ -8,6 +8,7 @@ type Artwork struct {
 	Backdrop string   // wide and without words
 	Logos    []string // transparent, the best first
 	Stills   map[EpisodeID]Still
+	Listed   map[int]Still // by the episode at Bangumi, with or without a file
 }
 
 // Still is a picture out of an episode. Veiled is the same one, blurred.

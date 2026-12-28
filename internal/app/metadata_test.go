@@ -322,8 +322,16 @@ func TestMetadataWithoutPictures(t *testing.T) {
 func TestMetadataWithoutEpisodes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		up := false
+		up, slow := false, false
 		a := metadataApp(t, func(r *http.Request) (int, string) {
+			if slow && r.URL.Path == "/v0/episodes" {
+				select {
+				case <-time.After(53 * time.Second): // as measured
+					return 200, `{"data":[{"type":0,"ep":1,"name":"One"},{"type":0,"ep":2,"name":"Two"}],"total":2}`
+				case <-r.Context().Done():
+					return 503, ""
+				}
+			}
 			switch r.URL.Path {
 			case "/v0/subjects/7":
 				return 200, `{"id":7,"name":"Sky","images":{"large":"https://lain.bgm.tv/art"}}`
@@ -366,5 +374,17 @@ func TestMetadataWithoutEpisodes(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(1, false) // what was known stays
+		slow = true
+		if _, err = a.SyncMetadata(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		check(1, false)
+		found := 0
+		for range 2 {
+			if err = a.CompleteEpisodes(ctx, func() { found++ }); err != nil || found != 1 {
+				t.Fatal(found, err)
+			}
+			check(2, true)
+		}
 	})
 }
