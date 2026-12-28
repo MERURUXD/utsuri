@@ -255,4 +255,5 @@ func (d *desk) languages(*ui.Context) {
 		}
 		return language(v)
 	}, func(p *settings.Settings, v string) { p.AudioLanguage = v }))
+	d.danmakuSettings()
 }

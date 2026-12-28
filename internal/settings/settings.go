@@ -33,6 +33,12 @@ type Settings struct {
 	AudioLanguage    string  `json:"audio_language"`
 	Volume           float64 `json:"volume"`
 	Upscale          string  `json:"upscale"` // a playback.Upscale
+	Danmaku          bool    `json:"danmaku"`
+	DanmakuScale     int     `json:"danmaku_scale"`   // percent of the usual text size
+	DanmakuOpacity   int     `json:"danmaku_opacity"` // percent
+	DanmakuArea      int     `json:"danmaku_area"`    // percent of the height, from the top
+	DanmakuFixed     bool    `json:"danmaku_fixed"`   // also those that stand still
+	DanmakuMerge     bool    `json:"danmaku_merge"`   // repeated ones show once
 	PosterWidth      int     `json:"poster_width"`
 	SidebarHidden    bool    `json:"sidebar_hidden"`
 }
@@ -64,6 +70,12 @@ func Default() Settings {
 		AudioLanguage:    "ja",
 		Volume:           100,
 		Upscale:          "off",
+		Danmaku:          true,
+		DanmakuScale:     100,
+		DanmakuOpacity:   80,
+		DanmakuArea:      50,
+		DanmakuFixed:     true,
+		DanmakuMerge:     true,
 		PosterWidth:      220,
 		SidebarHidden:    false,
 	}
@@ -130,6 +142,20 @@ func (s Settings) Normalized() Settings {
 	case "off", "light", "standard", "restore":
 	default:
 		s.Upscale = def.Upscale
+	}
+
+	if s.DanmakuScale < 50 || s.DanmakuScale > 200 {
+		s.DanmakuScale = def.DanmakuScale
+	}
+
+	if s.DanmakuOpacity < 20 || s.DanmakuOpacity > 100 {
+		s.DanmakuOpacity = def.DanmakuOpacity
+	}
+
+	switch s.DanmakuArea {
+	case 25, 50, 75, 100:
+	default:
+		s.DanmakuArea = def.DanmakuArea
 	}
 
 	if s.PosterWidth < 160 || s.PosterWidth > 280 {

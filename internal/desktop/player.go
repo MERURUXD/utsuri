@@ -81,6 +81,7 @@ type player struct {
 	leaving  bool
 	media    media
 	playTier playback.Upscale
+	danmaku  danmakuState
 }
 
 func (d *desk) play(r app.PlayRequest, origin any) {
@@ -227,6 +228,7 @@ func (p *player) apply(u playback.Update) {
 		return
 	}
 	prev := p.snap.Peek()
+	p.updateDanmaku(u)
 	p.snap.Set(s)
 	if !s.Seeking && !p.seeking {
 		p.aim.Set(-1)

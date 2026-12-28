@@ -35,6 +35,9 @@ func TestDefaultAndNormalized(t *testing.T) {
 		AudioLanguage:    "zh",
 		Volume:           0,
 		Upscale:          "light",
+		DanmakuScale:     50,
+		DanmakuOpacity:   20,
+		DanmakuArea:      25,
 		PosterWidth:      160,
 		SidebarHidden:    true,
 	}
@@ -54,6 +57,12 @@ func TestDefaultAndNormalized(t *testing.T) {
 		AudioLanguage:    "en",
 		Volume:           100,
 		Upscale:          "restore",
+		Danmaku:          true,
+		DanmakuScale:     200,
+		DanmakuOpacity:   100,
+		DanmakuArea:      100,
+		DanmakuFixed:     true,
+		DanmakuMerge:     true,
 		PosterWidth:      280,
 	}
 	if got := validHigh.Normalized(); got != validHigh {
@@ -91,6 +100,9 @@ func TestDefaultAndNormalized(t *testing.T) {
 		AudioLanguage:    "de",
 		Volume:           -1,
 		Upscale:          "ultra",
+		DanmakuScale:     49,
+		DanmakuOpacity:   19,
+		DanmakuArea:      60,
 		PosterWidth:      281,
 		SidebarHidden:    true,
 	}
@@ -100,6 +112,9 @@ func TestDefaultAndNormalized(t *testing.T) {
 	want.ScanOnLaunch = false
 	want.AutoNext = false
 	want.Resume = false
+	want.Danmaku = false
+	want.DanmakuFixed = false
+	want.DanmakuMerge = false
 	want.AutoFullscreen = true
 	want.SidebarHidden = true
 	if got != want {
@@ -297,6 +312,12 @@ func TestUpdateWritesAtomicallyAndSkipsNoOp(t *testing.T) {
 		"audio_language",
 		"volume",
 		"upscale",
+		"danmaku",
+		"danmaku_scale",
+		"danmaku_opacity",
+		"danmaku_area",
+		"danmaku_fixed",
+		"danmaku_merge",
 		"poster_width",
 		"sidebar_hidden",
 	}

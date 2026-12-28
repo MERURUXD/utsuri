@@ -64,6 +64,7 @@ func (p *player) view() {
 	ui.Shortcut(0, ui.KeyUp, func() { p.volume(p.snap.Peek().Volume + 5) })
 	ui.Shortcut(0, ui.KeyDown, func() { p.volume(p.snap.Peek().Volume - 5) })
 	ui.Shortcut(0, ui.KeyM, p.mute)
+	ui.Shortcut(0, ui.KeyD, p.toggleDanmaku)
 	ui.Shortcut(0, ui.KeyF, p.ToggleFullScreen)
 	ui.Shortcut(0, ui.KeyN, p.advance)
 	ui.Shortcut(0, ui.KeyP, p.previous)
@@ -129,6 +130,7 @@ func (p *player) stage() {
 				}
 			})
 		})
+		p.drawDanmaku()
 		// A press plays or pauses, two in a row go full screen.
 		ui.Box().Style(cover).OnPointer(func(e ui.PointerEvent) {
 			if e.Kind != ui.PointerPress || e.Button != 0 {
@@ -231,6 +233,7 @@ func (p *player) chrome() {
 					iconButton("下一集", iconNext, 38, p.advance).Disabled(func() bool { return !p.follows() })
 				})
 				ui.Row().Style(s.Width(250), s.Gap(4), s.Justify(s.End)).Children(func() {
+					p.danmakuMenu()
 					p.upscaleMenu()
 					p.trackMenu()
 					p.listMenu()
