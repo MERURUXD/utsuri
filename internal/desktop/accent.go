@@ -88,6 +88,9 @@ func (d *desk) follow() {
 		if d.prefs.Get().AccentFromCover {
 			if on := d.subject(); on != nil {
 				v.id, v.cover = on.ID, on.CoverPath
+				if bp := d.backdropFor(on.ID); bp != "" {
+					v.cover = bp
+				}
 			}
 		}
 		return v

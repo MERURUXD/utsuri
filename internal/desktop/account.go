@@ -17,6 +17,45 @@ type accountView struct {
 	problem       string // why the last sign-in failed
 }
 
+func (d *desk) loadAccount() {
+	if !d.App.AccountAvailable() {
+		return
+	}
+	v := d.account.Peek()
+	if v.busy || v.waiting || v.me.ID != 0 {
+		return
+	}
+	v.busy = true
+	d.account.Set(v)
+	d.run(func(ctx context.Context) func() {
+		me, _, err := d.App.Account(ctx)
+		return func() {
+			if err != nil {
+				d.Logger.Warn("read account", "error", err)
+				d.account.Set(accountView{me: v.me})
+				return
+			}
+			d.account.Set(accountView{me: me})
+			d.completeAccount(me)
+			if me.ID != 0 {
+				d.syncRatings()
+			}
+		}
+	})
+}
+
+func (d *desk) syncRatings() {
+	if d.ctx.Err() != nil {
+		return
+	}
+	d.run(func(ctx context.Context) func() {
+		if err := d.calls.syncRatings(ctx); err != nil && ctx.Err() == nil {
+			d.Logger.Warn("sync ratings", "error", err)
+		}
+		return nil
+	})
+}
+
 func (d *desk) accountGroup() {
 	if v := d.account.Peek(); !v.busy && !v.waiting {
 		v.busy = true
@@ -31,6 +70,9 @@ func (d *desk) accountGroup() {
 				}
 				d.account.Set(accountView{me: me})
 				d.completeAccount(me)
+				if me.ID != 0 {
+					d.syncRatings()
+				}
 			}
 		})
 	}
@@ -110,6 +152,7 @@ func (d *Desk) OpenURL(raw string) {
 			d.account.Set(accountView{me: me})
 			d.completeAccount(me)
 			d.set(func(v *settings.Settings) { v.Metadata, v.MetadataAsked = true, true })
+			d.syncRatings()
 			d.OpenSettings() // where the login began
 		}
 	})

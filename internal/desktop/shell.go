@@ -60,6 +60,8 @@ func (d *Desk) View() {
 	d.themes(c)
 	d.reload()
 	d.metadataConsent(d.prefs.Peek().Metadata, false)
+	d.artworkConsent(d.prefs.Peek().Metadata && d.prefs.Peek().Artwork)
+	d.loadAccount()
 	c.Post(func() { d.loadWeek(false) })
 	if d.prefs.Peek().ScanOnLaunch {
 		d.run(func(ctx context.Context) func() {
@@ -319,8 +321,14 @@ func (d *desk) bar() {
 		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(barTop+barHeight+4), s.Padding(barTop, 16, 4, 0), s.Gap(8),
 		s.PaddingLeft(at),
 	).Children(func() {
-		iconButton("切换侧栏", iconSidebar, barHeight, d.toggleSide)
-		ui.Show(func() bool { return d.back.Get() > 0 }, func() { iconButton("返回", iconChevronLeft, barHeight, d.goBack) })
+		ui.Themed(func() *ui.Theme {
+			r := d.at.Get()
+			dark := c.Theme().Dark || r.page == pageSeries && d.darkHero.Get() == r.series && veil() < 0.5
+			return themeOf(dark, d.shades.Get())
+		}).Style(s.Direction(s.Horizontal), s.Background(s.Transparent), s.Gap(8), s.NoShrink(true)).Children(func() {
+			iconButton("切换侧栏", iconSidebar, barHeight, d.toggleSide)
+			ui.Show(func() bool { return d.back.Get() > 0 }, func() { iconButton("返回", iconChevronLeft, barHeight, d.goBack) })
+		})
 		ui.Text(func() string { return d.title(d.at.Get()) }).ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: enterTime}}).Style(h3, s.FontSize(17), s.NoShrink(true))
 		ui.Spacer()
 		ui.DynamicOn(d.at.Get, d.tools)

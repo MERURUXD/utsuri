@@ -83,6 +83,8 @@ var (
 	iconHeart     = outline("heart")
 	iconHeartFull = filled("heart")
 	iconAlert     = outline("circle-alert")
+	iconEye       = outline("eye")
+	iconEyeOff    = outline("eye-off")
 
 	duoFilm     = duotone("film")
 	duoFolder   = duotone("folder")

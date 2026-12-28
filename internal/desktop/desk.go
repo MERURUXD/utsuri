@@ -118,8 +118,13 @@ type desk struct {
 	account     *ui.Signal[accountView]
 	expireLogin func()
 	metadata    metadataSync
+	artwork     artworkSync
 	downloads   downloadView
 	follows     followView
+	calls       detailCalls
+	darkHero    *ui.Signal[domain.SeriesID] // whose page has a dark picture under the bar
+	artCache    *artAnalysisCache
+	backdrops   *ui.Signal[int] // bumped when a cached series backdrop changes
 
 	prefs  *ui.Signal[settings.Settings]
 	shades *ui.Signal[shades] // the accent on show
@@ -152,8 +157,8 @@ func New(h Host) *Desk {
 		h.Logger = slog.Default()
 	}
 	d := &desk{
-		account: ui.NewSignal(accountView{}),
-		Host:    h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
+		account: ui.NewSignal(accountView{}), backdrops: ui.NewSignal(0), artCache: newArtAnalysisCache(), calls: callsOf(h.App), darkHero: ui.NewSignal(domain.SeriesID(0)),
+		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
 		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade,
 		scrolls: map[string]*ui.ScrollState{}, listings: map[domain.SeriesFilter]*listing{}, details: map[domain.SeriesID]*detail{},
@@ -336,19 +341,26 @@ func (d *desk) read(ctx context.Context) (*shelf, error) {
 }
 
 func (d *desk) set(change func(*settings.Settings)) {
-	before := d.prefs.Peek().Metadata
+	before := d.prefs.Peek()
 	if err := d.Settings.Update(func(v *settings.Settings) {
 		change(v)
-		if v.Metadata != before {
+		if v.Metadata != before.Metadata {
 			v.MetadataAsked = true
+		}
+		if v.Artwork != before.Artwork {
+			v.ArtworkAsked = true
 		}
 	}); err != nil {
 		d.Logger.Error("save settings", "error", err)
 		d.fail("设置未保存，请检查磁盘空间")
 	}
 	v := d.Settings.Get()
+	// First, for the pages that see the new settings ask for its context.
+	if (before.Metadata && before.Artwork) != (v.Metadata && v.Artwork) {
+		d.artworkConsent(v.Metadata && v.Artwork)
+	}
 	d.prefs.Set(v)
-	if before != v.Metadata {
+	if before.Metadata != v.Metadata {
 		d.metadataConsent(v.Metadata, true)
 	}
 }

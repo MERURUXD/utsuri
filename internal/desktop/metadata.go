@@ -74,19 +74,55 @@ func (d *desk) syncMetadata(notify bool) {
 	})
 }
 
-func (d *desk) stripSpace() float32 {
+func (d *desk) stripMode() int {
 	v, p := d.shelf.Get(), d.prefs.Get()
-	if v != nil && len(v.cards) > 0 && !p.Metadata && !p.MetadataAsked {
+	if v == nil || len(v.cards) == 0 {
+		return 0
+	}
+	art := d.calls.artworkAvailable()
+	if !p.Metadata && !p.MetadataAsked {
+		if art {
+			return 2
+		}
+		return 1
+	}
+	if p.Metadata && art && !p.Artwork && !p.ArtworkAsked {
+		return 3
+	}
+	return 0
+}
+
+func (d *desk) stripSpace() float32 {
+	if d.stripMode() > 0 {
 		return 62
 	}
 	return 0
 }
 
 func (d *desk) metadataStrip(top float32) {
-	ui.Show(func() bool { return d.stripSpace() > 0 }, func() {
-		answer := func(on bool) { d.set(func(v *settings.Settings) { v.Metadata, v.MetadataAsked = on, true }) }
+	ui.DynamicOn(d.stripMode, func(mode int) {
+		if mode == 0 {
+			return
+		}
+		var text string
+		var answer func(bool)
+		switch mode {
+		case 1:
+			text = "向 Bangumi 发送番名，获取封面、简介和分集标题"
+			answer = func(on bool) { d.set(func(v *settings.Settings) { v.Metadata, v.MetadataAsked = on, true }) }
+		case 2:
+			text = "向 Bangumi 发送番名，并从 TMDB 获取横图和剧照"
+			answer = func(on bool) {
+				d.set(func(v *settings.Settings) {
+					v.Metadata, v.MetadataAsked, v.Artwork, v.ArtworkAsked = on, true, on, true
+				})
+			}
+		case 3:
+			text = "从 TMDB 获取横图、Logo 和剧照"
+			answer = func(on bool) { d.set(func(v *settings.Settings) { v.Artwork, v.ArtworkAsked = on, true }) }
+		}
 		ui.Row().Style(s.Position(s.Absolute), s.Top(top), s.Left(func() s.Length { return s.Px(d.edge()) }), s.Right(edge), s.ZIndex(3), s.Height(48), s.Padding(0, 12, 0, 16), s.Gap(6), s.Radius(12), s.Background(surface), s.Shadow(rest)).Children(func() {
-			ui.Text("向 Bangumi 发送番名，获取封面、简介和分集标题").Style(s.FontSize(14), s.Grow(1), s.MinWidth(0))
+			ui.Text(text).Style(s.FontSize(14), s.Grow(1), s.MinWidth(0))
 			button("暂不", dressing{dress: ghost}, func() { answer(false) })
 			button("开启", dressing{dress: link}, func() { answer(true) })
 		})

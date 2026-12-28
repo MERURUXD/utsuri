@@ -298,6 +298,8 @@ func TestMarkingAllCanBeUndone(t *testing.T) {
 		}
 		return cards[0].Watched
 	}
+	r.press("更多")
+	r.see("全部标记为看过")
 	r.press("全部标记为看过")
 	r.see("3 集标记为看过")
 	if n := watched(); n != 3 {

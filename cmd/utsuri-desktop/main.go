@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
+	"utsuri/internal/artwork"
 	"utsuri/internal/bangumi"
 	"utsuri/internal/danmaku"
 	"utsuri/internal/desktop"
@@ -96,6 +97,8 @@ func run() (err error) {
 	deps.Scanner = scanner
 	deps.OAuth.ClientID, deps.OAuth.ClientSecret = id, secret
 	deps.Vault = vault{}
+	deps.Artwork = artwork.New(key(artworkURL, "UTSURI_ARTWORK_URL"))
+	deps.ArtworkDir = filepath.Join(*data, "artwork")
 	deps.Bangumi = &bangumi.Client{}
 	deps.CoverDir = filepath.Join(*data, "covers")
 	if id, secret := dandanplayKeys(); id != "" && secret != "" {

@@ -93,18 +93,34 @@ func line(label, note string, control func()) func() {
 }
 
 func (d *desk) flag(label, note string, get func(*settings.Settings) *bool, then ...func()) func() {
-	return line(label, note, func() {
-		v := d.prefs.Peek()
-		on := ui.NewSignal(*get(&v))
-		// Another control can change it too.
-		ui.Watch(func() bool { v := d.prefs.Get(); return *get(&v) }, func(v, _ bool) { on.Set(v) })
-		toggle(on, label).OnChange(func() {
-			d.set(func(v *settings.Settings) { *get(v) = on.Peek() })
-			for _, fn := range then {
-				fn()
+	return d.flagWhen(label, note, get, nil, then...)
+}
+
+func (d *desk) flagWhen(label, note string, get func(*settings.Settings) *bool, enabled func() bool, then ...func()) func() {
+	return func() {
+		off := func() bool { return enabled != nil && !enabled() }
+		ui.Row().Style(s.MinHeight(46), s.Padding(6, 14), s.Gap(16)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.When(off, s.Opacity(0.5))).Children(func() {
+				ui.Text(label).Style(s.FontWeight(s.Medium))
+				if note != "" {
+					ui.Text(note).Style(small)
+				}
+			})
+			v := d.prefs.Peek()
+			on := ui.NewSignal(*get(&v))
+			// Another control can change it too.
+			ui.Watch(func() bool { v := d.prefs.Get(); return *get(&v) }, func(v, _ bool) { on.Set(v) })
+			sw := toggle(on, label).OnChange(func() {
+				d.set(func(v *settings.Settings) { *get(v) = on.Peek() })
+				for _, fn := range then {
+					fn()
+				}
+			})
+			if enabled != nil {
+				sw.Disabled(off)
 			}
 		})
-	})
+	}
 }
 
 func (d *desk) pick(label, now string, options []string, name func(string) string, set func(*settings.Settings, string), needs ...func() bool) func() {
@@ -238,8 +254,19 @@ func (d *desk) general(*ui.Context) {
 	if d.App.AccountAvailable() {
 		d.accountGroup()
 	}
-	group("联网", d.flag("获取放送数据", "来自 Bangumi，需要联网", func(v *settings.Settings) *bool { return &v.Schedule }, func() { d.loadWeek(false) }),
-		d.flag("获取番剧资料", "来自 Bangumi，发送番名", func(v *settings.Settings) *bool { return &v.Metadata }))
+	netRows := []func(){
+		d.flag("获取放送数据", "来自 Bangumi，需要联网", func(v *settings.Settings) *bool { return &v.Schedule }, func() { d.loadWeek(false) }),
+		d.flag("获取番剧资料", "来自 Bangumi，发送番名", func(v *settings.Settings) *bool { return &v.Metadata }),
+	}
+	if d.calls.artworkAvailable() {
+		netRows = append(netRows, d.flagWhen("TMDB 横图和剧照", "来自 TMDB，需要联网",
+			func(v *settings.Settings) *bool { return &v.Artwork },
+			func() bool { return d.prefs.Get().Metadata }))
+	}
+	group("联网", netRows...)
+	if d.calls.artworkAvailable() {
+		ui.Text("This product uses the TMDB API but is not endorsed or certified by TMDB.").Style(small, s.Padding(0, 14), s.MarginTop(-10))
+	}
 }
 
 func (d *desk) watching(*ui.Context) {

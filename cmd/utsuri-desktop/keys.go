@@ -21,3 +21,6 @@ func bangumiKeys() (id, secret string) {
 func dandanplayKeys() (id, secret string) {
 	return key(dandanplayID, "UTSURI_DANDANPLAY_ID"), key(dandanplaySecret, "UTSURI_DANDANPLAY_SECRET")
 }
+
+// Public address of the project's artwork service.
+var artworkURL string

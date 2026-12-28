@@ -138,7 +138,7 @@ func TestMetadataPicker(t *testing.T) {
 	}
 	close(release)
 	r.see("海上的故事")
-	r.see("第 1 集　启程")
+	r.see("启程")
 	if _, ok := r.AccessNamed("第 1 集 启程"); !ok {
 		t.Fatal("missing accessible title")
 	}
@@ -182,8 +182,11 @@ func TestMetadataCachedTitles(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.desk.openSeries(id, "")
-	r.see("第 1 集　启程")
-	r.see("第 4 集　文件标题")
+	r.see("启程")
+	r.see("文件标题")
+	if _, ok := r.AccessNamed("第 1 集 启程"); !ok {
+		t.Fatal("online title lost")
+	}
 	if _, ok := r.AccessNamed("第 4 集 文件标题"); !ok {
 		t.Fatal("local title lost")
 	}
@@ -205,8 +208,18 @@ func TestMetadataTitlesOfSeasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.desk.openSeries(id, "")
-	r.see("第 1 集　启程")
-	r.see("第 1 集　归来")
+	r.see("第一季")
+	r.see("第二季")
+	r.press("第一季")
+	r.see("启程")
+	if _, ok := r.AccessNamed("第 1 集 启程"); !ok {
+		t.Fatal("season 1 title lost")
+	}
+	r.press("第二季")
+	r.see("归来")
+	if _, ok := r.AccessNamed("第 1 集 归来"); !ok {
+		t.Fatal("season 2 title lost")
+	}
 }
 
 func TestMetadataSyncCoalesces(t *testing.T) {

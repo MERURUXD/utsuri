@@ -308,10 +308,10 @@ func TestDeskMenuCommandsAndDragDrop(t *testing.T) {
 	// Back returns from a nested page (series detail -> library).
 	r.rest()
 	r.press("灯塔来信，未看")
-	r.see("全部标记为看过")
+	r.see("更多")
 	r.desk.Back()
 	r.until("Back returned to library", func() bool {
-		return !r.HasText("全部标记为看过") && r.HasText("显示哪些番剧") && r.HasText("星之声")
+		return !r.HasText("更多") && r.HasText("显示哪些番剧") && r.HasText("星之声")
 	})
 
 	// Host browse commands are ignored while the player is covering the window.
