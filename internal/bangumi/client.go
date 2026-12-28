@@ -206,6 +206,7 @@ type subject struct {
 	Rating                        struct {
 		Score       float64
 		Total, Rank int
+		Count       map[string]int
 	}
 	Tags    []struct{ Name string }
 	Infobox []struct {
@@ -230,6 +231,9 @@ func (s subject) value() domain.Subject {
 	v := domain.Subject{ID: s.ID, Original: clean(s.Name), Title: cmp.Or(clean(s.Chinese), clean(s.Name)), Summary: clean(s.Summary),
 		Kind: kind, AirDate: s.Date, Episodes: cmp.Or(s.Eps, s.Total), Score: s.Rating.Score, Votes: s.Rating.Total, Rank: s.Rating.Rank,
 		CoverURL: clean(cmp.Or(i.Large, i.Common, i.Medium, i.Small, i.Grid)), URL: fmt.Sprintf("https://bgm.tv/subject/%d", s.ID)}
+	for i := range v.Counts {
+		v.Counts[i] = s.Rating.Count[strconv.Itoa(i+1)]
+	}
 	for _, t := range s.Tags {
 		if name := clean(t.Name); name != "" {
 			v.Tags = append(v.Tags, name)

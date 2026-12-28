@@ -24,7 +24,7 @@ func response(status int, body string) *http.Response {
 
 func TestSubjectRequests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const item = `{"id":9,"name":"A &amp; B","name_cn":"甲","platform":"WEB","date":"2025-01-01","summary":"a&lt;b","total_episodes":12,"images":{"common":"c","grid":"g"},"rating":{"score":8.1,"total":123,"rank":2},"tags":[{"name":"a&amp;b","count":1}],"infobox":[{"key":"别名","value":[{"v":"X&amp;Y"},{}]},{"key":"别名","value":"XYZ"},{"key":"x","value":true}]}`
+		const item = `{"id":9,"name":"A &amp; B","name_cn":"甲","platform":"WEB","date":"2025-01-01","summary":"a&lt;b","total_episodes":12,"images":{"common":"c","grid":"g"},"rating":{"score":8.1,"total":123,"rank":2,"count":{"1":2,"10":121}},"tags":[{"name":"a&amp;b","count":1}],"infobox":[{"key":"别名","value":[{"v":"X&amp;Y"},{}]},{"key":"别名","value":"XYZ"},{"key":"x","value":true}]}`
 		calls := 0
 		c := fakeClient(func(r *http.Request) *http.Response {
 			calls++
@@ -58,7 +58,7 @@ func TestSubjectRequests(t *testing.T) {
 			t.Fatal(list, err)
 		}
 		got, err := c.Subject(t.Context(), 9)
-		want := domain.Subject{ID: 9, Original: "A & B", Title: "甲", Aliases: []string{"X&Y", "XYZ"}, Kind: domain.SeriesTV, Summary: "a<b", AirDate: "2025-01-01", Episodes: 12, Score: 8.1, Votes: 123, Rank: 2, Tags: []string{"a&b"}, CoverURL: "c", URL: "https://bgm.tv/subject/9"}
+		want := domain.Subject{ID: 9, Original: "A & B", Title: "甲", Aliases: []string{"X&Y", "XYZ"}, Kind: domain.SeriesTV, Summary: "a<b", AirDate: "2025-01-01", Episodes: 12, Score: 8.1, Votes: 123, Rank: 2, Counts: [10]int{0: 2, 9: 121}, Tags: []string{"a&b"}, CoverURL: "c", URL: "https://bgm.tv/subject/9"}
 		if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(got, list[0]) {
 			t.Fatal(got, err)
 		}

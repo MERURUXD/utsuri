@@ -343,3 +343,23 @@ func (m Map) Whole(subject int, number float64) float64 {
 	}
 	return 0
 }
+
+// Ordered returns regular episodes in the same part order that New uses.
+func Ordered(m domain.Metadata, eps []domain.EpisodeView) []domain.SeasonSubject {
+	var out []domain.SeasonSubject
+	for _, p := range parts(m, eps) {
+		slices.SortStableFunc(p.episodes, func(a, b domain.SubjectEpisode) int { return cmp.Compare(p.number(a), p.number(b)) })
+		out = append(out, domain.SeasonSubject{Season: p.season, Subject: p.subject, Episodes: p.episodes})
+	}
+	return out
+}
+
+// SeasonNumber is zero if the order of the parts is unknown.
+func (m Map) SeasonNumber(subject, episode int) float64 {
+	for _, e := range m.entries {
+		if e.place.Subject == subject && e.place.Episode.ID == episode {
+			return e.season
+		}
+	}
+	return 0
+}

@@ -133,12 +133,29 @@ func (o OAuth) do(req *http.Request, out any) error {
 		return failed(domain.CodeUnavailable, "unreadable answer")
 	}
 	var rejection struct{ Error string }
-	if req.Method == http.MethodPost && (res.StatusCode == 400 || res.StatusCode == 401 || res.StatusCode == 200) && json.Unmarshal(data, &rejection) == nil {
+	if req.URL.Path == "/oauth/access_token" && (res.StatusCode == 400 || res.StatusCode == 401 || res.StatusCode == 200) && json.Unmarshal(data, &rejection) == nil {
 		switch rejection.Error {
 		case "invalid_grant":
 			return failed(domain.CodeInvalidState, rejection.Error)
 		case "invalid_client", "invalid_request", "unauthorized_client", "redirect_uri_mismatch", "unsupported_grant_type":
 			return failed(domain.CodeInvalidArgument, rejection.Error)
+		}
+	}
+	if strings.HasPrefix(req.URL.Path, "/v0/users/") {
+		if res.StatusCode == 404 {
+			return failed(domain.CodeNotFound, "not collected")
+		}
+		if res.StatusCode == 400 {
+			return failed(domain.CodeInvalidArgument, "refused")
+		}
+		if res.StatusCode == 401 {
+			return failed(domain.CodeInvalidState, "unauthorized")
+		}
+		if out == nil {
+			if res.StatusCode == 204 {
+				return nil
+			}
+			return failed(domain.CodeUnavailable, fmt.Sprintf("status %d", res.StatusCode))
 		}
 	}
 	if res.StatusCode != http.StatusOK {
@@ -148,4 +165,41 @@ func (o OAuth) do(req *http.Request, out any) error {
 		return failed(domain.CodeUnavailable, "unexpected answer")
 	}
 	return nil
+}
+
+func (o OAuth) Rating(ctx context.Context, access, username string, subject int) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.bgm.tv/v0/users/%s/collections/%d", url.PathEscape(username), subject), nil)
+	if err != nil || username == "" || username == "." || username == ".." || subject <= 0 {
+		return 0, domain.E(domain.CodeInvalidArgument, "collection", nil)
+	}
+	req.Header.Set("Authorization", "Bearer "+access)
+	var answer struct{ Rate *int }
+	if err = o.do(req, &answer); domain.CodeOf(err) == domain.CodeNotFound {
+		return 0, nil
+	} else if err != nil {
+		return 0, err
+	}
+	if answer.Rate == nil || *answer.Rate < 0 || *answer.Rate > 10 {
+		return 0, domain.E(domain.CodeUnavailable, "collection rating", nil)
+	}
+	return *answer.Rate, nil
+}
+
+// A type is sent only when creating a missing collection.
+func (o OAuth) SetRating(ctx context.Context, access string, subject, score, kind int) error {
+	method := http.MethodPatch
+	if kind != 0 {
+		method = http.MethodPost
+	}
+	if subject <= 0 || score < 0 || score > 10 || kind != 0 && (score == 0 || kind != 2 && kind != 3) {
+		return domain.E(domain.CodeInvalidArgument, "collection", nil)
+	}
+	body, _ := json.Marshal(struct {
+		Rate int `json:"rate"`
+		Type int `json:"type,omitempty"`
+	}{score, kind})
+	req, _ := http.NewRequestWithContext(ctx, method, fmt.Sprintf("https://api.bgm.tv/v0/users/-/collections/%d", subject), strings.NewReader(string(body)))
+	req.Header.Set("Authorization", "Bearer "+access)
+	req.Header.Set("Content-Type", "application/json")
+	return o.do(req, nil)
 }

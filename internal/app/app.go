@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"utsuri/internal/artwork"
 	"utsuri/internal/bangumi"
 	"utsuri/internal/danmaku"
 	"utsuri/internal/domain"
@@ -30,7 +31,9 @@ type Deps struct {
 	Policy             watch.Policy
 	PreferredLanguages []string
 	Bangumi            *bangumi.Client // nil keeps metadata offline
-	CoverDir           string          // for downloaded covers
+	Artwork            *artwork.Client
+	ArtworkDir         string
+	CoverDir           string // for downloaded covers
 	OAuth              bangumi.OAuth
 	Vault              Vault
 	Danmaku            *danmaku.Client // nil keeps danmaku offline
@@ -42,10 +45,12 @@ type Deps struct {
 // App exposes the catalog operations alongside the composed use cases.
 type App struct {
 	Catalog
-	d         Deps
-	account   accountState
-	follows   followState
-	coverGate chan struct{}
+	d          Deps
+	account    accountState
+	follows    followState
+	ratingGate chan struct{}
+	art        artworkState
+	coverGate  chan struct{}
 }
 
 func New(d Deps) *App {
@@ -61,6 +66,7 @@ func New(d Deps) *App {
 	d.PreferredLanguages = slices.Clone(d.PreferredLanguages)
 	return &App{
 		Catalog: d.Catalog, d: d, coverGate: make(chan struct{}, 1),
+		ratingGate: make(chan struct{}, 1), art: newArtworkState(),
 		follows: followState{active: make(map[int]*followWork), recheck: make(map[int]bool), creating: make(map[int]bool)},
 	}
 }

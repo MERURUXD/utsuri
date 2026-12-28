@@ -118,6 +118,7 @@ func TestDefaultAndNormalized(t *testing.T) {
 	want.DanmakuMerge = false
 	want.AutoFullscreen = true
 	want.SidebarHidden = true
+	want.BlurStills = false
 	if got != want {
 		t.Errorf("bad.Normalized() =\n%#v\nwant:\n%#v", got, want)
 	}
@@ -325,6 +326,7 @@ func TestUpdateWritesAtomicallyAndSkipsNoOp(t *testing.T) {
 		"download_folder",
 		"download_upload",
 		"download_seed",
+		"artwork", "artwork_asked", "blur_stills",
 		"poster_width",
 		"sidebar_hidden",
 	}

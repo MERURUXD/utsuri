@@ -45,6 +45,9 @@ type Settings struct {
 	DownloadFolder   string  `json:"download_folder"` // "" until the user chose one
 	DownloadUpload   int     `json:"download_upload"` // KiB per second, 0 for no limit
 	DownloadSeed     bool    `json:"download_seed"`   // go on uploading what is done
+	Artwork          bool    `json:"artwork"`         // backdrops, logos and stills, from TMDB
+	ArtworkAsked     bool    `json:"artwork_asked"`
+	BlurStills       bool    `json:"blur_stills"` // of episodes not seen yet
 	PosterWidth      int     `json:"poster_width"`
 	SidebarHidden    bool    `json:"sidebar_hidden"`
 }
@@ -86,6 +89,7 @@ func Default() Settings {
 		Metadata:         false,
 		MetadataAsked:    false,
 		DownloadUpload:   1024,
+		BlurStills:       true,
 		PosterWidth:      220,
 		SidebarHidden:    false,
 	}

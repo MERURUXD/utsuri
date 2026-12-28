@@ -37,3 +37,13 @@ Go modules are listed in go.mod. Each carries its license in its own source.
 The BitTorrent engine, github.com/anacrolix/torrent, and some of the modules it
 needs are under the Mozilla Public License 2.0. They are used unmodified; whoever
 passes on a build must say where their source is, which is the address above.
+
+Data used at run time
+---------------------
+
+Bangumi to TMDB ID mappings by open-ani, from the bangumi-tmdb releases
+(https://github.com/open-ani/bangumi-tmdb), based on the Bangumi Archive,
+are used under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Utsuri selects the entries for linked subjects locally.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.

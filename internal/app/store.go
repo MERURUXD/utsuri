@@ -43,6 +43,16 @@ type Catalog interface {
 	SaveSeasons(ctx context.Context, m, expected domain.Metadata) (bool, error) // only m.Season and m.More
 	SeriesOfSubjects(ctx context.Context, ids []int) (map[int]domain.SeriesID, error)
 
+	LoadArtwork(ctx context.Context, id domain.SeriesID) (domain.ArtworkRecord, error)
+	SaveArtwork(ctx context.Context, id domain.SeriesID, record domain.ArtworkRecord, expected domain.Metadata) (bool, error)
+	RatingSeries(ctx context.Context, subject int) ([]domain.SeriesID, error)
+	LoadRating(ctx context.Context, subject int) (domain.Rating, error)
+	SaveRating(ctx context.Context, r domain.Rating) error
+	PendingRatings(ctx context.Context) ([]domain.Rating, error)
+	BeginRating(ctx context.Context, r domain.Rating) (bool, error)
+	FinishRating(ctx context.Context, r domain.Rating) error
+	ImportRating(ctx context.Context, r domain.Rating, expected time.Time) (bool, error)
+
 	Prefs(ctx context.Context, id domain.AssetID) (domain.AssetPrefs, error) // zero value when absent
 	SavePrefs(ctx context.Context, p domain.AssetPrefs) error
 	DanmakuLink(ctx context.Context, id domain.AssetID) (domain.DanmakuLink, error) // zero value when absent

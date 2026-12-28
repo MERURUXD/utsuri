@@ -349,11 +349,11 @@ const (
 )
 
 // A subject the user refused is never due.
-func subjectDue(subject int, origin domain.Origin, checked, now time.Time) bool {
-	if subject == 0 {
+func subjectDue(subject domain.Subject, origin domain.Origin, checked, now time.Time) bool {
+	if subject.ID == 0 {
 		return origin != domain.OriginManual && now.Sub(checked) > searchAge
 	}
-	return now.Sub(checked) > refreshAge
+	return now.Sub(checked) > refreshAge || subject.Votes > 0 && subject.Counts == [10]int{} && now.Sub(checked) >= 24*time.Hour
 }
 
 func refused(m domain.Metadata) bool {
@@ -370,14 +370,14 @@ func earlier(m domain.Metadata, eps []domain.EpisodeView) bool {
 
 func (a *App) mainDue(s domain.Series, m domain.Metadata, eps []domain.EpisodeView) bool {
 	now := a.d.Clock().Truncate(time.Millisecond)
-	return m.SeriesID == 0 || subjectDue(m.Subject.ID, m.Origin, m.CheckedAt, now) || earlier(m, eps) ||
+	return m.SeriesID == 0 || subjectDue(m.Subject, m.Origin, m.CheckedAt, now) || earlier(m, eps) ||
 		m.Subject.ID != 0 && m.Subject.CoverURL != "" && s.CoverPath == "" && now.Sub(m.CheckedAt) > 24*time.Hour
 }
 
 func (a *App) seasonsDue(m domain.Metadata, eps []domain.EpisodeView) bool {
 	now := a.d.Clock().Truncate(time.Millisecond)
 	return !refused(m) && numbering.Missing(m, eps) > 0 ||
-		slices.ContainsFunc(m.More, func(l domain.SeasonSubject) bool { return subjectDue(l.Subject.ID, l.Origin, l.CheckedAt, now) })
+		slices.ContainsFunc(m.More, func(l domain.SeasonSubject) bool { return subjectDue(l.Subject, l.Origin, l.CheckedAt, now) })
 }
 
 // refreshMetadata asks again about everything that is due, or with all about
@@ -461,7 +461,7 @@ func (a *App) refreshSeasons(ctx context.Context, s domain.Series, old domain.Me
 	var failure error
 	for _, l := range old.More {
 		manual := l.Origin == domain.OriginManual
-		due := all && !(manual && l.Subject.ID == 0) || subjectDue(l.Subject.ID, l.Origin, l.CheckedAt, now)
+		due := all && !(manual && l.Subject.ID == 0) || subjectDue(l.Subject, l.Origin, l.CheckedAt, now)
 		if !due || failure != nil {
 			m.More = append(m.More, l)
 			continue

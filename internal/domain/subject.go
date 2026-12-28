@@ -15,7 +15,8 @@ type Subject struct {
 	Episodes int    // regular ones, 0 when unknown
 	Score    float64
 	Votes    int
-	Rank     int // 0 when unranked
+	Rank     int     // 0 when unranked
+	Counts   [10]int // votes for each score, from 1 to 10
 	Tags     []string
 	CoverURL string
 	URL      string // its page for people

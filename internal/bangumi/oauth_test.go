@@ -133,3 +133,24 @@ func TestOAuthFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectionReplies(t *testing.T) {
+	ctx := t.Context()
+	status, body := 404, ""
+	o := OAuth{Transport: oauthTransport(func(r *http.Request) (*http.Response, error) {
+		return oauthReply(status, body), nil
+	})}
+	if score, err := o.Rating(ctx, "test", "user", 5); err != nil || score != 0 {
+		t.Fatal(score, err)
+	}
+	status = 200
+	for _, body = range []string{`{}`, `{"rate":11}`, `{"rate":null}`} {
+		if _, err := o.Rating(ctx, "test", "user", 5); err == nil {
+			t.Fatal(body)
+		}
+	}
+	status, body = 400, `{"error":"invalid_grant","detail":"private"}`
+	if err := o.SetRating(ctx, "test", 5, 8, 2); domain.CodeOf(err) != domain.CodeInvalidArgument || strings.Contains(err.Error(), "private") {
+		t.Fatal(err)
+	}
+}
