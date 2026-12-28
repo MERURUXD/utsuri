@@ -28,6 +28,7 @@ const (
 )
 
 func (d *desk) seriesPage(r route) {
+	dlg := d.newEditDialog()
 	known := d.details[r.series]
 	if known == nil {
 		// The poster the page grew from already knows this much.
@@ -52,11 +53,14 @@ func (d *desk) seriesPage(r route) {
 			}
 			return func() {
 				if err != nil {
-					d.Logger.Error("read series", "error", err)
 					if domain.CodeOf(err) == domain.CodeNotFound {
-						delete(d.details, r.series)
-						d.goBack()
+						d.leaveMissingSeries(r.series)
+						return
 					}
+					d.Logger.Error("read series", "error", err)
+					return
+				}
+				if now := d.at.Peek(); now.page != pageSeries || now.series != r.series {
 					return
 				}
 				d.details[r.series] = &detail{card, eps}
@@ -94,7 +98,7 @@ func (d *desk) seriesPage(r route) {
 					ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 						ui.DynamicOn(view.Get, func(v *detail) {
 							if v != nil {
-								d.about(v)
+								d.about(v, dlg)
 							}
 						})
 						open := ui.NewSignal(false)
@@ -103,7 +107,7 @@ func (d *desk) seriesPage(r route) {
 						}, func(cols int) {
 							ui.DynamicOn(func() *detail { open.Get(); return view.Get() }, func(v *detail) {
 								if v != nil && v.eps != nil {
-									d.seasons(v, cols, open)
+									d.seasons(v, cols, open, dlg)
 								}
 							})
 						})
@@ -145,7 +149,7 @@ func (d *desk) facts(v *detail) {
 	})
 }
 
-func (d *desk) about(v *detail) {
+func (d *desk) about(v *detail, dlg *editDialog) {
 	c := v.card
 	ui.Column().Style(s.Align(s.Start), s.MinHeight(stripH/2)).Children(func() {
 		ui.Text(c.Series.Title).Role(ui.RoleHeading).Style(s.FontSize(40), s.FontWeight(s.Bold), s.TextColor(heroFill), s.LineHeight(1.2), s.MaxLines(2), s.LetterSpacing(0.5))
@@ -187,6 +191,9 @@ func (d *desk) about(v *detail) {
 						break
 					}
 				}
+				m.Separator()
+				m.Item("重命名…").OnClick(func() { dlg.openRename(c.Series) })
+				m.Item("合并到其他番剧…").Disabled(d.mergeUnavailable()).OnClick(func() { dlg.openMerge(c) })
 			})
 		})
 		if c.Playable == 0 && c.Episodes > 0 {
@@ -260,7 +267,7 @@ func seen(watched, all int) string {
 	return fmt.Sprintf("看过 %d 集", watched)
 }
 
-func (d *desk) seasons(v *detail, cols int, open *ui.Signal[bool]) {
+func (d *desk) seasons(v *detail, cols int, open *ui.Signal[bool], dlg *editDialog) {
 	var extras []domain.EpisodeView
 	var order []string
 	groups := map[string][]domain.EpisodeView{}
@@ -287,7 +294,7 @@ func (d *desk) seasons(v *detail, cols int, open *ui.Signal[bool]) {
 		if len(eps) > folded+folded/2 && !open.Peek() {
 			show = eps[:folded]
 		}
-		d.episodes(name, fmt.Sprintf("%d 集，%s", len(eps), seen(n, len(eps))), show, cols, v)
+		d.episodes(name, fmt.Sprintf("%d 集，%s", len(eps), seen(n, len(eps))), show, cols, v, dlg)
 		if len(show) < len(eps) {
 			ui.Row().Style(s.MarginTop(10)).Children(func() {
 				plainButton(fmt.Sprintf("显示后面 %d 集", len(eps)-len(show)), nil, func() { open.Set(true) })
@@ -295,11 +302,11 @@ func (d *desk) seasons(v *detail, cols int, open *ui.Signal[bool]) {
 		}
 	}
 	if len(extras) > 0 {
-		d.episodes("特别篇和片头片尾", fmt.Sprintf("%d 个", len(extras)), extras, cols, v)
+		d.episodes("特别篇和片头片尾", fmt.Sprintf("%d 个", len(extras)), extras, cols, v, dlg)
 	}
 }
 
-func (d *desk) episodes(title, note string, eps []domain.EpisodeView, cols int, v *detail) {
+func (d *desk) episodes(title, note string, eps []domain.EpisodeView, cols int, v *detail, dlg *editDialog) {
 	ui.Row().Style(s.Gap(9), s.MarginTop(30), s.MarginBottom(12), s.Align(s.End)).Children(func() {
 		ui.Text(title).Role(ui.RoleHeading).Style(h3)
 		ui.Text(note).Style(s.FontSize(13), s.TextColor(muted), s.FixedLineHeight(22))
@@ -309,14 +316,14 @@ func (d *desk) episodes(title, note string, eps []domain.EpisodeView, cols int, 
 		for c := range cols {
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4)).Children(func() {
 				for i := c * rows; i < min(len(eps), (c+1)*rows); i++ {
-					d.episode(eps[i], v)
+					d.episode(eps[i], v, dlg)
 				}
 			})
 		}
 	})
 }
 
-func (d *desk) episode(e domain.EpisodeView, v *detail) {
+func (d *desk) episode(e domain.EpisodeView, v *detail, dlg *editDialog) {
 	a := local(e)
 	id := e.Episode.ID
 	look := toneOf(v.card.Series.ID)
@@ -325,8 +332,13 @@ func (d *desk) episode(e domain.EpisodeView, v *detail) {
 		key = stillKey{a.Asset.ID, look}
 	}
 	name := episodeName(e.Episode)
-	row := ui.ButtonBase().Group().Label(name + " " + e.Episode.Title).Disabled(a == nil).OnClick(func() { d.play(app.PlayRequest{EpisodeID: id}, key) })
-	row.Style(s.Height(episodeH), s.Padding(0, 14, 0, 8), s.Gap(14), s.Radius(12), s.Justify(s.Start), fadeColors, s.Hover(s.Background(surface)), s.Disabled(s.Opacity(0.55)))
+	// Keep the row enabled when offline so its context menu can still open.
+	row := ui.ButtonBase().Group().Label(name + " " + e.Episode.Title).OnClick(func() {
+		if a != nil {
+			d.play(app.PlayRequest{EpisodeID: id}, key)
+		}
+	})
+	row.Style(s.Height(episodeH), s.Padding(0, 14, 0, 8), s.Gap(14), s.Radius(12), s.Justify(s.Start), fadeColors, s.Hover(s.Background(surface)), s.When(a == nil, s.Opacity(0.55)))
 	row.ContextMenu(func(m *ui.Menu) {
 		m.Item("从头播放").Disabled(a == nil).OnClick(func() { d.play(app.PlayRequest{EpisodeID: id, StartOver: true}, key) })
 		if e.Watch.Watched {
@@ -346,9 +358,12 @@ func (d *desk) episode(e domain.EpisodeView, v *detail) {
 				d.watched(true, ids...)
 			})
 		}
-		if a != nil {
+		if len(e.Assets) > 0 {
 			m.Separator()
-			m.Item("在访达中显示").OnClick(func() { d.Reveal(a.Path) })
+			m.Item("更正识别…").OnClick(func() { dlg.openCorrect(v, e) })
+			if a != nil {
+				m.Item("在访达中显示").OnClick(func() { d.Reveal(a.Path) })
+			}
 		}
 	}).Children(func() {
 		k := started(e)
@@ -357,9 +372,11 @@ func (d *desk) episode(e domain.EpisodeView, v *detail) {
 			if k > 0 {
 				done(k, 4, false).Style(s.Position(s.Absolute), s.Left(6), s.Right(6), s.Bottom(6))
 			}
-			ui.Row().PassThrough(true).Style(cover, center, s.Opacity(0), s.GroupHover(s.Opacity(1)), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime}})).Children(func() {
-				ui.Row().Style(center, s.Size(s.Px(30)), s.Radius(9), s.Background(white), s.TextColor(onWhite)).Children(func() { glyph(iconPlay, 15) })
-			})
+			if a != nil {
+				ui.Row().PassThrough(true).Style(cover, center, s.Opacity(0), s.GroupHover(s.Opacity(1)), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime}})).Children(func() {
+					ui.Row().Style(center, s.Size(s.Px(30)), s.Radius(9), s.Background(white), s.TextColor(onWhite)).Children(func() { glyph(iconPlay, 15) })
+				})
+			}
 		})
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Start)).Children(func() {
 			text := name

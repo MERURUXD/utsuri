@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -157,8 +156,8 @@ func (d *desk) pendingPage() {
 }
 
 func (d *desk) confirm(a domain.AssetView) {
-	title, season, number := ui.NewSignal(""), ui.NewSignal("1"), ui.NewSignal("")
-	kind := ui.NewSignal(string(domain.EpisodeRegular))
+	form := newAssignForm("", "1", "", domain.EpisodeRegular)
+	busy := ui.NewSignal(false)
 	guess := ui.NewSignal("正在识别…")
 	if a.Path != "" {
 		d.run(func(ctx context.Context) func() {
@@ -169,17 +168,17 @@ func (d *desk) confirm(a domain.AssetView) {
 					guess.Set("未识别")
 					return
 				}
-				title.Set(p.Title)
+				form.title.Set(p.Title)
 				if p.Season != nil {
-					season.Set(strconv.Itoa(*p.Season))
+					form.season.Set(strconv.Itoa(*p.Season))
 				}
 				if p.Kind != "" {
-					kind.Set(string(p.Kind))
+					form.kind.Set(string(p.Kind))
 				}
 				n := ""
 				if len(p.Episodes) > 0 {
-					number.Set(strconv.FormatFloat(p.Episodes[0], 'f', -1, 64))
-					n = "第 " + number.Peek() + " 集"
+					form.number.Set(strconv.FormatFloat(p.Episodes[0], 'f', -1, 64))
+					n = "第 " + form.number.Peek() + " 集"
 				}
 				switch {
 				case p.Title == "":
@@ -194,36 +193,27 @@ func (d *desk) confirm(a domain.AssetView) {
 	} else {
 		guess.Set(d.missingWord())
 	}
-	names := func() []string {
-		var out []string
-		for _, c := range d.shelf.Get().cards {
-			out = append(out, c.Series.Title)
-		}
-		return out
-	}
 	send := func() {
-		n, err := strconv.ParseFloat(strings.TrimSpace(number.Peek()), 64)
-		name := strings.TrimSpace(title.Peek())
-		if name == "" || err != nil || !(n >= 0 && n < 1e5) {
-			d.say("请填写番名和集数")
+		if busy.Peek() {
 			return
 		}
-		var in *int
-		if text := strings.TrimSpace(season.Peek()); text != "" {
-			v, err := strconv.Atoi(text)
-			if err != nil || v < 0 || v > 999 {
-				d.say("季只能填数字，可以留空")
-				return
-			}
-			in = &v
+		target, msg := form.validate()
+		if msg != "" {
+			d.say(msg)
+			return
 		}
-		e := domain.Episode{Number: &n, Kind: domain.EpisodeKind(kind.Peek())}
-		d.change("assign", func(ctx context.Context) error { return d.App.AssignByTitle(ctx, a.Asset.ID, name, e, in) })
-	}
-	label := func(text string, w float32, in func() ui.Element) {
-		ui.Row().Style(s.Gap(8), s.When(w == 0, s.Grow(1), s.MinWidth(200))).Children(func() {
-			ui.Text(text).Style(s.FontSize(13), s.TextColor(muted), s.NoShrink(true))
-			look(in()).Label(text).Style(s.When(w == 0, s.Grow(1), s.MinWidth(0)), s.When(w > 0, s.Width(w)))
+		busy.Set(true)
+		d.run(func(ctx context.Context) func() {
+			err := d.App.AssignByTitle(ctx, a.Asset.ID, target.title, target.episode, target.season)
+			return func() {
+				busy.Set(false)
+				if err != nil {
+					d.Logger.Error("assign", "error", err)
+					d.fail(failure(err))
+					return
+				}
+				d.reload()
+			}
 		})
 	}
 	ui.Column().Style(s.Background(surface), s.Radius(16), s.Padding(18, 20), s.Gap(14), s.Shadow(rest), settle).Children(func() {
@@ -235,11 +225,9 @@ func (d *desk) confirm(a domain.AssetView) {
 			plainButton("直接播放", iconPlay, func() { d.play(app.PlayRequest{Path: a.Path}, heroKey{}) }).Disabled(a.Path == "")
 		})
 		ui.Row().Style(s.Gap(16), s.Wrap(true)).Children(func() {
-			label("番剧", 0, func() ui.Element { return ui.Autocomplete(title, names).OnSubmit(send).Element })
-			label("季", 56, func() ui.Element { return ui.TextInput(season).OnSubmit(send).Element })
-			label("集", 64, func() ui.Element { return ui.TextInput(number).OnSubmit(send).Element })
-			ui.SelectNamed(kind, []string{string(domain.EpisodeRegular), string(domain.EpisodeMovie), string(domain.EpisodeSpecial), string(domain.EpisodeOVA), string(domain.EpisodeOpening), string(domain.EpisodeEnding), string(domain.EpisodeOther)}, kindName).Label("类型").Style(s.Height(barHeight), s.Radius(10))
-			accentButton("确认", nil, send)
+			d.assignTitleField(form, send)
+			assignDetailFields(form, send)
+			accentButton("确认", nil, send).Disabled(busy.Get)
 		})
 	})
 }
@@ -252,6 +240,8 @@ func kindName(v string) string {
 		return "特别篇"
 	case domain.EpisodeOVA:
 		return "OVA"
+	case domain.EpisodeOAD:
+		return "OAD"
 	case domain.EpisodeOpening:
 		return "无字幕片头"
 	case domain.EpisodeEnding:

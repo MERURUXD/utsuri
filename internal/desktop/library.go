@@ -21,6 +21,7 @@ type listing struct {
 }
 
 func (d *desk) library(filter domain.SeriesFilter) {
+	dlg := d.newEditDialog()
 	list := ui.NewSignal(d.listings[filter]) // shown at once, so that a cover flying back finds its place
 	turn := 0
 	type key struct {
@@ -67,7 +68,7 @@ func (d *desk) library(filter domain.SeriesFilter) {
 		switch {
 		case !st.loaded:
 		case !st.empty:
-			d.wall(list, filter)
+			d.wall(list, filter, dlg)
 		case st.searched:
 			d.noMatch(st.text, filter != domain.FilterAll)
 		case !st.roots:
@@ -94,7 +95,7 @@ func (d *desk) unfilled(filter domain.SeriesFilter) blank {
 	return blank{duo(duoCheck, 48), "全部看过", "", nil}
 }
 
-func (d *desk) wall(list *ui.Signal[*listing], filter domain.SeriesFilter) {
+func (d *desk) wall(list *ui.Signal[*listing], filter domain.SeriesFilter, dlg *editDialog) {
 	scroll := d.scroll("library/" + string(filter))
 	chosen := ui.NewSignal[domain.SeriesID](0)
 	ui.DynamicOn(func() float32 {
@@ -110,7 +111,7 @@ func (d *desk) wall(list *ui.Signal[*listing], filter domain.SeriesFilter) {
 				// The poster is the cell: nothing around it, and its shadow
 				// may leave it.
 				r.Element().Style(s.Padding(0), s.Overflow(s.Visible), s.Background(s.Hex("#00000000")))
-				d.poster(c, w, w*1.5, "library")
+				d.posterWith(c, w, w*1.5, "library", dlg)
 				ui.Show(func() bool { return r.Selected() && r.Focused() }, func() {
 					ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(-4), s.Left(-4), s.Width(w+8), s.Height(w*1.5+8), s.Radius(16), s.BorderWidth(3), s.BorderColor(accent))
 				})
@@ -146,7 +147,7 @@ func (d *desk) offlineNote() string {
 	return fmt.Sprintf("“%s”未连接，%d 部番剧无法播放", filepath.Base(off[0].Path), n)
 }
 
-func (d *desk) seriesMenu(c domain.SeriesCard) func(m *ui.Menu) {
+func (d *desk) seriesMenu(c domain.SeriesCard, dlg *editDialog) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
 		m.Item("打开番剧页").OnClick(func() { d.openSeries(c.Series.ID, "") })
 		label := "收藏"
@@ -157,6 +158,9 @@ func (d *desk) seriesMenu(c domain.SeriesCard) func(m *ui.Menu) {
 		m.Separator()
 		m.Item("全部标记为看过").OnClick(func() { d.watchAll(c.Series.ID, true) })
 		m.Item("全部标记为未看").OnClick(func() { d.watchAll(c.Series.ID, false) })
+		m.Separator()
+		m.Item("重命名…").OnClick(func() { dlg.openRename(c.Series) })
+		m.Item("合并到其他番剧…").Disabled(d.mergeUnavailable()).OnClick(func() { dlg.openMerge(c) })
 	}
 }
 
@@ -211,12 +215,16 @@ func status(c domain.SeriesCard) string {
 }
 
 func (d *desk) poster(c domain.SeriesCard, w, h float32, shelf string) {
+	d.posterWith(c, w, h, shelf, d.newEditDialog())
+}
+
+func (d *desk) posterWith(c domain.SeriesCard, w, h float32, shelf string, dlg *editDialog) {
 	v := c.Series
 	key := coverKey{v.ID, shelf}
 	missing := c.Playable == 0 && c.Episodes > 0
 	card := ui.ButtonBase().Group().Label(v.Title + "，" + status(c)).OnClick(func() { d.openSeries(v.ID, shelf) })
 	card.Style(s.Width(w), s.Height(h), s.Radius(12), s.Overflow(s.Clip), s.NoShrink(true), s.Shadow(rest), raise, s.Hover(s.Shadow(lift), s.Y(-3)), s.Pressed(s.Y(-1)))
-	card.ContextMenu(d.seriesMenu(c)).Children(func() {
+	card.ContextMenu(d.seriesMenu(c, dlg)).Children(func() {
 		d.art(toneOf(v.ID), v.CoverPath, w, h).Style(cover, s.Radius(12), carry(key, true))
 		text, sub, pictured := ink, muted, v.CoverPath != ""
 		if pictured {
