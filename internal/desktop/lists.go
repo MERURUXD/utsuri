@@ -47,7 +47,8 @@ func (d *desk) pendingPage() {
 }
 
 func (d *desk) confirm(a domain.AssetView) {
-	form := newAssignForm("", "1", "", domain.EpisodeRegular)
+	initial := struct{ title, season, number, kind string }{season: "1", kind: string(domain.EpisodeRegular)}
+	form := newAssignForm(initial.title, initial.season, initial.number, domain.EpisodeKind(initial.kind))
 	busy := ui.NewSignal(false)
 	guess := ui.NewSignal("正在识别…")
 	if a.Path != "" {
@@ -59,17 +60,22 @@ func (d *desk) confirm(a domain.AssetView) {
 					guess.Set("未识别")
 					return
 				}
-				form.title.Set(p.Title)
+				// Reading can take longer than typing: what the user changed stays.
+				fill := func(field *ui.Signal[string], was, v string) {
+					if v != "" && field.Peek() == was {
+						field.Set(v)
+					}
+				}
+				fill(form.title, initial.title, p.Title)
 				if p.Season != nil {
-					form.season.Set(strconv.Itoa(*p.Season))
+					fill(form.season, initial.season, strconv.Itoa(*p.Season))
 				}
-				if p.Kind != "" {
-					form.kind.Set(string(p.Kind))
-				}
+				fill(form.kind, initial.kind, string(p.Kind))
 				n := ""
 				if len(p.Episodes) > 0 {
-					form.number.Set(strconv.FormatFloat(p.Episodes[0], 'f', -1, 64))
-					n = "第 " + form.number.Peek() + " 集"
+					v := strconv.FormatFloat(p.Episodes[0], 'f', -1, 64)
+					fill(form.number, initial.number, v)
+					n = "第 " + v + " 集"
 				}
 				switch {
 				case p.Title == "":

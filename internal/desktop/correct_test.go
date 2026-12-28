@@ -641,3 +641,48 @@ func TestPendingPageUsesSharedForm(t *testing.T) {
 		t.Fatalf("expected 1 episode, got %+v", s)
 	}
 }
+
+type gatedProber struct {
+	fakeProber
+	release chan struct{}
+}
+
+func (p gatedProber) Probe(ctx context.Context, path string) (domain.MediaInfo, error) {
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return domain.MediaInfo{}, ctx.Err()
+	}
+	return p.fakeProber.Probe(ctx, path)
+}
+
+// Reading a file can take longer than typing: what was typed stays, and the
+// rest is still filled in.
+func TestPendingGuessKeepsWhatWasTyped(t *testing.T) {
+	for _, typed := range []struct{ field, text, title, number string }{
+		{"番剧", "手动番剧", "手动番剧", ""},
+		{"集", "7", "mystery", "7"},
+	} {
+		t.Run(typed.field, func(t *testing.T) {
+			p := gatedProber{release: make(chan struct{})}
+			r := newRigWith(t, func(deps *app.Deps, media string) {
+				deps.Prober = p
+				if err := os.WriteFile(filepath.Join(media, "mystery.mkv"), []byte(strings.Repeat("p", 120)), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}, "海雾与口琴")
+			r.press("追番")
+			r.see("1 个文件待确认")
+			r.press("1 个文件待确认")
+			r.see("正在识别…")
+			clearAndType(r, typed.field, typed.text)
+			close(p.release)
+			r.see("可能是“mystery”，未识别集数")
+			for field, want := range map[string]string{"番剧": typed.title, "集": typed.number} {
+				if v, ok := r.AccessNamed(field); !ok || v.Value != want {
+					t.Errorf("%s holds %q, want %q", field, v.Value, want)
+				}
+			}
+		})
+	}
+}
