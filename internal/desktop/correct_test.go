@@ -227,6 +227,7 @@ func TestMergeSeriesWithTrailAndHistory(t *testing.T) {
 	r.rest()
 	r.press("铁皮花园，未看")
 	r.see("第 3 集")
+	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.rest()
 
 	// Open merge from series page's 更多 menu.
@@ -624,6 +625,7 @@ func TestPendingPageUsesSharedForm(t *testing.T) {
 	r.see("1 个文件待确认")
 	r.press("1 个文件待确认")
 	r.see("mystery.mkv")
+	r.see("可能是“mystery”，未识别集数") // it fills the form when it comes
 
 	// Empty submission validates and shows feedback.
 	r.press("确认")
