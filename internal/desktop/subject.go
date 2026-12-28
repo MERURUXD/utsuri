@@ -175,7 +175,10 @@ func (d *desk) subjectPage(e schedule.Entry) {
 								parts = append(parts, plural(sub.Episodes, "集"))
 							}
 							ui.Text(strings.Join(parts, "　")).Style(s.FontSize(15), s.TextColor(soft), s.MarginTop(10))
-							ui.Row().Style(s.MarginTop(16)).Children(func() {
+							ui.Row().Style(s.MarginTop(16), s.Gap(8)).Children(func() {
+								if d.App.DownloadsAvailable() && sub.ID > 0 {
+									plainButton("下载", iconDownload, func() { d.showReleases(sub) })
+								}
 								plainButton("在 Bangumi 查看", nil, func() { d.visitSubject(sub.URL) }).Disabled(!ui.SafeToOpen(sub.URL))
 							})
 							ui.Show(failed.Get, func() {

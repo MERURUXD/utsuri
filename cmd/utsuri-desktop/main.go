@@ -22,11 +22,13 @@ import (
 	"utsuri/internal/bangumi"
 	"utsuri/internal/danmaku"
 	"utsuri/internal/desktop"
+	"utsuri/internal/download"
 	"utsuri/internal/library"
 	"utsuri/internal/parser"
 	"utsuri/internal/playback"
 	"utsuri/internal/playback/mpv"
 	"utsuri/internal/probe"
+	"utsuri/internal/release"
 	"utsuri/internal/schedule"
 	"utsuri/internal/settings"
 	"utsuri/internal/store/sqlite"
@@ -92,6 +94,13 @@ func run() error {
 	if id, secret := dandanplayKeys(); id != "" && secret != "" {
 		deps.Danmaku = &danmaku.Client{AppID: id, Secret: secret, Dir: filepath.Join(*data, "danmaku")}
 	}
+	downloads, err := download.New(download.Options{Store: db, Dir: filepath.Join(*data, "downloads"), Logger: log})
+	if err != nil {
+		return err
+	}
+	defer downloads.Close()
+	deps.Downloads = downloads
+	deps.Releases = &release.Client{Dir: *data}
 
 	w := &windows{log: log}
 	w.desk = desktop.New(desktop.Host{
@@ -108,7 +117,10 @@ func run() error {
 	mygo.App.OnWindowAllClosed(mygo.App.Quit)
 	// The last position is saved here: when the system logs out, the process
 	// may end as soon as this returns.
-	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { w.desk.Close() })
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		w.desk.Close()
+		downloads.Close()
+	})
 	err = mygo.App.Run()
 	w.desk.Close()
 	return err

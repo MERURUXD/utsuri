@@ -85,6 +85,7 @@ type shelf struct {
 	history  []domain.HistoryItem
 	roots    []domain.LibraryRoot
 	totals   map[domain.RootID]rootTotal
+	paths    map[string]domain.SeriesID
 	revision int
 }
 
@@ -116,6 +117,7 @@ type desk struct {
 	account     *ui.Signal[accountView]
 	expireLogin func()
 	metadata    metadataSync
+	downloads   downloadView
 
 	prefs  *ui.Signal[settings.Settings]
 	shades *ui.Signal[shades] // the accent on show
@@ -155,6 +157,7 @@ func New(h Host) *Desk {
 		scrolls: map[string]*ui.ScrollState{}, listings: map[domain.SeriesFilter]*listing{}, details: map[domain.SeriesID]*detail{},
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
+	d.downloads.list = ui.NewSignal(&downloadList{})
 	d.gallery = newGallery(d.run)
 	return &Desk{d}
 }
@@ -165,6 +168,9 @@ func New(h Host) *Desk {
 func (d *Desk) Close() {
 	p := d.player.Peek()
 	d.cancel()
+	if stop := d.downloads.stop; stop != nil {
+		d.downloads.once.Do(stop)
+	}
 	if p != nil {
 		p.shut()
 	}
@@ -254,6 +260,9 @@ func (d *desk) reload() {
 
 func (d *desk) read(ctx context.Context) (*shelf, error) {
 	v := &shelf{counts: map[domain.SeriesFilter]int{}, totals: map[domain.RootID]rootTotal{}}
+	if d.App.DownloadsAvailable() {
+		v.paths = make(map[string]domain.SeriesID)
+	}
 	var err error
 	if v.cards, err = d.App.Series(ctx, domain.SeriesQuery{Sort: domain.SortRecentWatch}); err != nil {
 		return nil, err
@@ -304,6 +313,9 @@ func (d *desk) read(ctx context.Context) (*shelf, error) {
 		seen := map[domain.RootID]bool{}
 		for _, ep := range eps {
 			for _, a := range ep.Assets {
+				if v.paths != nil && a.Path != "" {
+					v.paths[a.Path] = card.Series.ID
+				}
 				if !counted[a.Asset.ID] {
 					counted[a.Asset.ID] = true
 					add(a, seen)
@@ -423,19 +435,7 @@ func (d *desk) scanRoots(roots []domain.LibraryRoot) {
 		var problems int
 		var failed error
 		for _, root := range roots {
-			var last time.Time
-			d.c.Post(func() { d.scan.Set(&scanning{root: root}) })
-			r, err := d.App.Scan(ctx, root.ID, func(p library.Progress) {
-				// Only what a person can follow reaches the window.
-				if now := time.Now(); now.Sub(last) > 80*time.Millisecond {
-					last = now
-					d.c.Post(func() {
-						if d.scan.Peek() != nil {
-							d.scan.Set(&scanning{root, p.Processed, p.Discovered, p.Path})
-						}
-					})
-				}
-			})
+			r, err := d.scanRoot(ctx, root)
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -459,6 +459,23 @@ func (d *desk) scanRoots(roots []domain.LibraryRoot) {
 			case problems > 0:
 				d.fail("扫描完成，部分文件无法读取时长")
 			}
+		}
+	})
+}
+
+// The caller holds scans until any follow-up library change is complete.
+func (d *desk) scanRoot(ctx context.Context, root domain.LibraryRoot) (library.Report, error) {
+	var last time.Time
+	d.c.Post(func() { d.scan.Set(&scanning{root: root}) })
+	return d.App.Scan(ctx, root.ID, func(p library.Progress) {
+		// Only what a person can follow reaches the window.
+		if now := time.Now(); now.Sub(last) > 80*time.Millisecond {
+			last = now
+			d.c.Post(func() {
+				if d.scan.Peek() != nil {
+					d.scan.Set(&scanning{root, p.Processed, p.Discovered, p.Path})
+				}
+			})
 		}
 	})
 }

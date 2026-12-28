@@ -136,6 +136,19 @@ type editDialog struct {
 }
 
 func (d *desk) newEditDialog() *editDialog {
+	return d.dialog(func(m *editDialog, panel ui.Element) {
+		switch {
+		case m.rename != nil:
+			d.renameBody(panel, m, *m.rename)
+		case m.merge != nil:
+			d.mergeBody(panel, m, *m.merge)
+		case m.correct != nil:
+			d.correctBody(panel, m, *m.correct)
+		}
+	})
+}
+
+func (d *desk) dialog(body func(*editDialog, ui.Element)) *editDialog {
 	m := &editDialog{open: ui.NewSignal(false), busy: ui.NewSignal(false)}
 	// Keep the dialog open while a write is in flight.
 	ui.Watch(m.open.Get, func(on, _ bool) {
@@ -152,14 +165,7 @@ func (d *desk) newEditDialog() *editDialog {
 			ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: menuTime, Ease: arrive}, ExitDuration: exitTime, ExitEase: ui.EaseIn}),
 			s.Enter(s.Opacity(0), s.Scale(0.96)), s.Exit(s.Opacity(0), s.Scale(0.98)),
 		)
-		switch {
-		case m.rename != nil:
-			d.renameBody(panel, m, *m.rename)
-		case m.merge != nil:
-			d.mergeBody(panel, m, *m.merge)
-		case m.correct != nil:
-			d.correctBody(panel, m, *m.correct)
-		}
+		body(m, panel)
 	})
 	return m
 }

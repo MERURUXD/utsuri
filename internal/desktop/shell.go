@@ -90,6 +90,9 @@ func (d *Desk) View() {
 				ui.Show(d.drop.Get, d.dropHint)
 			})
 		})
+		if d.App.DownloadsAvailable() {
+			d.watchDownloads()
+		}
 		d.toasts()
 		ui.DynamicOn(d.player.Get, func(p *player) {
 			if p != nil {
@@ -230,6 +233,14 @@ func (d *desk) sidebar() {
 					return ink
 				}))
 				ui.Text(label).Style(s.Grow(1), cut, s.TextAlign(s.Start), s.FontSize(14), s.FontWeight(s.Medium), s.Opacity(words))
+				if icon == iconDownload && d.App.DownloadsAvailable() {
+					ui.Text(func() string {
+						if n := d.downloads.list.Get().active; n > 0 {
+							return strconv.Itoa(n)
+						}
+						return ""
+					}).Style(small, s.FontFeatures("tnum"), s.Opacity(words))
+				}
 			})
 		})
 	}

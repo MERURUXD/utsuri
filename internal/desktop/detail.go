@@ -205,6 +205,18 @@ func (d *desk) about(v *detail, dlg *editDialog, choose func()) {
 				tip, icon = "全部标记为未看", iconChecked
 			}
 			iconButton(tip, icon, 44, func() { d.watchAll(c.Series.ID, !all) })
+			if sub := v.meta.Subject; sub.ID > 0 && d.App.DownloadsAvailable() {
+				if sub.Title == "" {
+					sub.Title = c.Series.Title
+				}
+				if sub.Original == "" {
+					sub.Original = c.Series.OriginalTitle
+				}
+				if len(sub.Aliases) == 0 {
+					sub.Aliases = c.Series.Aliases
+				}
+				iconButton("下载", iconDownload, 44, func() { d.showReleases(sub) })
+			}
 			iconButton("更多", iconMore, 44, nil).PopoverMenuButton(func(m *ui.Menu) {
 				m.Item("从第 1 集重看").Disabled(c.Playable == 0).OnClick(func() { d.playFirst(v) })
 				for _, e := range v.eps {

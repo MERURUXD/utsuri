@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"path/filepath"
 	"strconv"
 
 	s "github.com/egoist/mygo/style"
@@ -120,12 +121,16 @@ func (d *desk) pick(label, now string, options []string, name func(string) strin
 
 // link is a row that leads to a page of the main window.
 func (d *desk) link(label string, value func() string, do func()) func() {
+	return settingLink(label, value, func() { d.browse(func() { do(); d.ShowMain() }) })
+}
+
+func settingLink(label string, value func() string, do func()) func() {
 	return func() {
-		ui.ButtonBase().Label(label).OnClick(func() { d.browse(func() { do(); d.ShowMain() }) }).Style(
+		ui.ButtonBase().Label(label).OnClick(do).Style(
 			s.Width(s.Fill), s.MinHeight(46), s.Padding(6, 14), s.Gap(8), s.Radius(13), s.Justify(s.Start), fadeColors, s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown)),
 		).Children(func() {
 			ui.Text(label).Style(s.Grow(1), s.TextAlign(s.Start), s.FontWeight(s.Medium))
-			ui.Text(value).Style(s.TextColor(muted))
+			ui.Text(value).Style(s.TextColor(muted), cut, s.MaxWidth(240)).TooltipTruncated()
 			glyph(iconChevronRight, 14).Style(s.TextColor(muted))
 		})
 	}
@@ -202,6 +207,34 @@ func (d *desk) general(*ui.Context) {
 			return ""
 		}, func() { d.open(route{page: pageFolders}) }),
 		d.flag("启动时自动扫描", "", func(v *settings.Settings) *bool { return &v.ScanOnLaunch }))
+	if d.App.DownloadsAvailable() {
+		group("下载",
+			settingLink("下载位置", func() string {
+				path := d.prefs.Get().DownloadFolder
+				if path == "" {
+					return "未选择"
+				}
+				return filepath.Base(path)
+			}, func() {
+				d.downloadFolder(true, func(_ string, err error) {
+					if err != nil {
+						d.fail(failure(err))
+					}
+				})
+			}),
+			d.pick("上传限速", strconv.Itoa(d.prefs.Peek().DownloadUpload), numbers(128, 512, 1024, 5120, 0), func(value string) string {
+				switch value {
+				case "0":
+					return "不限"
+				case "1024":
+					return "1 MB/s"
+				case "5120":
+					return "5 MB/s"
+				}
+				return value + " KB/s"
+			}, func(p *settings.Settings, value string) { p.DownloadUpload, _ = strconv.Atoi(value) }),
+			d.flag("完成后继续做种", "下载时也会上传", func(p *settings.Settings) *bool { return &p.DownloadSeed }))
+	}
 	if d.App.AccountAvailable() {
 		d.accountGroup()
 	}

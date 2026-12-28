@@ -45,6 +45,11 @@ type rig struct {
 // newRig opens the main window on a library of names with three episodes each.
 func newRig(t *testing.T, names ...string) *rig {
 	t.Helper()
+	return newRigWith(t, nil, names...)
+}
+
+func newRigWith(t *testing.T, configure func(*app.Deps, string), names ...string) *rig {
+	t.Helper()
 	ctx, dir := t.Context(), t.TempDir()
 	media := filepath.Join(dir, "media")
 	n := 0
@@ -72,7 +77,7 @@ func newRig(t *testing.T, names ...string) *rig {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r := &rig{T: t, mocks: make(chan *playback.Mock, 4), prefs: prefs, dir: dir}
-	r.app = app.New(app.Deps{
+	deps := app.Deps{
 		Catalog: db, Store: db, Prober: fakeProber{}, Logger: log,
 		Scanner: &library.Scanner{Store: db, Parse: parser.ParseFolder, Prober: fakeProber{}},
 		Engine: func() (playback.Backend, error) {
@@ -81,7 +86,11 @@ func newRig(t *testing.T, names ...string) *rig {
 			r.mocks <- m
 			return m, nil
 		},
-	})
+	}
+	if configure != nil {
+		configure(&deps, media)
+	}
+	r.app = app.New(deps)
 	if len(names) > 0 {
 		root, err := r.app.AddRoot(ctx, media)
 		if err != nil {
