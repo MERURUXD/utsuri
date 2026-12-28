@@ -59,7 +59,7 @@ type cli struct {
 	speed, volume                        float64
 	upscale, block                       string
 	merge, shift                         time.Duration
-	refresh                              bool
+	refresh, bilibili                    bool
 	dandanID, dandanSecret               string
 	req                                  app.PlayRequest
 	cmd                                  string
@@ -97,6 +97,7 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 	f.DurationVar(&c.merge, "merge", 0, "")
 	f.DurationVar(&c.shift, "shift", 0, "")
 	f.BoolVar(&c.refresh, "refresh", false, "")
+	f.BoolVar(&c.bilibili, "bilibili", false, "")
 	c.dandanID, c.dandanSecret = env("UTSURI_DANDANPLAY_ID"), env("UTSURI_DANDANPLAY_SECRET")
 	f.Float64Var(&c.volume, "volume", 100, "")
 	f.DurationVar(&c.req.From, "from", 0, "")
@@ -162,16 +163,16 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 		count = 1
 	case "danmaku show":
 		count = 1
-		allowed = "refresh block merge"
+		allowed = "refresh block merge bilibili"
 		if c.merge < 0 {
 			return false
 		}
 	case "danmaku search":
 		count = 1
-		allowed = "episode"
+		allowed = "episode bilibili"
 	case "danmaku link":
 		count = 2
-		allowed = "shift"
+		allowed = "shift bilibili"
 	case "danmaku unlink":
 		count = 1
 	case "library pending", "roots list", "doctor", "version":
@@ -319,11 +320,15 @@ func (c *cli) execute(ctx context.Context) error {
 		}
 		return mpv.Open(opts)
 	}
+	answers := ""
+	if dir, err := os.UserCacheDir(); err == nil {
+		answers = filepath.Join(dir, "utsuri", "danmaku")
+	}
 	if c.dandanID != "" && c.dandanSecret != "" {
-		d.Danmaku = &danmaku.Client{AppID: c.dandanID, Secret: c.dandanSecret}
-		if dir, err := os.UserCacheDir(); err == nil {
-			d.Danmaku.Dir = filepath.Join(dir, "utsuri", "danmaku")
-		}
+		d.Danmaku = &danmaku.Client{AppID: c.dandanID, Secret: c.dandanSecret, Dir: answers}
+	}
+	if c.bilibili {
+		d.Bilibili = &danmaku.Bilibili{Dir: answers}
 	}
 	c.app = app.New(d)
 	if strings.HasPrefix(c.cmd, "danmaku ") {

@@ -30,8 +30,10 @@ Danmaku
       --block "a,b"   --merge 5s (join identical comments)   --refresh
   danmaku search <title> [--episode N]
   danmaku link <file> <id> [--shift 1.5s] | danmaku unlink <file>
-                                     online use needs UTSURI_DANDANPLAY_ID and _SECRET;
-                                     it sends the file name, size, length and a partial hash
+      --bilibili                     for all three: ask Bilibili for shows it streams in
+                                     mainland China; sends nothing about your files
+                                     dandanplay needs UTSURI_DANDANPLAY_ID and _SECRET;
+                                     it gets the file name, size, length and a partial hash
 
 Records
   history [--clear]
@@ -74,8 +76,9 @@ const usageZH = `用法：utsuri <命令> [选项]
       --block "词1,词2" 屏蔽   --merge 5s 合并相同弹幕   --refresh 重新获取
   danmaku search <标题> [--episode N]
   danmaku link <文件> <编号> [--shift 1.5s] | danmaku unlink <文件>
-                                     在线功能需设置 UTSURI_DANDANPLAY_ID 和 _SECRET，
-                                     会向弹弹play发送文件名、大小、时长和部分内容的哈希
+      --bilibili                     以上三个命令可用：向 B 站查询大陆版番剧，不发送文件信息
+                                     弹弹play 需设置 UTSURI_DANDANPLAY_ID 和 _SECRET，
+                                     会向它发送文件名、大小、时长和部分内容的哈希
 
 记录
   history [--clear]

@@ -8,17 +8,22 @@ import (
 
 	"utsuri/internal/app"
 	"utsuri/internal/danmaku"
+	"utsuri/internal/domain"
 )
 
 func (c *cli) danmaku(ctx context.Context) error {
-	online := c.dandanID != "" && c.dandanSecret != ""
+	online := c.bilibili || c.dandanID != "" && c.dandanSecret != ""
+	service := domain.Dandanplay
+	if c.bilibili {
+		service = domain.Bilibili
+	}
 	switch c.cmd {
 	case "danmaku link":
 		id := number(c.args[1])
 		if id <= 0 {
 			return invalid()
 		}
-		return c.app.LinkDanmaku(ctx, c.args[0], danmaku.Episode{ID: id, Shift: c.shift})
+		return c.app.LinkDanmaku(ctx, c.args[0], danmaku.Episode{Service: service, ID: id, Shift: c.shift})
 	case "danmaku unlink":
 		return c.app.UnlinkDanmaku(ctx, c.args[0])
 	case "danmaku search":
@@ -51,7 +56,7 @@ func (c *cli) danmaku(ctx context.Context) error {
 	default:
 		source := v.Path
 		if v.Source == app.DanmakuOnline {
-			source = fmt.Sprintf("dandanplay %d %s", v.Link.EpisodeID, v.Link.Title)
+			source = fmt.Sprintf("%s %d %s", v.Link.Service, v.Link.EpisodeID, v.Link.Title)
 		}
 		rows = [][]string{{c.msg("source"), source}, {c.msg("danmaku"), fmt.Sprintf("%d / %d", len(v.Comments), v.Total)}}
 		for _, x := range v.Comments[:min(10, len(v.Comments))] {
@@ -66,9 +71,9 @@ func (c *cli) danmaku(ctx context.Context) error {
 }
 
 func (c *cli) choices(list []danmaku.Episode) [][]string {
-	rows := [][]string{{"ID", c.msg("title"), c.msg("episodes")}}
+	rows := [][]string{{"ID", c.msg("title"), c.msg("episodes"), c.msg("source")}}
 	for _, e := range list {
-		rows = append(rows, []string{fmt.Sprint(e.ID), e.Anime, e.Title})
+		rows = append(rows, []string{fmt.Sprint(e.ID), e.Anime, e.Title, string(e.Service)})
 	}
 	return rows
 }
