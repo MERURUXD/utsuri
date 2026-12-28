@@ -7,7 +7,7 @@ Judge behavior by the current source, tests and running app. Change only the fil
 ## Read by task
 
 - **Interface**: [design/foundations.md](design/foundations.md), before changing looks, motion or wording. Code and tests are in `internal/desktop`; windows and menus are in `cmd/utsuri-desktop`.
-- **Core**: `internal/app` holds the use cases. Below it, `library` scans, `playback` runs a session, `watch` decides what counts as watched, `subtitle` finds subtitle files. Interfaces are declared by the package that uses them; `store/sqlite` and `playback/mpv` implement them.
+- **Core**: `internal/app` holds the use cases. Below it, `library` scans, `playback` runs a session, `watch` decides what counts as watched, `subtitle` finds subtitle files, `danmaku` finds and filters timed comments. Interfaces are declared by the package that uses them; `store/sqlite` and `playback/mpv` implement them.
 - **Licenses and copied source**: [NOTICE](NOTICE).
 
 `docs/` is ignored by Git and holds local decisions, plans and reports. Never force it in, and never refer to it from tracked files. A rule others must follow belongs here, in `design/`, in a test or in a code comment.

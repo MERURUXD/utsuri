@@ -4,6 +4,9 @@ package mpv
 
 import (
 	"context"
+	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,5 +67,39 @@ func TestSurfaceLifecycle(t *testing.T) {
 		must(t, b.Open(context.Background(), playback.OpenRequest{Generation: 1, Path: path}))
 		waitFrames(t, b.Surface(), 2)
 		must(t, b.Close())
+	}
+}
+
+// The surface draws with its own context, so the shaders have to build there
+// too, and go away with the engine.
+func TestSurfaceUpscales(t *testing.T) {
+	path, _ := clip(t)
+	var mu sync.Mutex
+	var logs []string
+	b, err := Open(Options{Video: VideoSurface, Audio: AudioNull, LogFunc: func(text string) {
+		mu.Lock()
+		defer mu.Unlock()
+		logs = append(logs, text)
+	}})
+	must(t, err)
+	defer b.Close()
+	s := b.Surface()
+	s.Resize(1920, 1440)
+	must(t, b.Open(t.Context(), playback.OpenRequest{Generation: 1, Path: path}))
+	for _, v := range []playback.Upscale{playback.UpscaleLight, playback.UpscaleStandard, playback.UpscaleRestore, playback.UpscaleOff} {
+		must(t, b.SetUpscale(t.Context(), v))
+		waitFrames(t, s, s.Frames()+3)
+	}
+	dir := b.shaders
+	must(t, b.Close())
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("shader files left behind", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, l := range logs {
+		if strings.Contains(l, "shader") || strings.Contains(l, "libplacebo") {
+			t.Error(l)
+		}
 	}
 }

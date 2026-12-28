@@ -55,6 +55,7 @@ type session struct {
 	life, itemCtx context.Context
 	cancel        context.CancelFunc
 	queue         []job
+	load          load
 }
 
 // New takes ownership of backend. Transport commands acknowledge acceptance;
@@ -64,7 +65,7 @@ func New(backend Backend, opts Options) *Player {
 		opts.OpenTimeout = 30 * time.Second
 	}
 	p := &Player{requests: make(chan func(*session)), quit: make(chan struct{}), done: make(chan struct{}), caps: backend.Capabilities()}
-	s := &session{Snapshot: Snapshot{State: StateIdle, Index: -1, Volume: 100, Speed: 1}, backend: backend, opts: opts, subs: make(map[*subscription]bool)}
+	s := &session{Snapshot: Snapshot{State: StateIdle, Index: -1, Volume: 100, Speed: 1, Upscale: UpscaleOff, UpscaleActive: UpscaleOff}, backend: backend, opts: opts, subs: make(map[*subscription]bool)}
 	go p.loop(s)
 	return p
 }
@@ -102,6 +103,10 @@ func (p *Player) loop(s *session) {
 		if s.timer != nil {
 			timeout = s.timer.C
 		}
+		var sample <-chan time.Time
+		if s.load.timer != nil {
+			sample = s.load.timer.C
+		}
 		select {
 		case <-p.quit:
 			cancel()
@@ -131,6 +136,8 @@ func (p *Player) loop(s *session) {
 			} else {
 				s.event(e)
 			}
+		case <-sample:
+			s.sample()
 		case <-timeout:
 			s.end(OutcomeError, domain.E(domain.CodeTimeout, "open", nil))
 			s.stop()
@@ -264,6 +271,9 @@ func (s *session) open(index int) error {
 		Volume:     s.Volume,
 		Muted:      s.Muted,
 		Speed:      s.Speed,
+
+		Upscale:       s.Upscale,
+		UpscaleActive: s.UpscaleActive,
 	}
 	s.itemCtx, s.cancel = context.WithCancel(s.life)
 	s.timer = time.NewTimer(s.opts.OpenTimeout)
@@ -271,6 +281,10 @@ func (s *session) open(index int) error {
 	s.tracks, s.unsent = false, false
 	s.lastPosition = time.Time{}
 	s.emit(UpdateState)
+	if s.UpscaleActive != UpscaleOff {
+		// Before the file, or its first frames would wait for the compiler.
+		s.applyUpscale()
+	}
 	req := OpenRequest{Generation: s.Generation, Path: item.Path, Start: item.Start}
 	s.enqueue(func(ctx context.Context) error { return s.backend.Open(ctx, req) }, func(err error) {
 		s.end(OutcomeError, err)
@@ -314,6 +328,7 @@ func (s *session) end(out Outcome, err error) {
 		return
 	}
 	s.flush()
+	s.load.stop()
 	s.cancel()
 	if s.timer != nil {
 		s.timer.Stop()
@@ -419,6 +434,7 @@ func (s *session) event(e Event) {
 		// it anyway, or watching up to here would count as reaching the new place.
 		if s.loaded() && !s.Seeking {
 			s.unsent = false
+			s.load.reset()
 			s.emit(UpdateSeeked)
 		}
 	case EventSeeked:
@@ -450,11 +466,13 @@ func (s *session) flush() {
 
 func (s *session) setPauseState(v bool) {
 	s.flush()
+	s.load.reset()
 	s.paused = v
 	s.State = StatePlaying
 	if v {
 		s.State = StatePaused
 	}
+	s.watchLoad()
 	s.emit(UpdateState)
 }
 
@@ -517,6 +535,7 @@ func (p *Player) seek(ctx context.Context, v time.Duration, relative bool, mode 
 		s.mode = mode
 		if !s.Seeking {
 			s.Seeking = true
+			s.load.reset()
 			s.emit(UpdateSeekStarted)
 			if s.loaded() {
 				s.seek()
@@ -565,6 +584,7 @@ func (p *Player) SetSpeed(ctx context.Context, v float64) error {
 			return badArg()
 		}
 		s.Speed = v
+		s.load.reset()
 		s.emit(UpdateSettings)
 		if s.loaded() {
 			s.enqueue(func(ctx context.Context) error { return s.backend.SetSpeed(ctx, v) }, s.warn)

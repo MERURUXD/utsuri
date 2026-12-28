@@ -150,8 +150,8 @@ func TestOpen(t *testing.T) {
 	check(t, s.Close())
 	s = openDB(t, path)
 	check(t, s.db.QueryRow("PRAGMA user_version").Scan(&v))
-	if v != 1 {
-		t.Fatal(v)
+	if all, err := migrations.ReadDir("migrations"); err != nil || v != len(all) {
+		t.Fatal(v, err)
 	}
 	_, err = s.db.Exec("PRAGMA user_version=999")
 	check(t, err)
@@ -233,5 +233,43 @@ func TestMigrationRollback(t *testing.T) {
 	check(t, db.QueryRow("PRAGMA user_version").Scan(&n))
 	if n != 0 {
 		t.Fatal(n)
+	}
+}
+
+func TestUpgradeKeepsData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v1.db")
+	db, err := sql.Open("sqlite", path)
+	check(t, err)
+	script, err := migrations.ReadFile("migrations/0001_init.sql")
+	check(t, err)
+	_, err = db.Exec(string(script) + `; INSERT INTO assets(id,size,hash,original_name,created_at) VALUES(7,1,'h','a.mkv',0);
+		INSERT INTO asset_prefs(asset_id,audio_lang) VALUES(7,'ja'); PRAGMA user_version=1`)
+	check(t, err)
+	check(t, db.Close())
+	s := openDB(t, path)
+	ctx := t.Context()
+	prefs, err := s.Prefs(ctx, 7)
+	check(t, err)
+	if prefs.AudioLang != "ja" {
+		t.Fatal(prefs)
+	}
+	if l, err := s.DanmakuLink(ctx, 7); err != nil || l != (domain.DanmakuLink{}) {
+		t.Fatal(l, err)
+	}
+	want := domain.DanmakuLink{AssetID: 7, EpisodeID: 1 << 40, Title: "番 1", Shift: -1500 * time.Millisecond, Origin: domain.OriginManual}
+	check(t, s.SaveDanmakuLink(ctx, want))
+	auto := want
+	auto.EpisodeID, auto.Origin = 1, domain.OriginAuto
+	check(t, s.SaveDanmakuLink(ctx, auto))
+	if l, err := s.DanmakuLink(ctx, 7); err != nil || l != want {
+		t.Fatal(l, err)
+	}
+	check(t, s.DeleteDanmakuLink(ctx, 7))
+	check(t, s.SaveDanmakuLink(ctx, auto))
+	if l, err := s.DanmakuLink(ctx, 7); err != nil || l != auto {
+		t.Fatal(l, err)
+	}
+	if s.SaveDanmakuLink(ctx, domain.DanmakuLink{AssetID: 99, EpisodeID: 1}) == nil {
+		t.Fatal("linked a missing asset")
 	}
 }

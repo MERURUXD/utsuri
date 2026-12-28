@@ -92,6 +92,8 @@ type Backend interface {
 	SelectTrack(ctx context.Context, kind TrackKind, id TrackID) error
 	AddSubtitle(ctx context.Context, path, title, language string, selected bool) error
 	SetSubtitleDelay(ctx context.Context, delay time.Duration) error
+	// SetUpscale outlives the current file. Engines without shaders accept only UpscaleOff.
+	SetUpscale(ctx context.Context, tier Upscale) error
 	Stats(ctx context.Context) (Stats, error)
 	Capabilities() Capabilities
 	Events() <-chan Event

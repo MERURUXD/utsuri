@@ -187,3 +187,14 @@ type SubtitleTrack struct {
 	Format   string // ass, srt, vtt
 	Title    string
 }
+
+// DanmakuLink ties an asset to a comment library of the danmaku service. It
+// belongs to the asset because versions differ in length. A manual link is
+// never replaced by an automatic one.
+type DanmakuLink struct {
+	AssetID   AssetID
+	EpisodeID int64 // on the service, 0 when there is no link
+	Title     string
+	Shift     time.Duration // positive values delay the comments
+	Origin    Origin
+}

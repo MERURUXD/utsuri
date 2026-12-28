@@ -37,7 +37,10 @@ type Snapshot struct {
 	Volume     float64
 	Muted      bool
 	Speed      float64
-	Err        error // why the item failed, or, on one update only, why a control did
+	Upscale    Upscale // chosen
+	// UpscaleActive is below Upscale after the computer could not keep up.
+	UpscaleActive Upscale
+	Err           error // why the item failed, or, on one update only, why a control did
 }
 
 // UpdateKind enumerates session updates.
@@ -48,7 +51,7 @@ const (
 	UpdatePosition
 	UpdateSeekStarted
 	UpdateSeeked
-	UpdateSettings // volume, mute, speed
+	UpdateSettings // volume, mute, speed, upscale
 	UpdateTracks
 	// UpdateItemEnded is sent exactly once per opened generation, before any
 	// update of the next one. Snapshot describes the generation that ended.

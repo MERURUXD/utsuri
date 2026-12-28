@@ -289,3 +289,26 @@ func (s *Store) Prefs(ctx context.Context, id domain.AssetID) (domain.AssetPrefs
 func (s *Store) SavePrefs(ctx context.Context, p domain.AssetPrefs) error {
 	return change(ctx, s.db, "INSERT OR REPLACE INTO asset_prefs VALUES(?,?,?,?,?,?)", p.AssetID, p.AudioLang, p.SubtitleLang, p.SubtitlePath, p.SubtitleOff, p.SubtitleDelay.Milliseconds())
 }
+
+func (s *Store) DanmakuLink(ctx context.Context, id domain.AssetID) (domain.DanmakuLink, error) {
+	l := domain.DanmakuLink{AssetID: id}
+	var shift int64
+	err := s.db.QueryRowContext(ctx, "SELECT episode_id,title,shift,origin FROM danmaku_links WHERE asset_id=?", id).Scan(&l.EpisodeID, &l.Title, &shift, &l.Origin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.DanmakuLink{}, nil
+	}
+	l.Shift = duration(shift)
+	return l, fail(err)
+}
+
+func (s *Store) SaveDanmakuLink(ctx context.Context, l domain.DanmakuLink) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO danmaku_links(asset_id,episode_id,title,shift,origin) VALUES(?,?,?,?,?)
+		ON CONFLICT DO UPDATE SET episode_id=excluded.episode_id,title=excluded.title,shift=excluded.shift,origin=excluded.origin
+		WHERE excluded.origin='manual' OR origin='auto'`, l.AssetID, l.EpisodeID, l.Title, l.Shift.Milliseconds(), l.Origin)
+	return fail(err)
+}
+
+func (s *Store) DeleteDanmakuLink(ctx context.Context, id domain.AssetID) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM danmaku_links WHERE asset_id=?", id)
+	return fail(err)
+}

@@ -11,7 +11,12 @@ internal/desktop/lineicon holds the icon engine of Sukimi Desktop under the
 Apache License 2.0, and icons almost all from Kubai Icons 0.35.2 under the MIT
 License.
 
-Each of these directories carries its licenses and notices.
+internal/playback/mpv/shaders holds six unmodified files of Anime4K v4.0.1
+(https://github.com/bloc97/Anime4K). Four are under the MIT License, Copyright
+(c) 2019-2021 bloc97; the two AutoDownscalePre files are in the public domain.
+Each file keeps its notice, which a distributed build must carry too.
+
+Each of the desktop directories carries its licenses and notices.
 
 Software used at run time
 -------------------------

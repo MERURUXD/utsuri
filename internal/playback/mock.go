@@ -14,6 +14,7 @@ import (
 // HoldSeek leave completion to Emit. Delay applies to each engine operation.
 type Mock struct {
 	HoldOpen, HoldSeek bool
+	Shaders            bool
 	Delay, Duration    time.Duration
 	OpenError          error
 	Streams            []Track
@@ -33,6 +34,7 @@ type MockState struct {
 	Paused, Muted, Closed bool
 	Speed, Volume         float64
 	SubtitleDelay         time.Duration
+	Upscale               Upscale
 }
 
 func NewMock() *Mock { return &Mock{Duration: time.Minute} }
@@ -58,7 +60,7 @@ func (m *Mock) State() MockState {
 
 func (m *Mock) Events() <-chan Event { m.setup(); return m.events }
 func (m *Mock) Capabilities() Capabilities {
-	return Capabilities{Engine: "mock", ExternalSubtitles: true}
+	return Capabilities{Engine: "mock", ExternalSubtitles: true, Shaders: m.Shaders}
 }
 
 func (m *Mock) Close() error {
@@ -179,6 +181,17 @@ func (m *Mock) SetSpeed(ctx context.Context, v float64) error {
 
 func (m *Mock) SetSubtitleDelay(ctx context.Context, v time.Duration) error {
 	return m.do(ctx, func() error { m.state.SubtitleDelay = v; return nil })
+}
+
+func (m *Mock) SetUpscale(ctx context.Context, v Upscale) error {
+	return m.do(ctx, func() error { m.state.Upscale = v; return nil })
+}
+
+// SetMetrics changes what Stats reports while the engine runs.
+func (m *Mock) SetMetrics(v Stats) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Metrics = v
 }
 
 func (m *Mock) Tracks(ctx context.Context) (v []Track, err error) {

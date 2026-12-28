@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"utsuri/internal/danmaku"
 	"utsuri/internal/domain"
 	"utsuri/internal/library"
 	"utsuri/internal/parser"
@@ -27,6 +28,7 @@ type Deps struct {
 	Logger             *slog.Logger
 	Policy             watch.Policy
 	PreferredLanguages []string
+	Danmaku            *danmaku.Client // nil keeps danmaku offline
 }
 
 // App exposes the catalog operations alongside the composed use cases.

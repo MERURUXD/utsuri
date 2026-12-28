@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"utsuri/internal/app"
+	"utsuri/internal/danmaku"
 	"utsuri/internal/domain"
 	"utsuri/internal/library"
 	"utsuri/internal/parser"
@@ -56,6 +57,10 @@ type cli struct {
 	episode                              string
 	season                               int
 	speed, volume                        float64
+	upscale, block                       string
+	merge, shift                         time.Duration
+	refresh                              bool
+	dandanID, dandanSecret               string
 	req                                  app.PlayRequest
 	cmd                                  string
 	args                                 []string
@@ -87,6 +92,12 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 	f.BoolVar(&c.clear, "clear", false, "")
 	f.BoolVar(&c.mute, "mute", false, "")
 	f.Float64Var(&c.speed, "speed", 1, "")
+	f.StringVar(&c.upscale, "upscale", string(playback.UpscaleOff), "")
+	f.StringVar(&c.block, "block", "", "")
+	f.DurationVar(&c.merge, "merge", 0, "")
+	f.DurationVar(&c.shift, "shift", 0, "")
+	f.BoolVar(&c.refresh, "refresh", false, "")
+	c.dandanID, c.dandanSecret = env("UTSURI_DANDANPLAY_ID"), env("UTSURI_DANDANPLAY_SECRET")
 	f.Float64Var(&c.volume, "volume", 100, "")
 	f.DurationVar(&c.req.From, "from", 0, "")
 	f.BoolVar(&c.req.StartOver, "start-over", false, "")
@@ -125,7 +136,7 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 		return false
 	}
 	c.cmd, c.args = c.args[0], c.args[1:]
-	if c.cmd == "library" || c.cmd == "roots" {
+	if c.cmd == "library" || c.cmd == "roots" || c.cmd == "danmaku" {
 		if len(c.args) == 0 {
 			return false
 		}
@@ -149,11 +160,25 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 		}
 	case "scan", "inspect", "library search", "library show", "roots remove", "watched", "unwatched":
 		count = 1
+	case "danmaku show":
+		count = 1
+		allowed = "refresh block merge"
+		if c.merge < 0 {
+			return false
+		}
+	case "danmaku search":
+		count = 1
+		allowed = "episode"
+	case "danmaku link":
+		count = 2
+		allowed = "shift"
+	case "danmaku unlink":
+		count = 1
 	case "library pending", "roots list", "doctor", "version":
 	case "history":
 		allowed = "clear"
 	case "play", "continue":
-		allowed = "from start-over no-next sub speed volume mute null"
+		allowed = "from start-over no-next sub speed volume mute null upscale"
 		if c.cmd == "continue" {
 			allowed += " list"
 			c.req.Continue = true
@@ -170,7 +195,7 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 				c.req.SeriesID = domain.SeriesID(number(c.series))
 			}
 		}
-		if c.req.Validate() != nil || !(c.volume >= 0 && c.volume <= 100) || !(c.speed > 0) || math.IsInf(c.speed, 0) {
+		if c.req.Validate() != nil || !playback.Upscale(c.upscale).Valid() || !(c.volume >= 0 && c.volume <= 100) || !(c.speed > 0) || math.IsInf(c.speed, 0) {
 			return false
 		}
 	default:
@@ -294,7 +319,16 @@ func (c *cli) execute(ctx context.Context) error {
 		}
 		return mpv.Open(opts)
 	}
+	if c.dandanID != "" && c.dandanSecret != "" {
+		d.Danmaku = &danmaku.Client{AppID: c.dandanID, Secret: c.dandanSecret}
+		if dir, err := os.UserCacheDir(); err == nil {
+			d.Danmaku.Dir = filepath.Join(dir, "utsuri", "danmaku")
+		}
+	}
 	c.app = app.New(d)
+	if strings.HasPrefix(c.cmd, "danmaku ") {
+		return c.danmaku(ctx)
+	}
 	if c.cmd == "play" || c.cmd == "continue" && !c.list {
 		return c.play(ctx)
 	}
@@ -327,11 +361,12 @@ func (c *cli) play(ctx context.Context) (err error) {
 	if tty {
 		defer fmt.Fprintln(c.err)
 	}
-	for _, e := range []error{p.SetVolume(ctx, c.volume), p.SetMuted(ctx, c.mute), p.SetSpeed(ctx, c.speed)} {
+	for _, e := range []error{p.SetVolume(ctx, c.volume), p.SetMuted(ctx, c.mute), p.SetSpeed(ctx, c.speed), p.SetUpscale(ctx, playback.Upscale(c.upscale))} {
 		if e != nil && domain.CodeOf(e) != domain.CodeBackendUnavailable {
 			return e
 		}
 	}
+	upscale := playback.Upscale(c.upscale)
 	for {
 		select {
 		case <-ctx.Done():
@@ -345,6 +380,11 @@ func (c *cli) play(ctx context.Context) (err error) {
 			case playback.UpdateSettings, playback.UpdateSeeked:
 				if s.Err != nil {
 					c.failure(s.Err)
+				}
+				// Ignore updates from before the choice was made.
+				if s.Upscale == playback.Upscale(c.upscale) && s.UpscaleActive != upscale {
+					upscale = s.UpscaleActive
+					fmt.Fprintf(c.err, "\n%s: %s\n", c.msg("upscaleLowered"), upscale)
 				}
 			case playback.UpdateItemEnded:
 				if u.Outcome == playback.OutcomeError {
