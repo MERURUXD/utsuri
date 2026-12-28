@@ -108,6 +108,7 @@ func run() (err error) {
 	defer downloads.Close()
 	deps.Downloads = downloads
 	deps.Releases = &release.Client{Dir: *data}
+	deps.Follows = db
 
 	w := &windows{log: log}
 	w.desk = desktop.New(desktop.Host{
@@ -118,6 +119,11 @@ func run() (err error) {
 		Reveal: mygo.Shell.ShowItemInFolder, ToggleFullScreen: func() { w.main.ToggleFullScreen() }, OpenSettings: w.settings, ShowMain: func() { w.main.Focus() },
 		KeepAwake:  func() func() { return mygo.Power.KeepAwake("Utsuri 正在播放视频", true) },
 		NowPlaying: mygo.NowPlaying.Set, ClearPlaying: mygo.NowPlaying.Clear, OnMediaCommand: mygo.NowPlaying.OnCommand,
+		Notify: func(id, title, body string) {
+			if err := mygo.NewNotification(mygo.NotificationOptions{ID: id, Title: title, Body: body}).Show(); err != nil {
+				log.Warn("notify", "id", id, "error", err)
+			}
+		},
 	})
 	defer mygo.App.OnOpenURL(w.desk.OpenURL)()
 	mygo.App.WhenReady(w.open)

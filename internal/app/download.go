@@ -58,6 +58,10 @@ func (a *App) DownloadRelease(ctx context.Context, r domain.TorrentRelease, subj
 	if !a.DownloadsAvailable() {
 		return domain.Download{}, offlineDownloads()
 	}
+	return a.downloadRelease(ctx, a.d.Downloads, r, subject, series, root)
+}
+
+func (a *App) downloadRelease(ctx context.Context, to Downloader, r domain.TorrentRelease, subject int, series, root string) (domain.Download, error) {
 	req := domain.DownloadRequest{Magnet: r.Magnet, Title: r.Title, Subject: subject, Series: series, Folder: SeriesFolder(root, series)}
 	if r.Torrent != "" {
 		data, err := a.d.Releases.Torrent(ctx, r.Torrent)
@@ -68,7 +72,7 @@ func (a *App) DownloadRelease(ctx context.Context, r domain.TorrentRelease, subj
 			req.Torrent = data
 		}
 	}
-	return a.d.Downloads.Add(ctx, req)
+	return to.Add(ctx, req)
 }
 
 // DownloadMagnet takes a link the user has from elsewhere.

@@ -47,6 +47,7 @@ type Host struct {
 	NowPlaying       func(mygo.NowPlayingInfo)
 	ClearPlaying     func()
 	OnMediaCommand   func(func(mygo.MediaCommand, time.Duration)) func()
+	Notify           func(id, title, body string)
 }
 
 type pageKind uint8
@@ -118,6 +119,7 @@ type desk struct {
 	expireLogin func()
 	metadata    metadataSync
 	downloads   downloadView
+	follows     followView
 
 	prefs  *ui.Signal[settings.Settings]
 	shades *ui.Signal[shades] // the accent on show
@@ -158,6 +160,7 @@ func New(h Host) *Desk {
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	d.downloads.list = ui.NewSignal(&downloadList{})
+	d.follows.list = ui.NewSignal(&followList{})
 	d.gallery = newGallery(d.run)
 	return &Desk{d}
 }
@@ -174,6 +177,7 @@ func (d *Desk) Close() {
 	if p != nil {
 		p.shut()
 	}
+	d.follows.runner.Wait()
 	d.jobs.Wait()
 }
 

@@ -93,6 +93,9 @@ func (d *Desk) View() {
 		if d.App.DownloadsAvailable() {
 			d.watchDownloads()
 		}
+		if d.App.FollowsAvailable() {
+			d.watchFollows()
+		}
 		d.toasts()
 		ui.DynamicOn(d.player.Get, func(p *player) {
 			if p != nil {

@@ -118,11 +118,19 @@ func (d *desk) importNext() {
 			roots, err := d.App.Roots(ctx)
 			root, ok := downloadRoot(roots, dl.Folder)
 			offline := !ok && err == nil
+			var importedTitle string
+			var importedEp float64
+			var importedFollow bool
 			if err == nil && ok {
 				report, e := d.scanRoot(ctx, root)
 				offline, err = report.Offline, e
 				if err == nil && !offline {
 					err = d.App.ImportDownload(ctx, dl)
+					if err == nil && d.App.FollowsAvailable() {
+						if follows, ferr := d.App.Follows(ctx); ferr == nil {
+							importedTitle, importedEp, importedFollow = followForDownload(follows, dl)
+						}
+					}
 				}
 			}
 			return func() {
@@ -131,6 +139,9 @@ func (d *desk) importNext() {
 					// Offline roots wait until the next launch.
 					// MarkImported need not publish a state change.
 					v.attempts[dl.Hash] = 2
+					if importedFollow {
+						d.notify("follow-imported-"+dl.Hash, followEpisodeText(importedTitle, importedEp, "已入库"), "")
+					}
 				} else if err != nil && !offline {
 					d.Logger.Warn("import download", "code", domain.CodeOf(err))
 					if v.attempts[dl.Hash] == 2 {

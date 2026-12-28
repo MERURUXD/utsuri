@@ -36,6 +36,7 @@ type Deps struct {
 	Danmaku            *danmaku.Client // nil keeps danmaku offline
 	Releases           Releases        // nil, or without Downloads, leaves out downloads
 	Downloads          Downloader
+	Follows            FollowStore // nil, or without Bangumi or downloads, leaves out follows
 }
 
 // App exposes the catalog operations alongside the composed use cases.
@@ -43,6 +44,7 @@ type App struct {
 	Catalog
 	d         Deps
 	account   accountState
+	follows   followState
 	coverGate chan struct{}
 }
 
@@ -57,7 +59,10 @@ func New(d Deps) *App {
 		d.Policy = watch.DefaultPolicy()
 	}
 	d.PreferredLanguages = slices.Clone(d.PreferredLanguages)
-	return &App{Catalog: d.Catalog, d: d, coverGate: make(chan struct{}, 1)}
+	return &App{
+		Catalog: d.Catalog, d: d, coverGate: make(chan struct{}, 1),
+		follows: followState{active: make(map[int]*followWork), recheck: make(map[int]bool), creating: make(map[int]bool)},
+	}
 }
 
 func (a *App) AddRoot(ctx context.Context, path string) (domain.LibraryRoot, error) {

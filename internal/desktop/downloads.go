@@ -17,13 +17,16 @@ import (
 
 func (d *desk) downloadsPage() {
 	if d.App.DownloadsAvailable() {
-		ui.DynamicOn(func() bool { return len(d.downloads.list.Get().items) == 0 }, func(empty bool) {
+		ui.DynamicOn(func() bool {
+			return len(d.downloads.list.Get().items) == 0 && (!d.App.FollowsAvailable() || len(d.follows.list.Get().items) == 0)
+		}, func(empty bool) {
 			if empty {
 				d.blankPage(blank{duo(duoDownload, 48), "暂无下载", "", func() { accentButton("添加磁力链接…", iconPlus, d.addMagnet) }})
 				return
 			}
 			d.column("downloads", func() {
 				ui.Row().Style(s.Justify(s.End)).Children(func() { button("添加磁力链接…", dressing{dress: ghost, icon: iconPlus}, d.addMagnet) })
+				d.followsSection()
 				for i, name := range []string{"正在下载", "已完成"} {
 					rows := func() []domain.Download {
 						var out []domain.Download

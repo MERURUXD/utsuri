@@ -1,0 +1,779 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"utsuri/internal/domain"
+	"utsuri/internal/follow"
+	"utsuri/internal/parser"
+)
+
+// FollowStore keeps follows across restarts.
+type FollowStore interface {
+	LoadFollows(ctx context.Context) ([]domain.Follow, error) // the oldest first
+	SaveFollow(ctx context.Context, f domain.Follow) error    // inserts or replaces by Subject.ID
+	DeleteFollow(ctx context.Context, subject int) error      // CodeNotFound when absent
+}
+
+func offlineFollows() error { return domain.E(domain.CodeUnsupported, "follows", nil) }
+
+func (a *App) FollowsAvailable() bool {
+	return a.DownloadsAvailable() && a.d.Bangumi != nil && a.d.Follows != nil
+}
+
+// Follows lists the oldest first.
+func (a *App) Follows(ctx context.Context) ([]domain.Follow, error) {
+	if !a.FollowsAvailable() {
+		return nil, nil
+	}
+	return a.d.Follows.LoadFollows(ctx)
+}
+
+// FollowComplete says that nothing more is expected.
+func (a *App) FollowComplete(f domain.Follow) bool { return follow.Complete(f, a.d.Clock()) }
+
+// FollowLate says that an episode is overdue.
+func (a *App) FollowLate(e domain.FollowEpisode) bool { return follow.Late(e, a.d.Clock()) }
+
+// FollowAired says that an episode has aired.
+func (a *App) FollowAired(e domain.FollowEpisode) bool { return follow.Aired(e, a.d.Clock()) }
+
+type followState struct {
+	mu       sync.Mutex
+	active   map[int]*followWork
+	recheck  map[int]bool
+	creating map[int]bool
+	wake     chan struct{}
+	events   []domain.FollowEvent
+}
+
+type followWork struct {
+	check   bool
+	cancel  context.CancelFunc
+	done    chan struct{}
+	err     error
+	deleted bool
+}
+
+// Called under mu. Only the runner delivers events, after releasing mu.
+func (s *followState) notify(f domain.Follow, kind domain.FollowEventKind, n float64) {
+	if s.wake == nil {
+		return
+	}
+	s.events = append(s.events, domain.FollowEvent{Subject: f.Subject.ID, Title: f.Subject.Title, Kind: kind, Episode: n})
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (a *App) loadFollow(ctx context.Context, id int) (domain.Follow, error) {
+	all, err := a.Follows(ctx)
+	if err != nil {
+		return domain.Follow{}, err
+	}
+	for _, f := range all {
+		if f.Subject.ID == id {
+			return f, nil
+		}
+	}
+	return domain.Follow{}, domain.E(domain.CodeNotFound, "follow", nil)
+}
+
+func (a *App) writeFollow(ctx context.Context, f domain.Follow) error {
+	if err := a.d.Follows.SaveFollow(ctx, f); err != nil {
+		return err
+	}
+	a.follows.notify(f, domain.FollowChanged, 0)
+	return nil
+}
+
+func (a *App) editFollow(ctx context.Context, id int, edit func(*domain.Follow) error) error {
+	if !a.FollowsAvailable() {
+		return offlineFollows()
+	}
+	s := &a.follows
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := a.loadFollow(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err = edit(&f); err != nil {
+		return err
+	}
+	return a.writeFollowEdit(ctx, f)
+}
+
+func (a *App) writeFollowEdit(ctx context.Context, f domain.Follow) error {
+	if err := a.writeFollow(ctx, f); err != nil {
+		return err
+	}
+	if w := a.follows.active[f.Subject.ID]; w != nil {
+		w.cancel()
+	}
+	return nil
+}
+
+func subjectNames(sub domain.Subject) []string {
+	return append([]string{sub.Title, sub.Original}, sub.Aliases...)
+}
+
+// FollowOptions looks up what the user can choose from.
+func (a *App) FollowOptions(ctx context.Context, sub domain.Subject) (domain.FollowOptions, error) {
+	if !a.FollowsAvailable() {
+		return domain.FollowOptions{}, offlineFollows()
+	}
+	if sub.ID <= 0 {
+		return domain.FollowOptions{}, domain.E(domain.CodeInvalidArgument, "follow subject", nil)
+	}
+	m, err := a.Subject(ctx, sub.ID)
+	if err != nil {
+		m.Subject = sub
+	}
+	items, err := a.FindReleases(ctx, sub.ID, subjectNames(sub))
+	if err != nil {
+		return domain.FollowOptions{}, err
+	}
+	return follow.Options(items, m, a.d.Clock()), nil
+}
+
+func (a *App) followRoot(ctx context.Context, path string, reachable bool) error {
+	if a.Catalog == nil || !filepath.IsAbs(path) {
+		return domain.E(domain.CodeInvalidArgument, "follow root", nil)
+	}
+	roots, err := a.Roots(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range roots {
+		rel, err := filepath.Rel(r.Path, path)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		if reachable {
+			if info, err := os.Stat(path); err != nil || !info.IsDir() {
+				return domain.E(domain.CodeUnavailable, "follow root", err)
+			}
+		}
+		if rel != "." {
+			// A subfolder may be a symlink out of the library.
+			root, err := os.OpenRoot(r.Path)
+			if err != nil {
+				if !reachable && errors.Is(err, os.ErrNotExist) {
+					return nil
+				}
+				return domain.E(domain.CodeUnavailable, "follow root", err)
+			}
+			defer root.Close()
+			if _, err = root.Stat(rel); err != nil && (reachable || !errors.Is(err, os.ErrNotExist)) {
+				return domain.E(domain.CodeInvalidArgument, "follow folder", err)
+			}
+		}
+		return nil
+	}
+	return domain.E(domain.CodeInvalidArgument, "follow root", nil)
+}
+
+// SaveFollow starts to follow f.Subject, or changes Rule, Auto and Root of the
+// follow there is; the other fields are ignored then. It asks for a check soon.
+func (a *App) SaveFollow(ctx context.Context, f domain.Follow) error {
+	if !a.FollowsAvailable() {
+		return offlineFollows()
+	}
+	id := f.Subject.ID
+	if id <= 0 || strings.TrimSpace(f.Rule.Group) == "" || (f.Rule.From < 0 && f.Rule.From != domain.FollowUpcoming) || math.IsNaN(f.Rule.From) || math.IsInf(f.Rule.From, 0) {
+		return domain.E(domain.CodeInvalidArgument, "follow rule", nil)
+	}
+	if err := a.followRoot(ctx, f.Root, false); err != nil {
+		return err
+	}
+	f.Root = filepath.Clean(f.Root)
+	s := &a.follows
+	s.mu.Lock()
+	old, err := a.loadFollow(ctx, id)
+	if err == nil {
+		defer s.mu.Unlock()
+		for i := range old.Episodes {
+			e := &old.Episodes[i]
+			e.Candidates = nil
+			if e.State == domain.FollowOffered {
+				e.State = domain.FollowWaiting
+			}
+		}
+		old.Unsure = nil
+		old.Rule, old.Auto, old.Root = f.Rule, f.Auto, f.Root
+		follow.Limit(&old)
+		if err = a.writeFollowEdit(ctx, old); err != nil {
+			return err
+		}
+		// Keep the last successful lookup time when requesting an immediate check.
+		s.recheck[id] = true
+		return nil
+	}
+	if domain.CodeOf(err) != domain.CodeNotFound {
+		s.mu.Unlock()
+		return err
+	}
+	// Two concurrent saves must not re-create a follow deleted after the first finished.
+	if s.creating[id] {
+		s.mu.Unlock()
+		return domain.E(domain.CodeConflict, "follow creation", nil)
+	}
+	s.creating[id] = true
+	s.mu.Unlock()
+	f = domain.Follow{Subject: f.Subject, Rule: f.Rule, Auto: f.Auto, Root: f.Root, CreatedAt: a.d.Clock()}
+	if m, err := a.Subject(ctx, id); err == nil && !m.CheckedAt.IsZero() {
+		follow.Refresh(&f, m, a.d.Clock())
+	}
+	err = a.markOwned(ctx, &f, a.Downloads())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.creating, id)
+	if err != nil {
+		return err
+	}
+	if _, err := a.loadFollow(ctx, id); domain.CodeOf(err) != domain.CodeNotFound {
+		if err != nil {
+			return err
+		}
+		return domain.E(domain.CodeConflict, "follow created concurrently", nil)
+	}
+	return a.writeFollow(ctx, f)
+}
+
+// DeleteFollow leaves downloads and files alone.
+func (a *App) DeleteFollow(ctx context.Context, subject int) error {
+	if !a.FollowsAvailable() {
+		return offlineFollows()
+	}
+	s := &a.follows
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := a.d.Follows.DeleteFollow(ctx, subject); err != nil {
+		return err
+	}
+	delete(s.recheck, subject)
+	if w := s.active[subject]; w != nil {
+		w.deleted = true
+		w.cancel()
+	}
+	s.notify(domain.Follow{Subject: domain.Subject{ID: subject}}, domain.FollowChanged, 0)
+	return nil
+}
+
+func (a *App) SetFollowPaused(ctx context.Context, subject int, paused bool) error {
+	return a.editFollow(ctx, subject, func(f *domain.Follow) error { f.Paused = paused; return nil })
+}
+
+func followEpisode(f *domain.Follow, n float64) *domain.FollowEpisode {
+	for i := range f.Episodes {
+		if f.Episodes[i].Number == n {
+			return &f.Episodes[i]
+		}
+	}
+	return nil
+}
+
+// SkipFollowEpisode gives up on an episode, or with skip false waits for it again.
+func (a *App) SkipFollowEpisode(ctx context.Context, subject int, episode float64, skip bool) error {
+	return a.editFollow(ctx, subject, func(f *domain.Follow) error {
+		e := followEpisode(f, episode)
+		if e == nil {
+			return domain.E(domain.CodeNotFound, "follow episode", nil)
+		}
+		e.State = domain.FollowWaiting
+		if skip {
+			e.State = domain.FollowSkipped
+		}
+		e.Hash, e.Version, e.Candidates = "", 0, nil
+		return nil
+	})
+}
+
+// markOwned uses season-local numbers only within the right season. A bare
+// series name can span several seasons even when linked to just one subject.
+func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domain.Download) error {
+	if len(f.Episodes) == 0 {
+		return nil
+	}
+	id := f.Subject.ID
+	linked, err := a.SeriesOfSubjects(ctx, []int{id})
+	if err != nil {
+		return err
+	}
+	cards, err := a.Series(ctx, domain.SeriesQuery{})
+	if err != nil {
+		return err
+	}
+	names := map[string]bool{}
+	season := 0
+	for _, name := range subjectNames(f.Subject) {
+		key, n := splitSeason(name)
+		if key != "" {
+			names[key] = true
+		}
+		if season == 0 && n > 0 {
+			season = n
+		}
+	}
+	if season == 0 {
+		season = 1
+	}
+	own := func(number, absolute float64) {
+		var match *domain.FollowEpisode
+		for i := range f.Episodes {
+			e := &f.Episodes[i]
+			if number > 0 && (number == e.Number || number == e.Sort) || absolute > 0 && absolute == e.Sort {
+				if match != nil || absolute > 0 && e.Sort > 0 && absolute != e.Sort {
+					return
+				}
+				match = e
+			}
+		}
+		if match != nil && (match.State == domain.FollowWaiting || match.State == domain.FollowOffered) {
+			match.State, match.Candidates = domain.FollowOwned, nil
+		}
+	}
+	for _, card := range cards {
+		s := card.Series
+		direct := linked[id] == s.ID
+		byName := false
+		_, localSeason := splitSeason(s.Title)
+		for _, name := range append([]string{s.Title, s.OriginalTitle}, s.Aliases...) {
+			key, n := splitSeason(name)
+			if names[key] && (n == 0 || n == season) {
+				byName = true
+				break
+			}
+		}
+		if !direct && !byName {
+			continue
+		}
+		eps, err := a.Episodes(ctx, s.ID)
+		if err != nil {
+			return err
+		}
+		for _, v := range eps {
+			e := v.Episode
+			if len(v.Assets) == 0 || e.Kind != domain.EpisodeRegular {
+				continue
+			}
+			n := seasonOf(v)
+			if n == 0 {
+				n = localSeason
+			}
+			if n != 0 && n != season {
+				continue
+			}
+			var num, abs float64
+			if e.Number != nil {
+				num = *e.Number
+			}
+			if e.Absolute != nil {
+				abs = *e.Absolute
+			}
+			if n == 0 && season > 1 && !direct {
+				// Without a season only a distinct absolute number identifies this run.
+				if abs == 0 {
+					abs = num
+				}
+				if !slices.ContainsFunc(f.Episodes, func(e domain.FollowEpisode) bool { return e.Sort == abs && e.Sort != e.Number }) {
+					continue
+				}
+				num = 0
+			}
+			own(num, abs)
+		}
+	}
+	for _, dl := range downloads {
+		if dl.Subject != id {
+			continue
+		}
+		read := func(name string, dirs []string) {
+			p := parser.Parse(name, dirs)
+			if p.Kind != domain.EpisodeRegular || p.Confidence < parser.MinConfidence || p.Season != nil && *p.Season != season {
+				return
+			}
+			var abs float64
+			if len(p.Absolute) == 1 {
+				abs = p.Absolute[0]
+			}
+			for _, n := range p.Episodes {
+				own(n, abs)
+			}
+		}
+		read(dl.Title, nil)
+		for _, path := range dl.Files {
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".ts", ".m2ts", ".flv", ".wmv", ".rmvb", ".ogm":
+				name := filepath.Base(path)
+				dirs := strings.Split(filepath.ToSlash(filepath.Dir(path)), "/")
+				if filepath.Dir(path) == "." {
+					dirs = nil
+				}
+				if parser.Parse(name, nil).Title == "" {
+					dirs = append([]string{f.Subject.Title}, dirs...)
+				}
+				read(name, dirs)
+			}
+		}
+	}
+	return nil
+}
+
+// Checks share a result. A manual choice must instead wait and validate its
+// candidate against the latest record. Edits can interrupt either operation.
+func (a *App) withFollow(ctx context.Context, id int, check bool, run func(context.Context, domain.Follow) error) error {
+	if !a.FollowsAvailable() {
+		return offlineFollows()
+	}
+	s := &a.follows
+	s.mu.Lock()
+	for s.active[id] != nil {
+		w := s.active[id]
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return domain.E(domain.CodeCanceled, "follow wait", ctx.Err())
+		case <-w.done:
+			if check && w.check {
+				return w.err
+			}
+		}
+		s.mu.Lock()
+	}
+	f, err := a.loadFollow(ctx, id)
+	if err != nil || check && f.Paused {
+		s.mu.Unlock()
+		return err
+	}
+	work, cancel := context.WithCancel(ctx)
+	w := &followWork{check: check, cancel: cancel, done: make(chan struct{})}
+	s.active[id] = w
+	s.mu.Unlock()
+	err = run(work, f)
+	s.mu.Lock()
+	if work.Err() != nil && ctx.Err() == nil && (errors.Is(err, context.Canceled) || domain.CodeOf(err) == domain.CodeCanceled) {
+		err = nil
+	}
+	cancel()
+	w.err = err
+	delete(s.active, id)
+	close(w.done)
+	s.mu.Unlock()
+	return err
+}
+
+func hasDownload(list []domain.Download, hash string) bool {
+	return hash != "" && slices.ContainsFunc(list, func(d domain.Download) bool { return d.Hash == hash })
+}
+
+// TakeRelease downloads one of the Candidates of an episode, or with episode 0
+// one of Unsure.
+func (a *App) TakeRelease(ctx context.Context, subject int, episode float64, hash string) error {
+	return a.withFollow(ctx, subject, false, func(ctx context.Context, f domain.Follow) error {
+		items := f.Unsure
+		if episode != 0 {
+			e := followEpisode(&f, episode)
+			if e == nil {
+				return domain.E(domain.CodeNotFound, "follow episode", nil)
+			}
+			items = e.Candidates
+		}
+		for _, r := range items {
+			if hash != "" && r.Hash == hash {
+				p := follow.Pick{Episode: episode, Release: r, Version: parser.Parse(r.Title, nil).Release.Version}
+				return a.takeFollow(ctx, f, p)
+			}
+		}
+		return domain.E(domain.CodeNotFound, "follow release", nil)
+	})
+}
+
+// downloadRelease may fetch torrent bytes before calling Add. Check again
+// at that boundary, even if the transport ignored the edit's cancellation.
+type followDownloader struct {
+	Downloader
+	app  *App
+	root string
+}
+
+func (d followDownloader) Add(ctx context.Context, r domain.DownloadRequest) (domain.Download, error) {
+	current, err := d.app.loadFollow(ctx, r.Subject)
+	if err != nil {
+		return domain.Download{}, err
+	}
+	if current.Root != d.root {
+		return domain.Download{}, domain.E(domain.CodeCanceled, "follow folder changed", nil)
+	}
+	if err := d.app.followRoot(ctx, d.root, true); err != nil {
+		return domain.Download{}, err
+	}
+	if ctx.Err() != nil {
+		return domain.Download{}, domain.E(domain.CodeCanceled, "follow download", ctx.Err())
+	}
+	return d.Downloader.Add(ctx, r)
+}
+
+func (a *App) takeFollow(ctx context.Context, f domain.Follow, p follow.Pick) error {
+	id := f.Subject.ID
+	hash := p.Release.Hash
+	if !hasDownload(a.Downloads(), hash) {
+		if err := a.followRoot(ctx, f.Root, true); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return domain.E(domain.CodeCanceled, "follow download", ctx.Err())
+		}
+		dl, err := a.downloadRelease(ctx, followDownloader{a.d.Downloads, a, f.Root}, p.Release, id, f.Subject.Title, f.Root)
+		if err != nil && !(domain.CodeOf(err) == domain.CodeConflict && (dl.Hash == hash && hash != "" || hasDownload(a.Downloads(), hash))) {
+			return err
+		}
+		if dl.Hash != "" {
+			hash = dl.Hash
+		}
+	}
+	// Once accepted the receipt must outlive cancellation. Preserve edits
+	// made during Add and never apply the receipt to a re-created follow.
+	ctx = context.WithoutCancel(ctx)
+	s := &a.follows
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active[id].deleted {
+		return nil
+	}
+	current, err := a.loadFollow(ctx, id)
+	if err != nil {
+		return err
+	}
+	remove := func(r domain.TorrentRelease) bool { return r.Hash == p.Release.Hash }
+	current.Unsure = slices.DeleteFunc(current.Unsure, remove)
+	for i := range current.Episodes {
+		e := &current.Episodes[i]
+		if e.Number == p.Episode && p.Episode != 0 && e.State != domain.FollowSkipped {
+			e.State, e.Hash, e.Version, e.Candidates = domain.FollowTaken, hash, p.Version, nil
+		} else {
+			e.Candidates = slices.DeleteFunc(e.Candidates, remove)
+			if e.State == domain.FollowOffered && len(e.Candidates) == 0 {
+				e.State = domain.FollowWaiting
+			}
+		}
+	}
+	if err = a.writeFollow(ctx, current); err != nil {
+		return err
+	}
+	s.notify(current, domain.FollowDownloaded, p.Episode)
+	return nil
+}
+
+// CheckFollow looks for new episodes now, whatever is due.
+func (a *App) CheckFollow(ctx context.Context, subject int) error {
+	return a.withFollow(ctx, subject, true, a.checkFollow)
+}
+
+func (a *App) checkFollow(ctx context.Context, f domain.Follow) error {
+	id := f.Subject.ID
+	var m domain.Metadata
+	if follow.StaleList(f, a.d.Clock()) {
+		var err error
+		m, err = a.subject(ctx, id, 2*time.Minute) // nobody watches this wait
+		if ctx.Err() != nil {
+			return domain.E(domain.CodeCanceled, "follow refresh", ctx.Err())
+		}
+		if err != nil {
+			a.d.Logger.Warn("follow refresh", "subject", id, "code", domain.CodeOf(err))
+		}
+	}
+	sub := f.Subject
+	if !m.CheckedAt.IsZero() {
+		sub = m.Subject
+	}
+	items, lookupErr := a.FindReleases(ctx, id, subjectNames(sub))
+	if ctx.Err() != nil {
+		return domain.E(domain.CodeCanceled, "follow lookup", ctx.Err())
+	}
+	if domain.CodeOf(lookupErr) == domain.CodeCanceled || errors.Is(lookupErr, context.Canceled) {
+		return lookupErr
+	}
+	downloads := a.Downloads()
+	picks, err := a.matchFollow(ctx, id, m, items, lookupErr, downloads)
+	if err != nil {
+		return err
+	}
+	if lookupErr != nil {
+		return lookupErr
+	}
+	var first error
+	for _, p := range picks {
+		if ctx.Err() != nil {
+			return domain.E(domain.CodeCanceled, "follow check", ctx.Err())
+		}
+		current, err := a.loadFollow(ctx, id)
+		if err != nil {
+			return err
+		}
+		e := followEpisode(&current, p.Episode)
+		if current.Paused || !current.Auto || current.Rule != f.Rule || current.Root != f.Root {
+			break
+		}
+		if e == nil || e.State != domain.FollowWaiting && e.State != domain.FollowOffered {
+			continue
+		}
+		if err = a.takeFollow(ctx, current, p); err == nil {
+			continue
+		}
+		if ctx.Err() != nil || domain.CodeOf(err) == domain.CodeCanceled || errors.Is(err, context.Canceled) {
+			return err
+		}
+		if first == nil {
+			first = err
+		}
+		a.d.Logger.Warn("follow download", "subject", id, "code", domain.CodeOf(err))
+		if err = a.followFailed(ctx, id, p.Episode, first); err != nil {
+			return err
+		}
+	}
+	return first
+}
+
+func (a *App) followFailed(ctx context.Context, id int, n float64, cause error) error {
+	a.follows.mu.Lock()
+	defer a.follows.mu.Unlock()
+	f, err := a.loadFollow(ctx, id)
+	if err != nil {
+		return err
+	}
+	if e := followEpisode(&f, n); e != nil && e.State == domain.FollowOffered {
+		e.State, e.Candidates = domain.FollowWaiting, nil
+	}
+	f.Code = domain.CodeOf(cause)
+	return a.writeFollow(ctx, f)
+}
+
+func (a *App) matchFollow(ctx context.Context, id int, m domain.Metadata, items []domain.TorrentRelease, lookupErr error, downloads []domain.Download) ([]follow.Pick, error) {
+	s := &a.follows
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := a.loadFollow(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil || f.Paused {
+		return nil, nil
+	}
+	now := a.d.Clock()
+	if !m.CheckedAt.IsZero() {
+		follow.Refresh(&f, m, m.CheckedAt)
+	}
+	delete(s.recheck, id)
+	f.TriedAt, f.Code = now, domain.CodeOf(lookupErr)
+	if lookupErr != nil {
+		a.d.Logger.Warn("follow lookup", "subject", id, "code", f.Code)
+		return nil, a.writeFollow(ctx, f)
+	}
+	f.CheckedAt = now
+	if err = a.markOwned(ctx, &f, downloads); err != nil {
+		return nil, err
+	}
+	offered := map[float64]string{}
+	for _, e := range f.Episodes {
+		if len(e.Candidates) > 0 {
+			offered[e.Number] = e.Candidates[0].Hash
+		}
+	}
+	picks := follow.Match(&f, items, now)
+	f.Unsure = slices.DeleteFunc(f.Unsure, func(r domain.TorrentRelease) bool { return hasDownload(downloads, r.Hash) })
+	if err = a.writeFollow(ctx, f); err != nil {
+		return nil, err
+	}
+	for _, e := range f.Episodes {
+		if len(e.Candidates) > 0 && offered[e.Number] != e.Candidates[0].Hash && !slices.ContainsFunc(picks, func(p follow.Pick) bool { return p.Episode == e.Number }) {
+			s.notify(f, domain.FollowOffers, e.Number)
+		}
+	}
+	return picks, nil
+}
+
+// RunFollows checks what is due until ctx ends. It tells each, on its own
+// goroutine, what happened, also through CheckFollow and TakeRelease. Call it once.
+func (a *App) RunFollows(ctx context.Context, each func(domain.FollowEvent)) {
+	s := &a.follows
+	wake := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.wake = wake
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); s.wake = nil; s.events = nil; s.mu.Unlock() }()
+	var resume time.Time
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		events := s.events
+		s.events = nil
+		s.mu.Unlock()
+		for _, event := range events {
+			if each != nil && ctx.Err() == nil {
+				each(event)
+			}
+		}
+		now := a.d.Clock()
+		wait := resume.Sub(now)
+		if wait <= 0 {
+			var id int
+			id, wait = a.nextFollow(ctx, now)
+			if id != 0 && wait <= 0 {
+				err := a.CheckFollow(ctx, id)
+				pause := time.Second
+				if domain.CodeOf(err) == domain.CodeInternal {
+					pause = time.Minute
+				}
+				resume = a.d.Clock().Add(pause)
+				continue
+			}
+		}
+		timer := time.NewTimer(min(wait, 10*time.Minute))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-wake:
+			timer.Stop()
+		case <-timer.C:
+			resume = time.Time{}
+		}
+	}
+}
+
+// Recompute deadlines regularly because a monotonic timer may stop while
+// the machine sleeps, even though new releases keep arriving.
+func (a *App) nextFollow(ctx context.Context, now time.Time) (int, time.Duration) {
+	all, err := a.Follows(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			a.d.Logger.Warn("load follows", "code", domain.CodeOf(err))
+		}
+		return 0, time.Minute
+	}
+	s := &a.follows
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	wait := 10 * time.Minute
+	var id int
+	for _, f := range all {
+		if !f.Paused && s.recheck[f.Subject.ID] {
+			return f.Subject.ID, 0
+		}
+		next := follow.Next(f, now)
+		if !next.IsZero() && next.Sub(now) < wait {
+			id, wait = f.Subject.ID, next.Sub(now)
+		}
+	}
+	return id, wait
+}

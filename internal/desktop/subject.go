@@ -179,6 +179,9 @@ func (d *desk) subjectPage(e schedule.Entry) {
 								if d.App.DownloadsAvailable() && sub.ID > 0 {
 									plainButton("下载", iconDownload, func() { d.showReleases(sub) })
 								}
+								if d.App.FollowsAvailable() && canFollow(sub) {
+									d.followButton(sub)
+								}
 								plainButton("在 Bangumi 查看", nil, func() { d.visitSubject(sub.URL) }).Disabled(!ui.SafeToOpen(sub.URL))
 							})
 							ui.Show(failed.Get, func() {

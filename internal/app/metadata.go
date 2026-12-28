@@ -33,6 +33,10 @@ const episodesWait = 15 * time.Second
 
 // Subject returns a zero CheckedAt when the episode list could not be had.
 func (a *App) Subject(ctx context.Context, id int) (domain.Metadata, error) {
+	return a.subject(ctx, id, episodesWait)
+}
+
+func (a *App) subject(ctx context.Context, id int, patience time.Duration) (domain.Metadata, error) {
 	if a.d.Bangumi == nil {
 		return domain.Metadata{}, offlineMetadata()
 	}
@@ -43,7 +47,7 @@ func (a *App) Subject(ctx context.Context, id int) (domain.Metadata, error) {
 	if err != nil {
 		return domain.Metadata{}, err
 	}
-	wait, cancel := context.WithTimeout(ctx, episodesWait)
+	wait, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	eps, err := a.d.Bangumi.Episodes(wait, id)
 	if code := domain.CodeOf(err); err != nil && ctx.Err() == nil && (code == domain.CodeTimeout || code == domain.CodeUnavailable) {

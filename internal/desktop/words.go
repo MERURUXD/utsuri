@@ -205,3 +205,38 @@ func failure(err error) string {
 	}
 	return "出错了，请重试"
 }
+
+func followProblem(code domain.Code, offline bool) string {
+	if offline {
+		return "硬盘未连接"
+	}
+	switch code {
+	case "":
+		return ""
+	case domain.CodeOpenFailed:
+		return "硬盘未连接"
+	case domain.CodeTimeout:
+		return "检查超时"
+	case domain.CodeNotFound:
+		return "未找到条目"
+	case domain.CodeConflict:
+		return "已有同名文件"
+	default:
+		return "检查失败"
+	}
+}
+
+func followAirDate(date string) string {
+	t, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d 月 %d 日", t.Month(), t.Day())
+}
+
+func followEpisodeText(title string, ep float64, suffix string) string {
+	if ep > 0 {
+		return fmt.Sprintf("《%s》第 %s 集%s", title, number(ep), suffix)
+	}
+	return fmt.Sprintf("《%s》%s", title, suffix)
+}

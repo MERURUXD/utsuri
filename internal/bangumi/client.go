@@ -112,7 +112,11 @@ func (c *Client) attempt(ctx context.Context, endpoint string, body []byte, imag
 		return nil, -1, networkError(err)
 	}
 	defer func() { <-c.slots }()
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	wait := 20 * time.Second
+	if strings.Contains(endpoint, episodesPath) {
+		wait = 90 * time.Second // often takes most of a minute; callers who cannot wait set a deadline
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	method := http.MethodGet
 	if body != nil {
@@ -278,6 +282,8 @@ func (c *Client) Subject(ctx context.Context, id int) (domain.Subject, error) {
 	return s.value(), nil
 }
 
+const episodesPath = "/v0/episodes"
+
 func (c *Client) Episodes(ctx context.Context, id int) ([]domain.SubjectEpisode, error) {
 	var out []domain.SubjectEpisode
 	for range 100 {
@@ -291,7 +297,7 @@ func (c *Client) Episodes(ctx context.Context, id int) ([]domain.SubjectEpisode,
 				Sort, Ep      float64
 			}
 		}
-		path := fmt.Sprintf("/v0/episodes?subject_id=%d&limit=100&offset=%d", id, len(out))
+		path := fmt.Sprintf(episodesPath+"?subject_id=%d&limit=100&offset=%d", id, len(out))
 		if err := c.decode(ctx, path, nil, &page); err != nil {
 			return nil, err
 		}

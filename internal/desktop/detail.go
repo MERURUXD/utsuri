@@ -216,6 +216,9 @@ func (d *desk) about(v *detail, dlg *editDialog, choose func()) {
 					sub.Aliases = c.Series.Aliases
 				}
 				iconButton("下载", iconDownload, 44, func() { d.showReleases(sub) })
+				if d.App.FollowsAvailable() && canFollow(sub) {
+					d.followButton(sub)
+				}
 			}
 			iconButton("更多", iconMore, 44, nil).PopoverMenuButton(func(m *ui.Menu) {
 				m.Item("从第 1 集重看").Disabled(c.Playable == 0).OnClick(func() { d.playFirst(v) })
