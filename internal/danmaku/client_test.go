@@ -103,7 +103,7 @@ func TestClient(t *testing.T) {
 	check(t, os.WriteFile(path, []byte("video"), 0600))
 	list, exact, err := c.Match(ctx, File{path, 90 * time.Second}, false)
 	check(t, err)
-	if !exact || len(list) != 1 || list[0] != (Episode{123450001, "番", "第1话", -1500 * time.Millisecond}) {
+	if !exact || len(list) != 1 || list[0] != (Episode{domain.Dandanplay, 123450001, 0, "番", "第1话", -1500 * time.Millisecond}) {
 		t.Fatal(list, exact)
 	}
 	got, at, err := c.Comments(ctx, 123450001, false)
@@ -138,7 +138,7 @@ func TestClient(t *testing.T) {
 	broken = false
 	found, err := c.Search(ctx, " 孤独 摇滚 ", "2")
 	check(t, err)
-	if len(found) != 1 || found[0] != (Episode{ID: 7, Anime: "孤独摇滚", Title: "第2话"}) {
+	if len(found) != 1 || found[0] != (Episode{Service: domain.Dandanplay, ID: 7, Anime: "孤独摇滚", Title: "第2话"}) {
 		t.Fatal(found)
 	}
 	if _, err = c.Search(ctx, "别的", ""); domain.CodeOf(err) != domain.CodeUnavailable {

@@ -39,7 +39,7 @@ type Settings struct {
 	DanmakuArea      int     `json:"danmaku_area"`    // percent of the height, from the top
 	DanmakuFixed     bool    `json:"danmaku_fixed"`   // also those that stand still
 	DanmakuMerge     bool    `json:"danmaku_merge"`   // repeated ones show once
-	DanmakuOnline    bool    `json:"danmaku_online"`  // sends what identifies a video to dandanplay
+	DanmakuOnline    bool    `json:"danmaku_online"`  // asks danmaku services about the video being watched
 	Metadata         bool    `json:"metadata"`        // sends the titles of the library to Bangumi
 	MetadataAsked    bool    `json:"metadata_asked"`  // the user was offered Metadata once
 	DownloadFolder   string  `json:"download_folder"` // "" until the user chose one

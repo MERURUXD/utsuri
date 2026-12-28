@@ -188,11 +188,21 @@ type SubtitleTrack struct {
 	Title    string
 }
 
-// DanmakuLink ties an asset to a comment library of the danmaku service. It
+// DanmakuService is where online comments come from. Each numbers its libraries
+// in its own way.
+type DanmakuService string
+
+const (
+	Dandanplay DanmakuService = "dandanplay"
+	Bilibili   DanmakuService = "bilibili"
+)
+
+// DanmakuLink ties an asset to a comment library of a danmaku service. It
 // belongs to the asset because versions differ in length. A manual link is
 // never replaced by an automatic one.
 type DanmakuLink struct {
 	AssetID   AssetID
+	Service   DanmakuService
 	EpisodeID int64 // on the service, 0 when there is no link
 	Title     string
 	Shift     time.Duration // positive values delay the comments

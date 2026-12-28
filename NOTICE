@@ -38,6 +38,11 @@ The BitTorrent engine, github.com/anacrolix/torrent, and some of the modules it
 needs are under the Mozilla Public License 2.0. They are used unmodified; whoever
 passes on a build must say where their source is, which is the address above.
 
+internal/danmaku/bilibili.tsv is taken from bangumi-data
+(https://github.com/bangumi-data/bangumi-data) under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). It keeps only the shows that
+Bilibili streams in mainland China, with their titles and Bangumi IDs.
+
 Data used at run time
 ---------------------
 

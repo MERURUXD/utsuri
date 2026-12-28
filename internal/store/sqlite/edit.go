@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -296,7 +297,7 @@ func (s *Store) SavePrefs(ctx context.Context, p domain.AssetPrefs) error {
 func (s *Store) DanmakuLink(ctx context.Context, id domain.AssetID) (domain.DanmakuLink, error) {
 	l := domain.DanmakuLink{AssetID: id}
 	var shift int64
-	err := s.db.QueryRowContext(ctx, "SELECT episode_id,title,shift,origin FROM danmaku_links WHERE asset_id=?", id).Scan(&l.EpisodeID, &l.Title, &shift, &l.Origin)
+	err := s.db.QueryRowContext(ctx, "SELECT service,episode_id,title,shift,origin FROM danmaku_links WHERE asset_id=?", id).Scan(&l.Service, &l.EpisodeID, &l.Title, &shift, &l.Origin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.DanmakuLink{}, nil
 	}
@@ -305,9 +306,9 @@ func (s *Store) DanmakuLink(ctx context.Context, id domain.AssetID) (domain.Danm
 }
 
 func (s *Store) SaveDanmakuLink(ctx context.Context, l domain.DanmakuLink) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO danmaku_links(asset_id,episode_id,title,shift,origin) VALUES(?,?,?,?,?)
-		ON CONFLICT DO UPDATE SET episode_id=excluded.episode_id,title=excluded.title,shift=excluded.shift,origin=excluded.origin
-		WHERE excluded.origin='manual' OR origin='auto'`, l.AssetID, l.EpisodeID, l.Title, l.Shift.Milliseconds(), l.Origin)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO danmaku_links(asset_id,service,episode_id,title,shift,origin) VALUES(?,?,?,?,?,?)
+		ON CONFLICT DO UPDATE SET service=excluded.service,episode_id=excluded.episode_id,title=excluded.title,shift=excluded.shift,origin=excluded.origin
+		WHERE excluded.origin='manual' OR origin='auto'`, l.AssetID, cmp.Or(l.Service, domain.Dandanplay), l.EpisodeID, l.Title, l.Shift.Milliseconds(), l.Origin)
 	return fail(err)
 }
 

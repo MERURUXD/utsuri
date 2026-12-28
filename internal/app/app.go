@@ -36,8 +36,9 @@ type Deps struct {
 	CoverDir           string // for downloaded covers
 	OAuth              bangumi.OAuth
 	Vault              Vault
-	Danmaku            *danmaku.Client // nil keeps danmaku offline
-	Releases           Releases        // nil, or without Downloads, leaves out downloads
+	Danmaku            *danmaku.Client   // nil leaves out dandanplay
+	Bilibili           *danmaku.Bilibili // nil leaves out its danmaku
+	Releases           Releases          // nil, or without Downloads, leaves out downloads
 	Downloads          Downloader
 	Follows            FollowStore // nil, or without Bangumi or downloads, leaves out follows
 }

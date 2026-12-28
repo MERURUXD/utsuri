@@ -236,6 +236,29 @@ func TestMigrationRollback(t *testing.T) {
 	}
 }
 
+// Links from before there were several services belong to dandanplay.
+func TestUpgradeKeepsDanmakuLinks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v8.db")
+	db, err := sql.Open("sqlite", path)
+	check(t, err)
+	all, err := migrations.ReadDir("migrations")
+	check(t, err)
+	for _, f := range all[:8] {
+		script, err := migrations.ReadFile("migrations/" + f.Name())
+		check(t, err)
+		_, err = db.Exec(string(script))
+		check(t, err)
+	}
+	_, err = db.Exec(`INSERT INTO assets(id,size,hash,original_name,created_at) VALUES(7,1,'h','a.mkv',0);
+		INSERT INTO danmaku_links(asset_id,episode_id,title,shift,origin) VALUES(7,5,'番 1',1000,'manual'); PRAGMA user_version=8`)
+	check(t, err)
+	check(t, db.Close())
+	want := domain.DanmakuLink{AssetID: 7, Service: domain.Dandanplay, EpisodeID: 5, Title: "番 1", Shift: time.Second, Origin: domain.OriginManual}
+	if l, err := openDB(t, path).DanmakuLink(t.Context(), 7); err != nil || l != want {
+		t.Fatal(l, err)
+	}
+}
+
 func TestUpgradeKeepsData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "v1.db")
 	db, err := sql.Open("sqlite", path)
@@ -256,10 +279,10 @@ func TestUpgradeKeepsData(t *testing.T) {
 	if l, err := s.DanmakuLink(ctx, 7); err != nil || l != (domain.DanmakuLink{}) {
 		t.Fatal(l, err)
 	}
-	want := domain.DanmakuLink{AssetID: 7, EpisodeID: 1 << 40, Title: "番 1", Shift: -1500 * time.Millisecond, Origin: domain.OriginManual}
+	want := domain.DanmakuLink{AssetID: 7, Service: domain.Bilibili, EpisodeID: 1 << 40, Title: "番 1", Shift: -1500 * time.Millisecond, Origin: domain.OriginManual}
 	check(t, s.SaveDanmakuLink(ctx, want))
 	auto := want
-	auto.EpisodeID, auto.Origin = 1, domain.OriginAuto
+	auto.Service, auto.EpisodeID, auto.Origin = domain.Dandanplay, 1, domain.OriginAuto
 	check(t, s.SaveDanmakuLink(ctx, auto))
 	if l, err := s.DanmakuLink(ctx, 7); err != nil || l != want {
 		t.Fatal(l, err)
