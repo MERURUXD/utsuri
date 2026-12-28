@@ -10,10 +10,23 @@
 - 文件改名、搬家后，进度和已看状态不丢；硬盘没接上时，记录保留。
 - 播放、续播、自动连播、同一集多个版本切换、外挂字幕自动匹配。
 - 按"真正播过的部分"判断是否看完，直接拖到片尾不算。
-- 桌面端播放时显示视频旁的弹幕文件；命令行还可以在你配置后从弹弹play 获取弹幕。
+- 从 Bangumi 获取封面、简介、评分和分集标题，也可以浏览放送日历里还没下载的番剧。匹配不准的不乱配，可以自己选。
+- 播放时显示视频旁的弹幕文件，也可以从弹弹play 匹配或搜索弹幕。
 - 用 Anime4K 超分，电脑跟不上时自动降档。
 - 识别错了可以改名、合并番剧，或更正某个文件的集数，重新扫描后不会丢。
 - 从不写入、移动或删除你的媒体文件，也不读写你的 mpv 或 IINA 配置。
+
+## 联网
+
+联网功能默认都关闭，开启后只发送下面这些内容：
+
+| 功能 | 服务 | 发送 |
+|---|---|---|
+| 放送日历 | Bangumi | 不发送你的数据 |
+| 番剧资料 | Bangumi | 番名 |
+| 在线弹幕 | 弹弹play | 文件名、大小、时长、前 16 MiB 的哈希，以及你输入的搜索词 |
+
+登录 Bangumi 后会开启番剧资料，可以随时关闭。目前不会同步观看状态。
 
 ## 准备
 
@@ -44,6 +57,8 @@ go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.17 build -skip-dmg -skip-nota
 ```bash
 go run ./cmd/utsuri-desktop -data /tmp/utsuri-dev
 ```
+
+在线弹幕和 Bangumi 登录需要开发者密钥，没有密钥的构建不显示这两项，其余功能不受影响。密钥不在仓库里，自己构建时可以用环境变量提供：`UTSURI_DANDANPLAY_ID`、`UTSURI_DANDANPLAY_SECRET`、`UTSURI_BANGUMI_ID`、`UTSURI_BANGUMI_SECRET`。
 
 ## 命令行
 
@@ -83,4 +98,4 @@ go test -tags mpv ./...
 
 ## 许可证
 
-尚未决定。Homebrew 的 mpv 是 GPL 构建，公开分发前要先处理，见 [NOTICE](NOTICE)。
+代码以 [Apache License 2.0](LICENSE) 发布，取自其他项目的部分见 [NOTICE](NOTICE)。仓库不含 libmpv；Homebrew 的 mpv 是 GPL 构建，把它打包进应用时要遵守 GPL。

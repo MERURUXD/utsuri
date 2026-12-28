@@ -40,7 +40,7 @@ Judge behavior by the current source, tests and running app. Change only the fil
 - Identifiers, comments and logs are English. User-facing failures carry a `domain.Code` so that a UI can localize them.
 - `context.Context` is the first parameter of anything that blocks. Wrap errors with `%w` or `domain.E`.
 - Comments explain why, not what.
-- No GPL source may be copied; the project license is undecided.
+- No GPL or AGPL source may be copied: the project is under Apache-2.0 ([LICENSE](LICENSE)).
 
 ## Tests
 
@@ -54,4 +54,4 @@ Judge behavior by the current source, tests and running app. Change only the fil
 
 ## Git
 
-- `main` always builds. Work on it directly; use a `feat/<module>` branch only for parallel or experimental work. Conventional Commits. Never push.
+- `main` always builds. Work on it directly; use a `feat/<module>` branch only for parallel or experimental work. Conventional Commits. The repository is public: push only when the owner asks, and never commit keys, personal paths or media.
