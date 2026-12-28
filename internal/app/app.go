@@ -34,6 +34,8 @@ type Deps struct {
 	OAuth              bangumi.OAuth
 	Vault              Vault
 	Danmaku            *danmaku.Client // nil keeps danmaku offline
+	Releases           Releases        // nil, or without Downloads, leaves out downloads
+	Downloads          Downloader
 }
 
 // App exposes the catalog operations alongside the composed use cases.

@@ -103,6 +103,7 @@ func TestDefaultAndNormalized(t *testing.T) {
 		DanmakuScale:     49,
 		DanmakuOpacity:   19,
 		DanmakuArea:      60,
+		DownloadUpload:   7,
 		PosterWidth:      281,
 		SidebarHidden:    true,
 	}
@@ -321,6 +322,9 @@ func TestUpdateWritesAtomicallyAndSkipsNoOp(t *testing.T) {
 		"danmaku_online",
 		"metadata",
 		"metadata_asked",
+		"download_folder",
+		"download_upload",
+		"download_seed",
 		"poster_width",
 		"sidebar_hidden",
 	}

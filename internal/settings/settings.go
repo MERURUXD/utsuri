@@ -42,6 +42,9 @@ type Settings struct {
 	DanmakuOnline    bool    `json:"danmaku_online"`  // sends what identifies a video to dandanplay
 	Metadata         bool    `json:"metadata"`        // sends the titles of the library to Bangumi
 	MetadataAsked    bool    `json:"metadata_asked"`  // the user was offered Metadata once
+	DownloadFolder   string  `json:"download_folder"` // "" until the user chose one
+	DownloadUpload   int     `json:"download_upload"` // KiB per second, 0 for no limit
+	DownloadSeed     bool    `json:"download_seed"`   // go on uploading what is done
 	PosterWidth      int     `json:"poster_width"`
 	SidebarHidden    bool    `json:"sidebar_hidden"`
 }
@@ -82,6 +85,7 @@ func Default() Settings {
 		DanmakuOnline:    false,
 		Metadata:         false,
 		MetadataAsked:    false,
+		DownloadUpload:   1024,
 		PosterWidth:      220,
 		SidebarHidden:    false,
 	}
@@ -162,6 +166,12 @@ func (s Settings) Normalized() Settings {
 	case 25, 50, 75, 100:
 	default:
 		s.DanmakuArea = def.DanmakuArea
+	}
+
+	switch s.DownloadUpload {
+	case 0, 128, 512, 1024, 5120:
+	default:
+		s.DownloadUpload = def.DownloadUpload
 	}
 
 	if s.PosterWidth < 160 || s.PosterWidth > 280 {
