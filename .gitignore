@@ -14,3 +14,6 @@ coverage.out
 /AGENTS.override.md
 /.claude/
 /.agents/
+
+# Wrangler state of services/artwork
+.wrangler/

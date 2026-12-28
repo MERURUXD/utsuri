@@ -3,6 +3,9 @@ main = "worker.js"
 compatibility_date = "2026-01-01"
 no_bundle = true
 find_additional_modules = false
+# The cache does nothing on *.workers.dev, so each request there would reach TMDB.
+workers_dev = false
+preview_urls = false
 
 [vars]
 DISABLED = "0"

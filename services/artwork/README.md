@@ -5,13 +5,14 @@
 ## 部署与凭据
 
 1. 在仓库根目录用 Node 24 运行 `node --test services/artwork`。测试模拟上游，无需凭据。
-2. 进入本目录，用 Wrangler 4 执行 `wrangler login`。确认账号、服务名和两个限流命名空间没有冲突，执行 `wrangler deploy`。无需构建，缺少凭据时服务返回 503。
-3. 执行 `wrangler secret put TMDB_TOKEN`，在交互提示中输入 TMDB 的 API Read Access Token，不带 Bearer 前缀。不要写入配置、命令行参数或客户端。用实际域名检查一次未缓存的查询。
-4. 轮换时在 TMDB 申请新令牌，重复上一步，确认回源成功后在 TMDB 撤销旧令牌。若怀疑泄露，立即在 TMDB 撤销，将 `DISABLED` 改为 `"1"` 并重新部署，再执行 `wrangler secret delete TMDB_TOKEN`。恢复时先设置新凭据，再改回 `"0"` 并部署。
+2. 准备一个已在 Cloudflare 生效的域名，选一个没有 DNS 记录的子域名。进入本目录，用 Wrangler 4（4.36 以上）执行 `wrangler login`，确认账号里没有同名服务，也没有占用两个限流命名空间。
+3. 执行 `wrangler deploy --dry-run` 检查配置，再执行 `wrangler deploy --domain <子域名>`。`*.workers.dev` 已关闭，以后每次部署都带上 `--domain`。缺少凭据时服务返回 503。
+4. 执行 `wrangler secret put TMDB_TOKEN`，在交互提示中输入 TMDB 的 API Read Access Token，不带 Bearer 前缀。不要写入配置、命令行参数或客户端。用实际域名检查一次未缓存的查询。
+5. 轮换时在 TMDB 申请新令牌，重复上一步，确认回源成功后在 TMDB 撤销旧令牌。若怀疑泄露，立即在 TMDB 撤销，将 `DISABLED` 改为 `"1"` 并重新部署，再执行 `wrangler secret delete TMDB_TOKEN`。恢复时先设置新凭据，再改回 `"0"` 并部署。
 
 ## 缓存、限流与告警
 
-成功结果保鲜 7 天，404 缓存 1 小时。刷新失败时可返回 30 天内的旧结果，带 `X-Artwork-Stale: 1`。边缘缓存可能提前淘汰。缓存接口在 `*.workers.dev` 上不生效，正式使用要绑定自定义域名。停用开关只影响到达 Worker 的请求。
+成功结果保鲜 7 天，404 缓存 1 小时。刷新失败时可返回 30 天内的旧结果，带 `X-Artwork-Stale: 1`。边缘缓存可能提前淘汰。缓存接口在 `*.workers.dev` 上不生效，所以只用自定义域名。停用开关只影响到达 Worker 的请求。
 
 在 `wrangler.toml` 调整两个 `simple.limit` 并重新部署。默认每个 IP 每分钟 60 次，所有回源共用一个键，每分钟 600 次。[限流绑定](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)按 Cloudflare 节点近似计数，无法保证全球硬上限。
 
