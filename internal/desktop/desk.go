@@ -142,6 +142,7 @@ type desk struct {
 	day      *ui.Signal[int]
 	unfolded bool
 	covers   map[string]*ui.Signal[calendarCover] // of the calendar, by address
+	pictures map[domain.SeriesID]*ui.Signal[*domain.Artwork]
 
 	player *ui.Signal[*player]
 	// under says the player covers the window, so that no page shows.
@@ -165,7 +166,7 @@ func New(h Host) *Desk {
 		account: ui.NewSignal(accountView{}), backdrops: ui.NewSignal(0), artCache: newArtAnalysisCache(), calls: callsOf(h.App), darkHero: ui.NewSignal(domain.SeriesID(0)),
 		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
-		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), day: ui.NewSignal(0), covers: map[string]*ui.Signal[calendarCover]{}, player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade,
+		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), day: ui.NewSignal(0), covers: map[string]*ui.Signal[calendarCover]{}, pictures: map[domain.SeriesID]*ui.Signal[*domain.Artwork]{}, player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade,
 		scrolls: map[string]*ui.ScrollState{}, listings: map[domain.SeriesFilter]*listing{}, details: map[domain.SeriesID]*detail{},
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())

@@ -1,0 +1,53 @@
+package desktop
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"utsuri/internal/domain"
+)
+
+func TestQuarters(t *testing.T) {
+	q := quarterOf("2026-12-10")
+	if q != (quarter{2026, 3}) || q.String() != "秋 2026" || q.add(1) != (quarter{2027, 0}) || q.add(-4).String() != "秋 2025" {
+		t.Errorf("quarters around %v", q)
+	}
+	if !q.add(-1).before(q) || q.before(q) || q.start() != time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC) {
+		t.Error("order of quarters")
+	}
+	if u := quarterOf("2026"); u.known() || u.String() != "其他" {
+		t.Errorf("unknown date %v", u)
+	}
+}
+
+// Without the user's word only local pictures show; with it the rest follows.
+func TestArtForPages(t *testing.T) {
+	r := newRig(t, "海雾与口琴")
+	r.see("最近添加")
+	r.desk.jobs.Wait()
+	id := r.desk.shelf.Peek().cards[0].Series.ID
+	var fetched atomic.Int32
+	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
+		if fetched.Load() == 0 {
+			return domain.Artwork{Logos: []string{"logo"}}, nil
+		}
+		return domain.Artwork{Logos: []string{"logo"}, Backdrop: "wide"}, nil
+	}
+	r.desk.calls.fetchArtwork = func(context.Context, domain.SeriesID) (bool, error) { fetched.Add(1); return true, nil }
+	r.desk.calls.fetchStill = func(_ context.Context, _ domain.SeriesID, ep domain.EpisodeID) (domain.Still, error) {
+		return domain.Still{File: "still", Veiled: "veiled"}, nil
+	}
+	art := func() *domain.Artwork { return r.desk.picturesOf(id).Peek() }
+	needs := []artNeed{{series: id, episode: 5}, {series: id}, {series: listed(7)}}
+
+	r.desk.findArt(t.Context(), nil, needs)
+	r.until("local pictures", func() bool { return len(art().Logos) == 1 })
+	r.desk.jobs.Wait()
+	if fetched.Load() != 0 || art().Backdrop != "" {
+		t.Fatal("fetched without consent")
+	}
+	r.desk.findArt(t.Context(), t.Context(), needs)
+	r.until("the rest", func() bool { return art().Backdrop == "wide" && art().Stills[5].File == "still" })
+}
