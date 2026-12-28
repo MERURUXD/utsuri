@@ -79,11 +79,16 @@ type player struct {
 	tick     func()
 	entered  bool // full screen, by itself
 	leaving  bool
-	fromHere string // the item bill was asked for
+	media    media
+	playTier playback.Upscale
 }
 
 func (d *desk) play(r app.PlayRequest, origin any) {
-	if d.player.Peek() != nil {
+	d.playWithTier(r, origin, playback.Upscale(d.prefs.Peek().Upscale))
+}
+
+func (d *desk) playWithTier(r app.PlayRequest, origin any, tier playback.Upscale) {
+	if d.player.Peek() != nil || d.ctx.Err() != nil {
 		return
 	}
 	set := d.prefs.Peek()
@@ -101,7 +106,7 @@ func (d *desk) play(r app.PlayRequest, origin any) {
 		r.SubtitleLanguages = []string{"zh-Hans", "zh", "zh-Hant"}
 	}
 	p := &player{
-		desk: d, req: r, origin: origin, work: make(chan func(context.Context), 32),
+		desk: d, req: r, origin: origin, playTier: tier, work: make(chan func(context.Context), 32),
 		open: ui.NewSignal[*app.Playback](nil), snap: ui.NewSignal(playback.Snapshot{State: playback.StateOpening, Index: -1, Speed: d.prefs.Peek().Speed, Volume: d.prefs.Peek().Volume}),
 		bill: ui.NewSignal[*billing](nil), tracks: ui.NewSignal(&streams{}),
 		delay: ui.NewSignal(time.Duration(0)), err: ui.NewSignal[error](nil), end: ui.NewSignal(endNone), left: ui.NewSignal(-1),
@@ -128,6 +133,8 @@ func (p *player) serve() {
 		case fn := <-p.work:
 			fn(p.ctx)
 		case <-p.ctx.Done():
+			// Closing the window can cancel the timer for the picture's return.
+			p.shut()
 			return
 		}
 	}
@@ -136,6 +143,7 @@ func (p *player) serve() {
 func (p *player) begin() {
 	p.err.Set(nil)
 	set := p.prefs.Peek()
+	tier := p.playTier
 	p.jobs.Go(func() {
 		pb, err := p.App.OpenPlayer(p.ctx, p.req)
 		if err == nil {
@@ -154,6 +162,9 @@ func (p *player) begin() {
 			}
 			if err == nil && set.Volume != 100 {
 				err = pb.SetVolume(p.ctx, set.Volume)
+			}
+			if err == nil && tier != playback.UpscaleOff && pb.Capabilities().Shaders {
+				err = pb.SetUpscale(p.ctx, tier)
 			}
 			if err != nil {
 				p.Logger.Warn("initial playback settings", "error", err)
@@ -180,7 +191,7 @@ func (p *player) release(pb *app.Playback) {
 }
 
 func (p *player) attach(pb *app.Playback) {
-	if p.leaving {
+	if p.leaving || p.ctx.Err() != nil {
 		return
 	}
 	if p.Screen != nil {
@@ -200,7 +211,7 @@ func (p *player) attach(pb *app.Playback) {
 func (p *player) full() bool { return p.c.TitleBar().Peek().ControlsLeft == 0 }
 
 func (p *player) apply(u playback.Update) {
-	if p.leaving {
+	if p.leaving || p.ctx.Err() != nil {
 		return
 	}
 	s := u.Snapshot
@@ -212,8 +223,10 @@ func (p *player) apply(u playback.Update) {
 		return
 	}
 	if u.Kind == playback.UpdateClosed {
+		p.stopMedia()
 		return
 	}
+	prev := p.snap.Peek()
 	p.snap.Set(s)
 	if !s.Seeking && !p.seeking {
 		p.aim.Set(-1)
@@ -234,11 +247,11 @@ func (p *player) apply(u playback.Update) {
 			p.countdown(-1)
 		}
 	}
-	if s.Item.Path != p.fromHere {
-		p.fromHere = s.Item.Path
+	if s.Generation != prev.Generation {
 		p.aim.Set(-1)
-		p.identify(s.Item)
+		p.identify(s.Item, s.Generation)
 	}
+	p.updateMedia(u, prev)
 	if u.Kind == playback.UpdateTracks || u.Kind == playback.UpdateState && s.State == playback.StatePlaying {
 		p.listTracks()
 	}
@@ -247,7 +260,7 @@ func (p *player) apply(u playback.Update) {
 	}
 }
 
-func (p *player) identify(item playback.Item) {
+func (p *player) identify(item playback.Item, generation playback.Generation) {
 	pb := p.open.Peek()
 	if pb == nil {
 		p.mu.Lock()
@@ -281,9 +294,10 @@ func (p *player) identify(item playback.Item) {
 			p.Logger.Error("identify", "error", err)
 		}
 		p.c.Post(func() {
-			if p.fromHere == item.Path {
+			if !p.leaving && p.ctx.Err() == nil && p.snap.Peek().Generation == generation {
 				p.bill.Set(b)
 				p.delay.Set(prefs.SubtitleDelay)
+				p.publishMedia(b)
 			}
 		})
 	})
@@ -436,7 +450,7 @@ func (p *player) jump(e domain.EpisodeView) {
 // restart opens something else in the same player.
 func (p *player) restart(r app.PlayRequest) {
 	d := p.desk
-	p.quit(func() { d.play(r, p.origin) })
+	p.quit(func() { d.playWithTier(r, p.origin, p.playTier) })
 }
 
 func (p *player) finish() {
@@ -507,6 +521,7 @@ func (p *player) quit(then func()) {
 		return
 	}
 	p.leaving = true
+	p.stopMedia()
 	for _, stop := range []func(){p.rest, p.tick} {
 		if stop != nil {
 			stop()
@@ -556,6 +571,8 @@ func (p *player) shut() {
 		pb := p.pb
 		p.mu.Unlock()
 		p.cancel()
+		// OnWillQuit waits for us. Never wait for the main thread here.
+		p.c.Post(p.stopMedia)
 		if pb != nil {
 			p.release(pb)
 		}

@@ -219,6 +219,7 @@ func (d *desk) watching(*ui.Context) {
 	group("播放",
 		d.flag("从上次位置继续", "", func(v *settings.Settings) *bool { return &v.Resume }),
 		d.flag("播放时自动全屏", "", func(v *settings.Settings) *bool { return &v.AutoFullscreen }),
+		d.pick("默认超分", v.Upscale, tiers(), tierName, func(p *settings.Settings, n string) { p.Upscale = n }),
 		d.pick("默认倍速", number(v.Speed), numbers(speeds...), func(n string) string { return n + "×" }, func(p *settings.Settings, n string) { p.Speed = atof(n) }))
 	group("控制",
 		d.pick("快进快退步长", strconv.Itoa(v.SeekStep), numbers(3, 5, 10, 15, 30, 90), unit("秒"), func(p *settings.Settings, n string) { p.SeekStep = int(atof(n)) }),

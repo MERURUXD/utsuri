@@ -32,6 +32,7 @@ type Settings struct {
 	SubtitleLanguage string  `json:"subtitle_language"`
 	AudioLanguage    string  `json:"audio_language"`
 	Volume           float64 `json:"volume"`
+	Upscale          string  `json:"upscale"` // a playback.Upscale
 	PosterWidth      int     `json:"poster_width"`
 	SidebarHidden    bool    `json:"sidebar_hidden"`
 }
@@ -62,6 +63,7 @@ func Default() Settings {
 		SubtitleLanguage: "zh-Hans",
 		AudioLanguage:    "ja",
 		Volume:           100,
+		Upscale:          "off",
 		PosterWidth:      220,
 		SidebarHidden:    false,
 	}
@@ -122,6 +124,12 @@ func (s Settings) Normalized() Settings {
 	// Collapse -0.0 so equality and JSON output stay canonical.
 	if s.Volume == 0 {
 		s.Volume = 0
+	}
+
+	switch s.Upscale {
+	case "off", "light", "standard", "restore":
+	default:
+		s.Upscale = def.Upscale
 	}
 
 	if s.PosterWidth < 160 || s.PosterWidth > 280 {

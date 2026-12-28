@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -41,6 +42,10 @@ type Host struct {
 	ToggleFullScreen func()
 	OpenSettings     func()
 	ShowMain         func() // brings the main window to the front
+	KeepAwake        func() func()
+	NowPlaying       func(mygo.NowPlayingInfo)
+	ClearPlaying     func()
+	OnMediaCommand   func(func(mygo.MediaCommand, time.Duration)) func()
 }
 
 type pageKind uint8

@@ -28,6 +28,7 @@ func playerBottom(h float32) float32 { return max(16, min(40, h/27)) }
 // view is the player: the picture, and glass over it.
 func (p *player) view() {
 	ui.OnCleanup(func() {
+		p.stopMedia()
 		if p.rest != nil {
 			p.rest()
 		}
@@ -213,7 +214,10 @@ func (p *player) chrome() {
 		bar := ui.Column().Label("播放控制")
 		bar.Material(glassFor(glass.Panel, false)).Style(s.Width(func() s.Length { return s.Px(min(panelW, p.c.Size().Get().Width-32)) }), s.Height(panelH), s.Radius(24), s.Padding(12, 20, 10, 20), s.Gap(6), s.TextColor(white)).Children(func() {
 			ui.Row().Style(s.Height(44)).Children(func() {
-				ui.Row().Style(s.Grow(1), s.Basis(0), s.Gap(4)).Children(p.loudness)
+				ui.Row().Style(s.Grow(1), s.Basis(0), s.Gap(4)).Children(func() {
+					p.loudness()
+					p.speedMenu()
+				})
 				ui.Row().Style(s.Gap(6)).Children(func() {
 					iconButton("上一集", iconPrevious, 38, p.previous).Disabled(func() bool { return p.snap.Get().Index <= 0 })
 					iconButton("后退", iconRewind, 38, func() { p.step(-1) })
@@ -226,8 +230,8 @@ func (p *player) chrome() {
 					iconButton("前进", iconForward, 38, func() { p.step(1) })
 					iconButton("下一集", iconNext, 38, p.advance).Disabled(func() bool { return !p.follows() })
 				})
-				ui.Row().Style(s.Grow(1), s.Basis(0), s.Gap(4), s.Justify(s.End)).Children(func() {
-					p.speedMenu()
+				ui.Row().Style(s.Width(250), s.Gap(4), s.Justify(s.End)).Children(func() {
+					p.upscaleMenu()
 					p.trackMenu()
 					p.listMenu()
 					iconButton("全屏", iconFullscreen, 38, p.ToggleFullScreen)

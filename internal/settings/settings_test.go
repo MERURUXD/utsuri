@@ -34,6 +34,7 @@ func TestDefaultAndNormalized(t *testing.T) {
 		SubtitleLanguage: "zh-Hant",
 		AudioLanguage:    "zh",
 		Volume:           0,
+		Upscale:          "light",
 		PosterWidth:      160,
 		SidebarHidden:    true,
 	}
@@ -52,6 +53,7 @@ func TestDefaultAndNormalized(t *testing.T) {
 		SubtitleLanguage: "off",
 		AudioLanguage:    "en",
 		Volume:           100,
+		Upscale:          "restore",
 		PosterWidth:      280,
 	}
 	if got := validHigh.Normalized(); got != validHigh {
@@ -88,6 +90,7 @@ func TestDefaultAndNormalized(t *testing.T) {
 		SubtitleLanguage: "fr",
 		AudioLanguage:    "de",
 		Volume:           -1,
+		Upscale:          "ultra",
 		PosterWidth:      281,
 		SidebarHidden:    true,
 	}
@@ -293,6 +296,7 @@ func TestUpdateWritesAtomicallyAndSkipsNoOp(t *testing.T) {
 		"subtitle_language",
 		"audio_language",
 		"volume",
+		"upscale",
 		"poster_width",
 		"sidebar_hidden",
 	}
