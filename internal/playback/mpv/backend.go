@@ -23,6 +23,8 @@ type Video int
 const (
 	VideoWindow Video = iota
 	VideoNull
+	// VideoSurface renders into buffers that the host draws. See Backend.Surface.
+	VideoSurface
 )
 
 type Audio int
@@ -37,6 +39,8 @@ type Options struct {
 	Video            Video
 	Audio            Audio
 	HardwareDecoding bool
+	// SubtitleScale sizes subtitles, 1 for as their file says; 0 means 1.
+	SubtitleScale float64
 	// LogFunc runs on the event loop and must return promptly without calling Close.
 	LogFunc func(string)
 }
@@ -61,7 +65,11 @@ type Backend struct {
 	closing                     chan struct{}
 	wg                          sync.WaitGroup
 	once                        sync.Once
+	surface                     *Surface
 }
+
+// Surface is nil unless the engine was opened with VideoSurface.
+func (b *Backend) Surface() *Surface { return b.surface }
 
 var _ playback.Backend = (*Backend)(nil)
 
@@ -84,7 +92,7 @@ func yes(v bool) string {
 // Open constructs an idle engine. The caller owns Close until transferring
 // ownership to playback.New.
 func Open(o Options) (*Backend, error) {
-	if o.Video != VideoNull && o.Video != VideoWindow || o.Audio != AudioNull && o.Audio != AudioDefault {
+	if o.Video < VideoWindow || o.Video > VideoSurface || o.Audio != AudioNull && o.Audio != AudioDefault {
 		return nil, domain.E(domain.CodeInvalidArgument, "output", nil)
 	}
 	a, path, err := lookup(o.LibraryPath)
@@ -102,6 +110,7 @@ func Open(o Options) (*Backend, error) {
 		closing: make(chan struct{}),
 	}
 	if err = b.init(); err != nil {
+		b.stopSurface()
 		if b.h != 0 {
 			a.destroy(b.h)
 		}
@@ -128,14 +137,20 @@ func (b *Backend) init() error {
 		"watch-later-directory": os.DevNull, "access-references": "no",
 		"resume-playback": "no", "save-position-on-quit": "no", "sub-auto": "no", "audio-file-auto": "no", "hwdec": "no",
 	}
-	if !window {
+	switch b.options.Video {
+	case VideoNull:
 		opts["vo"] = "null"
+	case VideoSurface:
+		opts["vo"] = "libmpv"
 	}
 	if b.options.Audio == AudioNull {
 		opts["ao"] = "null"
 	}
 	if b.options.HardwareDecoding {
 		opts["hwdec"] = "auto-safe"
+	}
+	if b.options.SubtitleScale > 0 {
+		opts["sub-scale"] = decimal(b.options.SubtitleScale)
 	}
 	for name, value := range opts {
 		if err := b.check(a.option(b.h, name, value), name); err != nil {
@@ -152,6 +167,11 @@ func (b *Backend) init() error {
 		return err
 	}
 	b.info.Version = b.str("mpv-version")
+	if b.options.Video == VideoSurface {
+		if err := b.startSurface(); err != nil {
+			return err
+		}
+	}
 	if b.options.LogFunc != nil {
 		if err := b.check(a.log(b.h, "warn"), "logging"); err != nil {
 			return err
@@ -175,11 +195,20 @@ func (b *Backend) Close() error {
 		b.wg.Wait()
 		b.gate <- struct{}{}
 		defer func() { <-b.gate }()
+		// The render context must go before the player it draws for.
+		b.stopSurface()
 		// The library stays loaded: it registers Objective-C classes and starts
 		// framework threads that cannot survive being unmapped.
 		b.a.destroy(b.h)
 	})
 	return nil
+}
+
+func (b *Backend) stopSurface() {
+	if b.surface != nil {
+		close(b.surface.stop)
+		<-b.surface.done
+	}
 }
 
 func (b *Backend) with(ctx context.Context, f func() error) error {
@@ -207,6 +236,9 @@ func (b *Backend) Capabilities() playback.Capabilities {
 	if b.options.Video == VideoWindow {
 		c.RenderSurfaceKinds = []string{"window"}
 		c.Shaders = true
+	}
+	if b.options.Video == VideoSurface {
+		c.RenderSurfaceKinds = []string{"surface"}
 	}
 	return c
 }

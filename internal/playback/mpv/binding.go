@@ -72,6 +72,13 @@ type api struct {
 	destroy    func(uintptr)
 	free       func(*byte)
 	message    func(int32) string
+
+	renderCreate   func(*uintptr, uintptr, *renderParam) int32
+	renderCallback func(uintptr, uintptr, uintptr)
+	renderUpdate   func(uintptr) uint64
+	renderDraw     func(uintptr, *renderParam) int32
+	renderSwap     func(uintptr)
+	renderFree     func(uintptr)
 }
 
 func setLocale(h uintptr, category int32) error {
@@ -149,6 +156,9 @@ func bind(path string) (a *api, err error) {
 		"set_option_string": &a.option, "command_ret": &a.command, "command_async": &a.async, "free_node_contents": &a.freeNode,
 		"get_property": &a.get, "set_property_string": &a.set, "observe_property": &a.observe,
 		"request_log_messages": &a.log, "wait_event": &a.wait, "wakeup": &a.wake,
+		"render_context_create": &a.renderCreate, "render_context_set_update_callback": &a.renderCallback,
+		"render_context_update": &a.renderUpdate, "render_context_render": &a.renderDraw,
+		"render_context_report_swap": &a.renderSwap, "render_context_free": &a.renderFree,
 		"terminate_destroy": &a.destroy, "free": &a.free, "error_string": &a.message,
 	} {
 		ptr, e := symbol(h, "mpv_"+name)
