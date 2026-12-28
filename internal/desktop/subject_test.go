@@ -24,6 +24,7 @@ func showCalendar(r *rig, entries ...schedule.Entry) *week {
 	w.Days[time.Monday] = entries
 	r.desk.week.Set(w)
 	r.press("放送日历")
+	r.desk.day.Set(0)
 	r.see(entries[0].Title)
 	r.rest()
 	return w

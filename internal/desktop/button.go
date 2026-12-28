@@ -112,8 +112,8 @@ func squeezed(by float32) s.Attr {
 	return s.Of(ui.Animate(&ui.Transition{Pose: true, Colors: true, Animation: ui.Animation{Duration: hoverTime, Ease: arrive}}), s.Pressed(s.Scale(1-by)))
 }
 
-// roundButton shows an icon alone, which v gives: a *mark, or a func() *mark
-// for one that changes with a state. Its label shows as a tooltip.
+// roundButton shows an icon alone, which v gives: a *mark, a func() *mark for
+// one that changes with a state, or a function that draws it. Its label shows as a tooltip.
 func roundButton[V ui.StringValue](label V, v any, side float32, o dressing, do func()) ui.Element {
 	b := ui.ButtonBase().Label(label).Tooltip(label)
 	over := hovering(b)
@@ -133,6 +133,8 @@ func roundButton[V ui.StringValue](label V, v any, side float32, o dressing, do 
 			g = glyph(v, pic, over)
 		case func() *mark:
 			g = glyphOf(v, pic)
+		case func(size float32, over func() bool) ui.Element:
+			g = v(pic, over)
 		}
 		if o.dress == ghost {
 			g.Style(fadeOpacity, s.Opacity(func() float32 {

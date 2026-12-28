@@ -137,6 +137,12 @@ type desk struct {
 	shelf  *ui.Signal[*shelf]
 	scan   *ui.Signal[*scanning]
 	week   *ui.Signal[*week]
+	// day is the one the calendar shows, from Monday. unfolded says that it has
+	// come in once with all its motion.
+	day      *ui.Signal[int]
+	unfolded bool
+	covers   map[string]*ui.Signal[calendarCover] // of the calendar, by address
+
 	player *ui.Signal[*player]
 	// under says the player covers the window, so that no page shows.
 	under *ui.Signal[bool]
@@ -159,7 +165,7 @@ func New(h Host) *Desk {
 		account: ui.NewSignal(accountView{}), backdrops: ui.NewSignal(0), artCache: newArtAnalysisCache(), calls: callsOf(h.App), darkHero: ui.NewSignal(domain.SeriesID(0)),
 		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
-		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade,
+		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), day: ui.NewSignal(0), covers: map[string]*ui.Signal[calendarCover]{}, player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade,
 		scrolls: map[string]*ui.ScrollState{}, listings: map[domain.SeriesFilter]*listing{}, details: map[domain.SeriesID]*detail{},
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
@@ -387,6 +393,13 @@ func (d *desk) open(r route) {
 	if r.page == pageLibrary {
 		d.filter = r.filter
 	}
+	if r.page == pageSchedule {
+		_, today := weekOf(time.Now())
+		d.day.Set(today)
+		if !d.unfolded {
+			d.turn = fade // the days bring it in
+		}
+	}
 	if r.page.nested() {
 		d.trail = append(d.trail, d.at.Peek())
 	} else {
@@ -507,6 +520,7 @@ func (d *desk) scanRoot(ctx context.Context, root domain.LibraryRoot) (library.R
 type week struct {
 	schedule.Week
 	owned  map[int]domain.SeriesID
+	airing map[int]app.SeasonEpisode // this week's, of what is owned
 	failed error
 	busy   bool
 }
@@ -528,18 +542,26 @@ func (d *desk) loadWeek(force bool) {
 	d.run(func(ctx context.Context) func() {
 		w, ok := d.Schedule.Cached()
 		v := &week{Week: w}
+		fetched := false
 		if force || !ok || !w.Complete() || time.Since(w.FetchedAt) > 12*time.Hour {
 			if fresh, err := d.Schedule.Fetch(ctx); err == nil {
-				v.Week = fresh
+				v.Week, fetched = fresh, true
 			} else {
 				d.Logger.Warn("schedule", "error", err)
 				v.failed = err
 			}
 		}
 		v.owned = d.owned(ctx, v.Week)
+		v.airing = d.airings(ctx, v.Week, v.owned)
+		files := d.cachedCovers(v.Week)
 		return func() {
-			if d.prefs.Peek().Schedule {
-				d.week.Set(v)
+			if !d.prefs.Peek().Schedule {
+				return
+			}
+			d.takeCovers(files, fetched)
+			d.week.Set(v)
+			if force && v.failed != nil && !v.FetchedAt.IsZero() { // else the page itself says so
+				d.failAgain("刷新失败，请检查网络", func() { d.loadWeek(true) })
 			}
 		}
 	})

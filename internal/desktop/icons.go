@@ -87,6 +87,7 @@ var (
 	iconEyeOff    = outline("eye-off")
 
 	duoFilm     = duotone("film")
+	duoCalendar = duotone("calendar-days")
 	duoFolder   = duotone("folder")
 	duoDrive    = duotone("hard-drive")
 	duoClock    = duotone("history")

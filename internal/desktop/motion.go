@@ -23,6 +23,10 @@ var (
 	foldTime  = 420 * time.Millisecond
 	openTime  = 420 * time.Millisecond
 
+	// The calendar's days come in before what is in them unfolds.
+	unfoldWait = 180 * time.Millisecond
+	frameTime  = 16 * time.Millisecond
+
 	fadeColors = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverTime}})
 	// fadeOpacity is for what gets clearer under the pointer.
 	fadeOpacity = ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime}})
@@ -32,6 +36,8 @@ var (
 		s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
 	)
 	appear = from(0, 8)
+	// blend turns the color behind a page into another.
+	blend = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: enterTime, Ease: ui.Linear}})
 
 	// settle moves the rows of a list into the room others leave.
 	settle = s.Of(
@@ -52,6 +58,17 @@ func from(x, y float32) s.Attr {
 		ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: enterTime, Ease: arrive}, ExitDuration: leaveTime}),
 		s.Enter(s.Opacity(0), s.X(x), s.Y(y)), s.Exit(s.Opacity(0)),
 	)
+}
+
+// arriving is from for what is deeper in a part that appears as a whole, where
+// an Enter does not play, and for what follows something else with a delay.
+func arriving(x, y float32, delay time.Duration) s.Attr {
+	k := ui.NewAnimated(0, ui.Animation{Duration: enterTime, Ease: arrive, Delay: delay})
+	k.Set(1)
+	return s.Of(ui.LiveOpacity(k), ui.LivePose(func() s.Transform {
+		left := 1 - k.Get()
+		return s.Transform{X: x * left, Y: y * left}
+	}))
 }
 
 // What carries over from one view to the next has one of these identities in

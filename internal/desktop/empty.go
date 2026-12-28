@@ -107,17 +107,24 @@ var wireWall = wire(func(w wires) {
 	w.p.Line(x, y-a, x, y+a, 2.5, white)
 })
 
-// The days of the schedule.
+// A week of which one day is open.
 var wireWeek = wire(func(w wires) {
-	for i, n := range []int{3, 2, 3} {
-		x := 14 + 32.5*float32(i)
-		w.card(x, 18, 27, 54)
-		w.title(x+4, 23, 9)
-		for j := range n {
-			y := 32 + 12*float32(j)
-			w.slot(x+3, y, 21, 9)
-			w.bar(x+6, y+3, 15-4*float32((i+j)%2))
-		}
+	fill := func(x, y, wide, high, r, k float32) { w.p.Fill(w.at(x, y, wide, high), w.faint(k), r*w.k) }
+	w.card(6.25, 8.25, 107.5, 61.5)
+	for _, x := range []float32{12, 26, 40, 68, 82, 96} {
+		fill(x, 15.5, 5, 3, 1.5, 0.34)
+	}
+	fill(51.5, 13, 15, 16, 3.5, 0.16)
+	fill(54, 15.5, 5, 3, 1.5, 0.55)
+	for _, x := range []float32{12, 40, 82, 96} {
+		fill(x, 21, 4, 6, 1, 0.26)
+	}
+	fill(85, 21, 4, 6, 1, 0.4)
+	fill(99, 21, 4, 6, 1, 0.4)
+	for _, x := range []float32{12, 45.5, 79} {
+		fill(x, 35, 18, 27, 2.5, 0.24)
+		fill(x+21, 42, 9, 2.5, 1.25, 0.5)
+		fill(x+21, 47, 6.5, 2, 1, 0.28)
 	}
 })
 

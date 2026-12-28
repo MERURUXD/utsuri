@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"maps"
+	"reflect"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -19,10 +20,11 @@ func (d *desk) matchWeek() {
 	}
 	d.run(func(ctx context.Context) func() {
 		owned := d.owned(ctx, w.Week)
+		airing := d.airings(ctx, w.Week, owned)
 		return func() {
-			if d.shelf.Peek() == library && d.week.Peek() == w && !maps.Equal(w.owned, owned) {
+			if d.shelf.Peek() == library && d.week.Peek() == w && !(maps.Equal(w.owned, owned) && reflect.DeepEqual(w.airing, airing)) {
 				next := *w
-				next.owned = owned
+				next.owned, next.airing = owned, airing
 				d.week.Set(&next)
 				if r := d.at.Peek(); r.page == pageSeries && r.series < 0 && owned[r.entry.ID] != 0 {
 					d.at.Set(route{page: pageSeries, series: owned[r.entry.ID]})
@@ -46,6 +48,7 @@ func (d *desk) listedDetail(e schedule.Entry) *detail {
 	}
 	v := &detail{entry: &e, waiting: true}
 	d.describe(v, sub)
+	v.card.Series.CoverPath = d.calendarCover(e.Cover).Peek().file
 	return v
 }
 
@@ -142,7 +145,7 @@ func (d *desk) loadListed(r route, view *ui.Signal[*detail], art *ui.Signal[*dom
 					update(func(v *detail) {
 						v.meta.Episodes, v.meta.CheckedAt = seen.Episodes, seen.CheckedAt
 						v.waiting = seen.CheckedAt.IsZero()
-						v.card.Series.CoverPath = cover
+						v.card.Series.CoverPath = cmp.Or(cover, v.card.Series.CoverPath)
 						d.describe(v, seen.Subject)
 					})
 				})

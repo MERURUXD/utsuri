@@ -29,6 +29,11 @@ func (d *desk) fail(text string) {
 	d.c.AddToast(ui.Toast{ID: text, Title: text, Type: failed, Timeout: failLife})
 }
 
+// failAgain is fail with a button to try once more.
+func (d *desk) failAgain(text string, retry func()) {
+	d.c.AddToast(ui.Toast{ID: text, Title: text, Type: failed, Timeout: failLife, Action: "重试", OnAction: retry})
+}
+
 // undo tells that something was done, with a way back.
 func (d *desk) undo(text string, back func()) {
 	d.c.AddToast(ui.Toast{ID: text, Title: text, Action: "撤销", OnAction: back, Timeout: undoLife})

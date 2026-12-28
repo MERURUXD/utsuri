@@ -307,6 +307,8 @@ func (d *desk) bar() {
 		switch r := d.at.Get(); r.page {
 		case pageHome:
 			return over("home", 180)
+		case pageSchedule:
+			return over("schedule", 8)
 		case pageSeries:
 			return over(seriesScroll(r.series), 90)
 		}
@@ -443,7 +445,9 @@ func (d *desk) tools(r route) {
 			}
 		})
 		roundButton("媒体库文件夹", iconFolders, barHeight, dressing{dress: glassy}, func() { d.open(route{page: pageFolders}) })
-	case pageSchedule, pageExplore:
+	case pageSchedule:
+		ui.Show(func() bool { return d.prefs.Get().Schedule }, d.refreshButton)
+	case pageExplore:
 		ui.Show(func() bool { return d.prefs.Get().Schedule }, func() {
 			barButton("刷新", iconRefresh, func() { d.loadWeek(true) }).Disabled(func() bool { w := d.week.Get(); return w != nil && w.busy })
 		})
@@ -458,6 +462,18 @@ func (d *desk) tools(r route) {
 			ui.AlertButton{Label: "取消"},
 			ui.AlertButton{Label: "清空", Destructive: true, OnClick: func() { d.change("clear history", d.App.ClearHistory) }})
 	}
+}
+
+// refreshButton turns its icon once for each press.
+func (d *desk) refreshButton() {
+	turn := ui.NewAnimated(0, ui.Animation{Duration: openTime, Ease: glide})
+	icon := func(size float32, _ func() bool) ui.Element {
+		return glyph(iconRefresh, size).Style(ui.LivePose(ui.AnimatedPose{Rotate: turn}))
+	}
+	roundButton("刷新", icon, barHeight, dressing{dress: glassy}, func() {
+		turn.Set(turn.Target() + 360)
+		d.loadWeek(true)
+	}).Disabled(func() bool { w := d.week.Get(); return w != nil && w.busy })
 }
 
 func (d *desk) dropHint() {

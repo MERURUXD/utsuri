@@ -55,6 +55,12 @@ func numeral(e *domain.Episode) func() {
 // art shows a cover in a box of w by h DIPs, over the sleeve that stands in
 // until it is read, or for good when there is none.
 func (d *desk) art(t tone, file string, w, h float32) ui.Element {
+	return d.artAt(t, file, w, h, max(w, h))
+}
+
+// artAt reads the cover for a longer side of side DIPs, for one that shows in
+// several sizes: it is there at once in each.
+func (d *desk) artAt(t tone, file string, w, h, side float32) ui.Element {
 	c := ui.Current()
 	el := sleeve(t, w, h, nil)
 	if file == "" {
@@ -62,7 +68,7 @@ func (d *desk) art(t tone, file string, w, h float32) ui.Element {
 	}
 	return el.Style(s.BorderWidth(0)).Children(func() {
 		ui.DynamicOn(c.Scale().Get, func(scale float32) {
-			img := d.gallery.hold(picture{file, int(math.Ceil(float64(max(w, h) * scale)))})
+			img := d.gallery.hold(picture{file, int(math.Ceil(float64(side * scale)))})
 			ready := img.Peek() != nil
 			ui.Show(func() bool { return img.Get() != nil }, func() {
 				in := ui.Image(func() ui.ImageSource { return img.Get() }).Fit(ui.Cover).AccessHidden(true).Style(cover, s.Width(s.Fill), s.Height(s.Fill))
