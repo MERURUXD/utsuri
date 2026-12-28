@@ -42,7 +42,7 @@ func newSurface() *Surface {
 func (s *Surface) SetWake(f func()) {
 	s.mu.Lock()
 	s.wake = f
-	ready := s.picture.Serial != 0
+	ready := s.picture.Buffer != 0
 	s.mu.Unlock()
 	if ready && f != nil {
 		f()
@@ -62,17 +62,20 @@ func (s *Surface) Resize(w, h int) {
 	}
 }
 
-// Take returns the latest picture and whether it is another than Take last
-// returned. ok is false before the first one.
-func (s *Surface) Take() (p Picture, changed, ok bool) {
+// Take hands the latest picture to use, with whether it is another than Take
+// last gave, and reports whether there was one. The engine may free the buffer
+// as soon as use returns, so use must retain what it keeps. It must return
+// promptly and not call the surface.
+func (s *Surface) Take(use func(p Picture, changed bool)) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.picture.Serial == 0 {
-		return Picture{}, false, false
+	if s.closed || s.picture.Buffer == 0 {
+		return false
 	}
-	changed = s.picture.Serial != s.seen
+	changed := s.picture.Serial != s.seen
 	s.seen = s.picture.Serial
-	return s.picture, changed, true
+	use(s.picture, changed)
+	return true
 }
 
 // Frames counts the pictures rendered so far.
@@ -95,6 +98,13 @@ func (s *Surface) publish(p Picture) {
 	if wake != nil {
 		wake()
 	}
+}
+
+// withdraw takes back the latest picture, so that its buffer can be freed.
+func (s *Surface) withdraw() {
+	s.mu.Lock()
+	s.picture.Buffer = 0
+	s.mu.Unlock()
 }
 
 func (s *Surface) wanted() (w, h int) {

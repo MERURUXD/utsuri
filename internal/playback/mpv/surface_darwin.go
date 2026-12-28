@@ -238,7 +238,8 @@ func (r *renderer) resize(w, h int) error {
 		}
 		ring = append(ring, t)
 	}
-	// The host retains the buffers it still shows.
+	// The host retains the buffers it still shows, but must not take one now.
+	r.s.withdraw()
 	r.g.free(r.ring)
 	r.ring, r.next, r.w, r.h = ring, 0, w, h
 	return nil

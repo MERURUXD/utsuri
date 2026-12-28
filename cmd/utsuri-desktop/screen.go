@@ -26,21 +26,20 @@ func (s *screen) Resize(w, h int) {
 	s.Surface.Resize(w, h)
 }
 
-func (s *screen) Frame(time.Time) (ui.VideoPicture, bool, bool) {
-	p, changed, ok := s.Take()
-	if !ok || p.Buffer == 0 {
-		return ui.VideoPicture{}, false, false
-	}
-	s.width, s.height = p.Width, p.Height
-	v, known := s.pictures[p.Buffer]
-	if !known {
-		if len(s.pictures) > 8 {
-			clear(s.pictures)
+func (s *screen) Frame(time.Time) (v ui.VideoPicture, changed, ok bool) {
+	ok = s.Take(func(p mpv.Picture, fresh bool) {
+		changed = fresh
+		s.width, s.height = p.Width, p.Height
+		var known bool
+		if v, known = s.pictures[p.Buffer]; !known {
+			if len(s.pictures) > 8 {
+				clear(s.pictures)
+			}
+			v = wrap(p.Buffer)
+			s.pictures[p.Buffer] = v
 		}
-		v = wrap(p.Buffer)
-		s.pictures[p.Buffer] = v
-	}
-	return v, changed, true
+	})
+	return v, changed, ok
 }
 
 func (s *screen) State() (ui.VideoState, error) {

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ebitengine/purego"
+
 	"utsuri/internal/playback"
 )
 
@@ -39,7 +41,10 @@ func TestSurface(t *testing.T) {
 	must(t, b.Open(context.Background(), playback.OpenRequest{Generation: 1, Path: path}))
 	waitFrames(t, s, 15)
 	<-woke
-	p, changed, ok := s.Take()
+	var p Picture
+	var changed bool
+	take := func() bool { return s.Take(func(v Picture, c bool) { p, changed = v, c }) }
+	ok := take()
 	if !ok || !changed || p.Buffer == 0 || p.Width != 320 || p.Height != 240 {
 		t.Fatalf("picture %+v changed=%v ok=%v", p, changed, ok)
 	}
@@ -49,14 +54,38 @@ func TestSurface(t *testing.T) {
 	before := s.Frames()
 	s.Resize(640, 360)
 	waitFrames(t, s, before+1)
-	if p, _, _ = s.Take(); p.Width != 640 {
+	if !take() || p.Width != 640 {
 		t.Fatalf("not resized: %+v", p)
 	}
 	must(t, b.Close())
-	if _, _, ok = s.Take(); ok {
+	if take() {
 		t.Fatal("picture after close")
 	}
 	s.Resize(10, 10)
+}
+
+// A new size frees the buffers while the host may be taking a picture.
+func TestSurfaceResizeWhileTaking(t *testing.T) {
+	path, _ := clip(t)
+	b, err := Open(Options{Video: VideoSurface, Audio: AudioNull})
+	must(t, err)
+	defer b.Close()
+	cf, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_NOW)
+	must(t, err)
+	var retain func(uintptr) uintptr
+	var release func(uintptr)
+	purego.RegisterLibFunc(&retain, cf, "CFRetain")
+	purego.RegisterLibFunc(&release, cf, "CFRelease")
+	s := b.Surface()
+	must(t, b.Open(t.Context(), playback.OpenRequest{Generation: 1, Path: path}))
+	waitFrames(t, s, 2)
+	n := 0
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); n++ {
+		if n%2000 == 0 {
+			s.Resize(320+n/2000%7*16, 240)
+		}
+		s.Take(func(p Picture, _ bool) { release(retain(p.Buffer)) })
+	}
 }
 
 func TestSurfaceLifecycle(t *testing.T) {
