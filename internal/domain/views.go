@@ -2,7 +2,8 @@ package domain
 
 import "time"
 
-// SeriesFilter narrows a poster-wall query.
+// SeriesFilter narrows a poster-wall query. The catalog compares only what the
+// library has; app.App also knows of episodes still to come.
 type SeriesFilter string
 
 const (
@@ -37,7 +38,8 @@ type SeriesCard struct {
 	Series        Series
 	Episodes      int
 	Watched       int
-	Playable      int // episodes with an available source
+	Playable      int  // episodes with an available source
+	Started       bool // an episode was left in the middle
 	Next          *Episode
 	LastWatchedAt *time.Time
 }

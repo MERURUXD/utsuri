@@ -304,7 +304,7 @@ func (a *App) SkipFollowEpisode(ctx context.Context, subject int, episode float6
 func followedEpisodes(f domain.Follow) []domain.SubjectEpisode {
 	out := make([]domain.SubjectEpisode, 0, len(f.Episodes))
 	for _, e := range f.Episodes {
-		out = append(out, domain.SubjectEpisode{Kind: domain.EpisodeRegular, Number: e.Number, Sort: e.Sort})
+		out = append(out, domain.SubjectEpisode{Kind: domain.EpisodeRegular, Number: e.Number, Sort: e.Sort, AirDate: e.AirDate})
 	}
 	return out
 }
@@ -351,20 +351,7 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 	if err != nil {
 		return err
 	}
-	names := map[string]bool{}
-	season := 0
-	for _, name := range subjectNames(f.Subject) {
-		key, n := numbering.SplitSeason(name)
-		if key != "" {
-			names[key] = true
-		}
-		if season == 0 && n > 0 {
-			season = n
-		}
-	}
-	if season == 0 {
-		season = 1
-	}
+	season := seasonNamed(f.Subject)
 	own := func(p numbering.Place, ok bool) {
 		if !ok || p.Subject != id || p.Doubt {
 			return
@@ -376,16 +363,8 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 	whole := map[float64]float64{} // -1 where two series disagree
 	for _, card := range cards {
 		s := card.Series
-		byName := false
 		_, localSeason := numbering.SplitSeason(s.Title)
-		for _, name := range append([]string{s.Title, s.OriginalTitle}, s.Aliases...) {
-			key, n := numbering.SplitSeason(name)
-			if names[key] && (n == 0 || n == season) {
-				byName = true
-				break
-			}
-		}
-		if linked[id] != s.ID && !byName {
+		if linked[id] != s.ID && !sameSeries(s, f.Subject) {
 			continue
 		}
 		eps, err := a.Episodes(ctx, s.ID)

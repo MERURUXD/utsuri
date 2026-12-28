@@ -38,12 +38,11 @@ func (s *Store) matches(v domain.Series, text, key string) bool {
 
 type summary struct {
 	domain.SeriesCard
-	resume bool
-	first  *domain.Episode
+	first *domain.Episode
 }
 
 func (c *summary) add(e domain.Episode, watched, playable, resume bool, at *int64) {
-	c.resume = c.resume || resume
+	c.Started = c.Started || resume
 	if e.Kind.Extra() {
 		return
 	}
@@ -72,11 +71,11 @@ func (c *summary) include(filter domain.SeriesFilter) bool {
 	case domain.FilterFavorite:
 		return c.Series.Favorite
 	case domain.FilterWatching:
-		return c.resume || c.Watched > 0 && c.Watched < c.Episodes
+		return c.Started || c.Watched > 0 && c.Watched < c.Episodes
 	case domain.FilterWatched:
 		return c.Watched > 0 && c.Watched == c.Episodes
 	case domain.FilterUnwatched:
-		return c.Watched == 0 && !c.resume
+		return c.Watched == 0 && !c.Started
 	}
 	return true
 }
