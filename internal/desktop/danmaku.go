@@ -100,6 +100,8 @@ type danmakuState struct {
 	origin     ui.Signal[domain.Origin]
 	total      ui.Signal[int]
 	candidates ui.Signal[[]app.DanmakuEpisode]
+	service    ui.Signal[domain.DanmakuService]
+	unlisted   ui.Signal[bool]
 	status     ui.Signal[danmakuStatus]
 	err        ui.Signal[error]
 	picker     ui.Signal[bool]
@@ -127,6 +129,8 @@ func (d *danmakuState) reset() {
 	d.origin.Set("")
 	d.total.Set(0)
 	d.candidates.Set(nil)
+	d.service.Set("")
+	d.unlisted.Set(false)
 	d.err.Set(nil)
 }
 
@@ -398,7 +402,7 @@ func (d *desk) danmakuSettings() {
 		d.whenDanmaku(d.flag("显示固定弹幕", "", func(v *settings.Settings) *bool { return &v.DanmakuFixed })),
 		d.whenDanmaku(d.flag("合并重复弹幕", "", func(v *settings.Settings) *bool { return &v.DanmakuMerge })))
 	if d.App.DanmakuAvailable() {
-		rows = append(rows, d.flag("在线匹配弹幕", "向 dandanplay 发送文件名、大小、时长和前 16 MiB 哈希", func(v *settings.Settings) *bool { return &v.DanmakuOnline }))
+		rows = append(rows, d.flag("在线匹配弹幕", danmakuDisclosure(d.App.DanmakuServices()), func(v *settings.Settings) *bool { return &v.DanmakuOnline }))
 	}
 	group("弹幕", rows...)
 }

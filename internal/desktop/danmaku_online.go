@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -23,6 +24,8 @@ func (d *danmakuState) applyLoaded(data app.Danmaku, list *comments) {
 	d.origin.Set(data.Link.Origin)
 	d.total.Set(data.Total)
 	d.candidates.Set(data.Candidates)
+	d.service.Set(data.Link.Service)
+	d.unlisted.Set(data.Unlisted)
 	d.status.Set(danmakuReady)
 	if data.Source == app.DanmakuOnline && data.Link.Origin == domain.OriginManual {
 		d.manual = true
@@ -232,6 +235,26 @@ func (p *player) danmakuOnlineView() {
 	}
 }
 
+func serviceName(v domain.DanmakuService) string {
+	if v == domain.Bilibili {
+		return "B 站"
+	}
+	return "弹弹play"
+}
+
+// danmakuDisclosure says what matching sends, and to whom.
+func danmakuDisclosure(services []domain.DanmakuService) string {
+	var out []string
+	for _, v := range services {
+		if v == domain.Bilibili {
+			out = append(out, "向 B 站请求所看番剧的分集和弹幕，不发送文件信息")
+		} else {
+			out = append(out, "向弹弹play 发送文件名、大小、时长和前 16 MiB 哈希")
+		}
+	}
+	return strings.Join(out, "；")
+}
+
 func danmakuFailure(err error) string {
 	switch {
 	case errors.Is(err, app.ErrDanmakuUnauthorized):
@@ -240,6 +263,8 @@ func danmakuFailure(err error) string {
 		return "弹幕请求过于频繁，请稍后再试"
 	case domain.CodeOf(err) == domain.CodeInvalidArgument:
 		return "请输入至少 2 个字"
+	case domain.CodeOf(err) == domain.CodeNotFound:
+		return "没有找到这个弹幕，可能已下架"
 	default:
 		return "无法连接弹幕服务，请检查网络"
 	}
@@ -272,6 +297,8 @@ type danmakuMenuState struct {
 	errMsg    string
 	hasList   bool
 	allCount  int
+	service   domain.DanmakuService
+	unlisted  bool
 }
 
 func (p *player) danmakuSourceSection(shut func()) {
@@ -285,6 +312,8 @@ func (p *player) danmakuSourceSection(shut func()) {
 			origin:    d.origin.Get(),
 			total:     d.total.Get(),
 			candCount: len(d.candidates.Get()),
+			service:   d.service.Get(),
+			unlisted:  d.unlisted.Get(),
 		}
 		if err := d.err.Get(); err != nil {
 			st.errMsg = danmakuFailure(err)
@@ -340,11 +369,11 @@ func (p *player) danmakuSourceSection(shut func()) {
 			case app.DanmakuOnline:
 				name := st.title
 				if name == "" {
-					name = "dandanplay"
+					name = serviceName(st.service)
 				}
 				ui.Column().Style(s.Padding(6, 10, 4, 10), s.Gap(2)).Children(func() {
 					ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(ink), cut)
-					ui.Text(fmt.Sprintf("dandanplay，%d 条", st.total)).Style(small)
+					ui.Text(fmt.Sprintf("%s，%d 条", serviceName(st.service), st.total)).Style(small)
 				})
 				menuAction("选择弹幕…", iconSearch, openPicker)
 				menuAction("重新获取", iconRefresh, p.refreshDanmaku)
@@ -352,7 +381,11 @@ func (p *player) danmakuSourceSection(shut func()) {
 					menuAction("恢复自动匹配", iconClose, p.unlinkDanmaku)
 				}
 			default:
-				heading("未匹配到弹幕")
+				if st.unlisted {
+					heading("B 站没有这部番剧")
+				} else {
+					heading("未匹配到弹幕")
+				}
 				for _, c := range d.candidates.Peek() {
 					ep := c
 					label := candidateLabel(ep)
@@ -378,42 +411,54 @@ func (p *player) danmakuSourceSection(shut func()) {
 }
 
 type danmakuSearchRow struct {
-	key    int64 // positive episode ID; negative for work header rows
+	key    int64 // positive for episodes, negative for work header rows
 	work   string
 	ep     app.DanmakuEpisode
 	header bool
 }
 
 func groupDanmakuEpisodes(eps []app.DanmakuEpisode) []danmakuSearchRow {
+	type library struct {
+		service domain.DanmakuService
+		id      int64
+	}
+	type origin struct {
+		service domain.DanmakuService
+		season  int64
+		work    string
+	}
 	type group struct {
-		work string
-		eps  []app.DanmakuEpisode
+		origin
+		eps []app.DanmakuEpisode
 	}
 	var groups []group
-	byWork := map[string]int{}
-	seenID := map[int64]bool{}
+	byWork := map[origin]int{}
+	seen := map[library]bool{}
 	for _, ep := range eps {
-		if ep.ID <= 0 || seenID[ep.ID] {
+		if ep.ID <= 0 || seen[library{ep.Service, ep.ID}] {
 			continue
 		}
-		seenID[ep.ID] = true
+		seen[library{ep.Service, ep.ID}] = true
 		work := strings.TrimSpace(ep.Anime)
 		if work == "" {
 			work = "其他"
 		}
-		idx, ok := byWork[work]
+		from := origin{ep.Service, ep.Work, work}
+		idx, ok := byWork[from]
 		if !ok {
 			idx = len(groups)
-			byWork[work] = idx
-			groups = append(groups, group{work: work})
+			byWork[from] = idx
+			groups = append(groups, group{origin: from})
 		}
 		groups[idx].eps = append(groups[idx].eps, ep)
 	}
 	var out []danmakuSearchRow
+	next := int64(1) // services number alike, so their IDs are no keys
 	for i, g := range groups {
-		out = append(out, danmakuSearchRow{key: -int64(i + 1), work: g.work, header: true})
+		out = append(out, danmakuSearchRow{key: -int64(i + 1), work: g.work + " · " + serviceName(g.service), header: true})
 		for _, ep := range g.eps {
-			out = append(out, danmakuSearchRow{key: ep.ID, ep: ep})
+			out = append(out, danmakuSearchRow{key: next, ep: ep})
+			next++
 		}
 	}
 	return out
@@ -511,6 +556,10 @@ func (p *player) danmakuDialogBody() {
 		})
 	}
 
+	placeholder := "搜索番剧"
+	if slices.Contains(p.App.DanmakuServices(), domain.Bilibili) {
+		placeholder = "搜索番剧，或粘贴 B 站番剧链接"
+	}
 	pickEpisode := func(ep app.DanmakuEpisode) {
 		if ep.ID <= 0 {
 			return
@@ -533,7 +582,7 @@ func (p *player) danmakuDialogBody() {
 
 	ui.Text("选择弹幕").Role(ui.RoleHeading).Style(h3)
 	ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
-		search := ui.TextInput(query).Placeholder("搜索番剧").OnSubmit(runSearch)
+		search := ui.TextInput(query).Placeholder(placeholder).OnSubmit(runSearch)
 		search.OnTextKey(func(k ui.TextKey) bool {
 			if k.Key == ui.KeyDown {
 				list := rows.Peek()

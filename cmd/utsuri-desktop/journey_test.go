@@ -21,6 +21,7 @@ import (
 
 	"utsuri/internal/app"
 	"utsuri/internal/bangumi"
+	"utsuri/internal/danmaku"
 	"utsuri/internal/desktop"
 	"utsuri/internal/domain"
 	"utsuri/internal/library"
@@ -87,7 +88,7 @@ func launch(t *testing.T, data string, video mpv.Video, network transport) *jour
 	var surfaces screens
 	deps := app.Deps{Catalog: db, Store: db, Prober: prober, Logger: log,
 		Scanner: &library.Scanner{Store: db, Parse: parser.ParseFolder, Prober: prober},
-		Bangumi: &bangumi.Client{HTTP: client}, CoverDir: filepath.Join(data, "covers"),
+		Bangumi: &bangumi.Client{HTTP: client}, Bilibili: &danmaku.Bilibili{HTTP: client}, CoverDir: filepath.Join(data, "covers"),
 		Engine: func() (playback.Backend, error) {
 			b, err := mpv.Open(mpv.Options{Video: video, Audio: mpv.AudioNull, SubtitleScale: float64(prefs.Get().SubtitleScale) / 100})
 			if err != nil {

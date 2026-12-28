@@ -13,7 +13,7 @@
 - 从 Bangumi 获取封面、简介、评分和分集标题，也可以浏览放送日历里还没下载的番剧。匹配不准的不乱配，可以自己选。
 - 在番剧页按字幕组挑选资源并下载，下完自动进媒体库。资源来自蜜柑计划，找不到时用 Anime Garden；也可以添加磁力链接。
 - 为正在播出的番剧开启追更，按选定的字幕组、清晰度和字幕自动下载新集，拿不准的列出来由你选择；只在应用打开时检查。
-- 播放时显示视频旁的弹幕文件，也可以从弹弹play 匹配或搜索弹幕。
+- 播放时显示视频旁的弹幕文件，也可以在线匹配或搜索弹幕：B 站大陆版有的番剧直接可用，弹弹play 需要密钥。
 - 用 Anime4K 超分，电脑跟不上时自动降档。
 - 识别错了可以改名、合并番剧，或更正某个文件的集数，重新扫描后不会丢。
 - 从不写入、移动或删除你已有的媒体文件；只有通过 Utsuri 下载的视频，才能在下载页选择删除。不读写你的 mpv 或 IINA 配置。
@@ -26,7 +26,8 @@
 |---|---|---|
 | 放送日历 | Bangumi | 不发送你的数据 |
 | 番剧资料 | Bangumi | 番名 |
-| 在线弹幕 | 弹弹play | 文件名、大小、时长、前 16 MiB 的哈希，以及你输入的搜索词 |
+| 在线弹幕 | B 站 | 所看番剧和分集的 B 站编号，不发送文件信息和搜索词 |
+| 在线弹幕（需要密钥） | 弹弹play | 文件名、大小、时长、前 16 MiB 的哈希，以及你输入的搜索词 |
 | 查找下载资源 | 蜜柑计划、Anime Garden | 番名、Bangumi 条目编号，以及你输入的搜索词 |
 | 追更 | Bangumi、蜜柑计划、Anime Garden | 追更番剧的条目编号与番名（仅在应用打开时检查） |
 | BT 下载 | 其他下载者、Tracker 和 DHT 网络 | 你的 IP 地址和正在下载的资源；下载时也会上传 |
@@ -69,13 +70,15 @@ go run ./cmd/utsuri-desktop -data /tmp/utsuri-dev
 go run ./cmd/utsuri-testlib /tmp/utsuri-test
 ```
 
+B 站番剧的对应表随程序打包，新番上线后用 `go generate ./internal/danmaku` 更新。
+
 运行日志在资料目录的 `logs/utsuri.log`，崩溃信息在 `logs/crash.log`。提交前运行全部检查：
 
 ```bash
 scripts/check.sh
 ```
 
-在线弹幕和 Bangumi 登录需要开发者密钥，没有密钥的构建不显示这两项，其余功能不受影响。密钥不在仓库里，自己构建时可以用环境变量提供：`UTSURI_DANDANPLAY_ID`、`UTSURI_DANDANPLAY_SECRET`、`UTSURI_BANGUMI_ID`、`UTSURI_BANGUMI_SECRET`。
+弹弹play 弹幕和 Bangumi 登录需要开发者密钥，没有密钥的构建不提供这两项，其余功能不受影响。密钥不在仓库里，自己构建时可以用环境变量提供：`UTSURI_DANDANPLAY_ID`、`UTSURI_DANDANPLAY_SECRET`、`UTSURI_BANGUMI_ID`、`UTSURI_BANGUMI_SECRET`。
 
 ## 命令行
 

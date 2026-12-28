@@ -46,6 +46,20 @@ func fakeResponse(code int, body string, headers ...string) *http.Response {
 
 func newOnlineRig(t *testing.T, rt http.RoundTripper, online bool, names ...string) *rig {
 	t.Helper()
+	var client *danmaku.Client
+	if rt != nil {
+		client = &danmaku.Client{
+			AppID:  "test-id",
+			Secret: "test-secret",
+			Base:   "https://api.example",
+			HTTP:   &http.Client{Transport: rt},
+		}
+	}
+	return newDanmakuRig(t, client, nil, online, names...)
+}
+
+func newDanmakuRig(t *testing.T, client *danmaku.Client, bilibili *danmaku.Bilibili, online bool, names ...string) *rig {
+	t.Helper()
 	ctx, dir := t.Context(), t.TempDir()
 	media := filepath.Join(dir, "media")
 	n := 0
@@ -77,18 +91,9 @@ func newOnlineRig(t *testing.T, rt http.RoundTripper, online bool, names ...stri
 		}
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	var client *danmaku.Client
-	if rt != nil {
-		client = &danmaku.Client{
-			AppID:  "test-id",
-			Secret: "test-secret",
-			Base:   "https://api.example",
-			HTTP:   &http.Client{Transport: rt},
-		}
-	}
 	r := &rig{T: t, mocks: make(chan *playback.Mock, 4), prefs: prefs, dir: dir}
 	r.app = app.New(app.Deps{
-		Catalog: db, Store: db, Prober: fakeProber{}, Logger: log, Danmaku: client,
+		Catalog: db, Store: db, Prober: fakeProber{}, Logger: log, Danmaku: client, Bilibili: bilibili,
 		Scanner: &library.Scanner{Store: db, Parse: parser.ParseFolder, Prober: fakeProber{}},
 		Engine: func() (playback.Backend, error) {
 			m := playback.NewMock()
@@ -208,7 +213,7 @@ func TestDanmakuOnlineConsentAndHiddenWithoutKeys(t *testing.T) {
 		}
 
 		w := openDanmakuSettings(t, r.desk)
-		if !w.HasText("在线匹配弹幕") || !w.HasText("向 dandanplay 发送文件名、大小、时长和前 16 MiB 哈希") {
+		if !w.HasText("在线匹配弹幕") || !w.HasText("向弹弹play 发送文件名、大小、时长和前 16 MiB 哈希") {
 			t.Fatalf("missing online toggle or disclosure: %q", w.Texts())
 		}
 
@@ -273,7 +278,7 @@ func TestDanmakuOnlineCandidateChoiceAndManualActions(t *testing.T) {
 	// Reopen menu: shows title, count, and manual actions.
 	r.press("弹幕")
 	r.rest()
-	for _, want := range []string{"星海 第1话 启程", "dandanplay，2 条", "选择弹幕…", "重新获取", "恢复自动匹配"} {
+	for _, want := range []string{"星海 第1话 启程", "弹弹play，2 条", "选择弹幕…", "重新获取", "恢复自动匹配"} {
 		if !r.HasText(want) {
 			t.Fatalf("missing %q in %q", want, r.Texts())
 		}
@@ -282,7 +287,7 @@ func TestDanmakuOnlineCandidateChoiceAndManualActions(t *testing.T) {
 	// Refresh fetches updated comments.
 	r.press("重新获取")
 	waitReady(r, func() bool { return p.danmaku.total.Peek() == 3 })
-	if !r.HasText("dandanplay，3 条") {
+	if !r.HasText("弹弹play，3 条") {
 		t.Fatalf("menu did not update after refresh: %q", r.Texts())
 	}
 
@@ -381,7 +386,7 @@ func TestDanmakuOnlineSearchDialogKeyboardAndKeyIsolation(t *testing.T) {
 
 	// Grouped results appear with work headers and episodes.
 	waitReady(r, func() bool {
-		return r.HasText("银河传说") && r.HasText("第2话 启航") && r.HasText("银河剧场版")
+		return r.HasText("银河传说 · 弹弹play") && r.HasText("第2话 启航") && r.HasText("银河剧场版 · 弹弹play")
 	})
 
 	// Keyboard navigation: Down from search input enters list and skips section headers.
@@ -484,7 +489,7 @@ func TestDanmakuOnlineFollowingEpisodes(t *testing.T) {
 	}
 	r.press("弹幕")
 	r.rest()
-	if !r.HasText("星海物语 第2话 潮汐") || !r.HasText("dandanplay，1 条") {
+	if !r.HasText("星海物语 第2话 潮汐") || !r.HasText("弹弹play，1 条") {
 		t.Fatalf("menu missing followed info: %q", r.Texts())
 	}
 	if r.HasText("恢复自动匹配") {
@@ -530,7 +535,7 @@ func TestDanmakuOnlineFailureStatesAndNoRetryLoop(t *testing.T) {
 				}
 				return fakeResponse(http.StatusOK, `{"comments":[]}`), nil
 			},
-			wantText: "dandanplay，0 条",
+			wantText: "弹弹play，0 条",
 			wantSrc:  app.DanmakuOnline,
 			wantSt:   danmakuReady,
 		},
@@ -743,4 +748,61 @@ func TestDanmakuOnlineRacesAndStaleResults(t *testing.T) {
 		waitReady(r, func() bool { return !p.danmaku.picker.Peek() })
 		waitChan(r, searchCanceled)
 	})
+}
+
+func TestDanmakuFromBilibili(t *testing.T) {
+	b := &danmaku.Bilibili{Table: "10\t1\t别的番\n", HTTP: &http.Client{Transport: testRoundTripper(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.RequestURI() {
+		case "/pgc/view/web/season?season_id=9":
+			return fakeResponse(http.StatusOK, `{"code":0,"result":{"season_id":9,"title":"星海","episodes":[
+				{"cid":11,"title":"1","long_title":"启程","duration":1440000},{"cid":12,"title":"2","long_title":"潮汐","duration":1440000}]}}`), nil
+		case "/11.xml":
+			return fakeResponse(http.StatusOK, `<i><d p="1,1,25,16777215">一</d><d p="2,1,25,16777215">二</d></i>`), nil
+		case "/12.xml":
+			return fakeResponse(http.StatusPreconditionFailed, ""), nil
+		}
+		t.Errorf("unexpected request: %s", req.URL)
+		return fakeResponse(http.StatusNotFound, ""), nil
+	})}}
+	r := newDanmakuRig(t, nil, b, true, "星海")
+	w := openDanmakuSettings(t, r.desk)
+	if !w.HasText("在线匹配弹幕") || !w.HasText("向 B 站请求所看番剧的分集和弹幕，不发送文件信息") {
+		t.Fatalf("missing disclosure: %q", w.Texts())
+	}
+
+	p := startOnlinePlayer(t, r)
+	waitReady(r, func() bool { return p.danmaku.status.Peek() == danmakuReady })
+	r.press("弹幕")
+	r.rest()
+	if !r.HasText("B 站没有这部番剧") {
+		t.Fatalf("absence not told: %q", r.Texts())
+	}
+
+	r.press("选择弹幕…")
+	waitReady(r, func() bool { return r.HasText("没有找到相关弹幕") })
+	clearAndType(r, "搜索弹幕", "https://www.bilibili.com/bangumi/play/ss9")
+	r.Key(0, ui.KeyEnter)
+	waitReady(r, func() bool { return r.HasText("星海 · B 站") && r.HasText("第1话 启程") })
+	if err := r.Focus("搜索弹幕"); err != nil {
+		t.Fatal(err)
+	}
+	r.Key(0, ui.KeyDown)
+	r.Frame()
+	r.Key(0, ui.KeyEnter)
+	waitReady(r, func() bool { return p.danmaku.source.Peek() == app.DanmakuOnline && p.danmaku.total.Peek() == 2 })
+	r.press("弹幕")
+	r.rest()
+	if !r.HasText("星海 第1话 启程") || !r.HasText("B 站，2 条") {
+		t.Fatalf("source not named: %q", r.Texts())
+	}
+
+	// The next episode follows, and being turned away does not stop it.
+	p.advance()
+	waitReady(r, func() bool { return p.snap.Peek().Index == 1 && p.danmaku.status.Peek() == danmakuFailed })
+	if p.snap.Peek().State != playback.StatePlaying || danmakuFailure(p.danmaku.err.Peek()) != "弹幕请求过于频繁，请稍后再试" {
+		t.Fatal(p.snap.Peek().State, p.danmaku.err.Peek())
+	}
+	if missed := r.Untracked(); len(missed) > 0 {
+		t.Errorf("untracked signal reads: %q", missed)
+	}
 }
