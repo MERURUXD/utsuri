@@ -57,12 +57,21 @@ func (a *App) remember(ctx context.Context, subject int, err error) {
 // CheckedAt without the episodes.
 func (a *App) SeenSubject(ctx context.Context, id int) (m domain.Metadata, cover string, err error) {
 	m, _, err = a.d.Catalog.SeenSubject(ctx, id)
-	if err == nil && m.Subject.CoverURL != "" && a.d.CoverDir != "" {
-		if path := a.coverFile(m.Subject); isFile(path) {
-			cover = path
-		}
+	if err == nil {
+		cover = a.CachedCover(m.Subject.CoverURL)
 	}
 	return m, cover, err
+}
+
+// CachedCover is the file of a picture fetched before, "" when there is none.
+func (a *App) CachedCover(address string) string {
+	if address == "" || a.d.CoverDir == "" {
+		return ""
+	}
+	if path := a.coverFile(domain.Subject{CoverURL: address}); isFile(path) {
+		return path
+	}
+	return ""
 }
 
 func (a *App) coverFile(sub domain.Subject) string {

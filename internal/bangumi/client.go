@@ -25,10 +25,23 @@ type Client struct {
 	Base string
 	HTTP *http.Client
 
-	once  sync.Once
+	once sync.Once
+	api  lane
+	// Pictures come from a host of their own. Many of them at once must not
+	// hold up what a page needs to say anything at all.
+	images lane
+}
+
+// lane limits how many requests run at once, and how fast they follow each
+// other.
+type lane struct {
 	slots chan struct{}
 	gate  chan struct{}
 	next  time.Time
+}
+
+func newLane(slots int) lane {
+	return lane{slots: make(chan struct{}, slots), gate: make(chan struct{}, 1)}
 }
 
 func pause(ctx context.Context, d time.Duration) error {
@@ -43,8 +56,15 @@ func pause(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func (c *Client) acquire(ctx context.Context) error {
-	c.once.Do(func() { c.slots = make(chan struct{}, 2); c.gate = make(chan struct{}, 1) })
+func (c *Client) lane(image bool) *lane {
+	c.once.Do(func() { c.api, c.images = newLane(2), newLane(4) })
+	if image {
+		return &c.images
+	}
+	return &c.api
+}
+
+func (c *lane) acquire(ctx context.Context) error {
 	select {
 	case c.slots <- struct{}{}:
 	case <-ctx.Done():
@@ -108,10 +128,11 @@ func (c *Client) request(ctx context.Context, endpoint string, body []byte, imag
 }
 
 func (c *Client) attempt(ctx context.Context, endpoint string, body []byte, image bool) ([]byte, time.Duration, error) {
-	if err := c.acquire(ctx); err != nil {
+	lane := c.lane(image)
+	if err := lane.acquire(ctx); err != nil {
 		return nil, -1, networkError(err)
 	}
-	defer func() { <-c.slots }()
+	defer func() { <-lane.slots }()
 	wait := 20 * time.Second
 	if strings.Contains(endpoint, episodesPath) {
 		wait = 90 * time.Second // often takes most of a minute; callers who cannot wait set a deadline
