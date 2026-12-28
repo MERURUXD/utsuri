@@ -1,13 +1,17 @@
 package bangumi
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,32 +53,40 @@ func (a *Authorization) Take(raw string, now time.Time) (code, state string) {
 }
 
 type Tokens struct {
-	Access  string `json:"access_token"`
-	Refresh string `json:"refresh_token"`
-	Seconds int64  `json:"expires_in"`
+	Access  string          `json:"access_token"`
+	Refresh string          `json:"refresh_token"`
+	Seconds int64           `json:"expires_in"`
+	User    json.RawMessage `json:"user_id"` // a number or a string
 }
 
-func (o OAuth) Exchange(ctx context.Context, code, state string) (Tokens, domain.Account, error) {
+// Exchange also returns the ID of the user, 0 when the service left it out.
+func (o OAuth) Exchange(ctx context.Context, code, state string) (Tokens, int, error) {
 	if code == "" {
-		return Tokens{}, domain.Account{}, domain.E(domain.CodeCanceled, "bangumi authorization", nil)
+		return Tokens{}, 0, domain.E(domain.CodeCanceled, "bangumi authorization", nil)
 	}
 	t, err := o.token(ctx, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "state": {state}})
 	if err != nil {
-		return Tokens{}, domain.Account{}, err
+		return Tokens{}, 0, err
 	}
+	id, _ := strconv.Atoi(strings.Trim(string(t.User), `"`))
+	return t, max(id, 0), nil
+}
+
+// Profile can take half a minute: the service is slow to check a token.
+func (o OAuth) Profile(ctx context.Context, access string) (domain.Account, error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.bgm.tv/v0/me", nil)
-	req.Header.Set("Authorization", "Bearer "+t.Access)
+	req.Header.Set("Authorization", "Bearer "+access)
 	var me struct {
 		ID                 int
 		Username, Nickname string
 	}
 	if err := o.do(req, &me); err != nil {
-		return Tokens{}, domain.Account{}, err
+		return domain.Account{}, err
 	}
-	if me.ID <= 0 || me.Username == "" {
-		return Tokens{}, domain.Account{}, domain.E(domain.CodeInvalidState, "bangumi profile", nil)
+	if me.ID <= 0 {
+		return domain.Account{}, domain.E(domain.CodeUnavailable, "bangumi profile", nil)
 	}
-	return t, domain.Account{ID: me.ID, Name: me.Username, Nickname: me.Nickname}, nil
+	return domain.Account{ID: me.ID, Name: cmp.Or(me.Username, strconv.Itoa(me.ID)), Nickname: me.Nickname}, nil
 }
 
 // Refresh reports CodeInvalidState only for an explicit invalid_grant.
@@ -93,32 +105,47 @@ func (o OAuth) token(ctx context.Context, form url.Values) (Tokens, error) {
 		return Tokens{}, err
 	}
 	if t.Access == "" || t.Refresh == "" || t.Seconds <= 0 || t.Seconds > (1<<63-1)/int64(time.Second) {
-		return Tokens{}, domain.E(domain.CodeUnavailable, "bangumi token", nil)
+		return Tokens{}, domain.E(domain.CodeUnavailable, "bangumi token", errors.New("incomplete answer"))
 	}
 	return t, nil
 }
 
 func (o OAuth) do(req *http.Request, out any) error {
 	req.Header.Set("User-Agent", "utsuri")
-	client := http.Client{Transport: o.Transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	// Both transport errors and response bodies can contain credentials.
-	failed := domain.E(domain.CodeUnavailable, "bangumi request", nil)
+	client := http.Client{Transport: o.Transport, Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// Transport errors and response bodies can contain credentials, so an error
+	// names only the endpoint, the status and a known reason.
+	failed := func(code domain.Code, reason string) error {
+		return domain.E(code, "bangumi "+req.URL.Path, errors.New(reason))
+	}
 	res, err := client.Do(req)
 	if err != nil {
-		return failed
+		var late interface{ Timeout() bool }
+		if errors.As(err, &late) && late.Timeout() {
+			return failed(domain.CodeTimeout, "no answer in time")
+		}
+		return failed(domain.CodeUnavailable, "no connection")
 	}
 	defer res.Body.Close()
 	const limit = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || len(data) > limit {
-		return failed
+		return failed(domain.CodeUnavailable, "unreadable answer")
 	}
 	var rejection struct{ Error string }
-	if req.Method == http.MethodPost && (res.StatusCode == 400 || res.StatusCode == 401 || res.StatusCode == 200) && json.Unmarshal(data, &rejection) == nil && rejection.Error == "invalid_grant" {
-		return domain.E(domain.CodeInvalidState, "bangumi grant", nil)
+	if req.Method == http.MethodPost && (res.StatusCode == 400 || res.StatusCode == 401 || res.StatusCode == 200) && json.Unmarshal(data, &rejection) == nil {
+		switch rejection.Error {
+		case "invalid_grant":
+			return failed(domain.CodeInvalidState, rejection.Error)
+		case "invalid_client", "invalid_request", "unauthorized_client", "redirect_uri_mismatch", "unsupported_grant_type":
+			return failed(domain.CodeInvalidArgument, rejection.Error)
+		}
 	}
-	if res.StatusCode != http.StatusOK || json.Unmarshal(data, out) != nil {
-		return failed
+	if res.StatusCode != http.StatusOK {
+		return failed(domain.CodeUnavailable, fmt.Sprintf("status %d", res.StatusCode))
+	}
+	if json.Unmarshal(data, out) != nil {
+		return failed(domain.CodeUnavailable, "unexpected answer")
 	}
 	return nil
 }

@@ -13,6 +13,8 @@ import (
 type accountView struct {
 	me            domain.Account
 	waiting, busy bool
+	finishing     bool   // the browser came back, still waiting
+	problem       string // why the last sign-in failed
 }
 
 func (d *desk) accountGroup() {
@@ -28,18 +30,27 @@ func (d *desk) accountGroup() {
 					return
 				}
 				d.account.Set(accountView{me: me})
+				d.completeAccount(me)
 			}
 		})
 	}
 	group("Bangumi", func() {
 		ui.DynamicOn(d.account.Get, func(v accountView) {
 			label, note, action, do := "账号", "登录后会用番名获取资料", "登录", d.beginSignIn
-			if v.waiting {
+			if v.problem != "" {
+				note = v.problem
+			}
+			if v.finishing {
+				label, note, action, do = "正在登录", "", "取消", d.cancelSignIn
+			} else if v.waiting {
 				label, note, action, do = "等待浏览器授权", "", "取消", d.cancelSignIn
 			} else if v.me.ID != 0 {
 				label, note, action, do = v.me.Nickname, "", "退出登录", d.signOut
 				if label == "" {
 					label = v.me.Name
+				}
+				if label == "" {
+					label = "已登录"
 				}
 			}
 			line(label, note, func() { plainButton(action, nil, do).Disabled(v.busy) })()
@@ -75,25 +86,64 @@ func (d *Desk) OpenURL(raw string) {
 	if d.c == nil || d.ctx.Err() != nil || !d.account.Peek().waiting {
 		return
 	}
+	d.account.Set(accountView{waiting: true, finishing: true})
 	d.run(func(ctx context.Context) func() {
 		me, err := d.App.FinishSignIn(ctx, raw)
-		if err == nil && me.ID == 0 {
-			return nil
-		}
 		return func() {
 			if d.ctx.Err() != nil {
 				return
 			}
+			if err == nil && me.ID == 0 {
+				// Not the link this login waits for, or canceled meanwhile.
+				if d.account.Peek().finishing {
+					d.account.Set(accountView{waiting: true})
+				}
+				return
+			}
 			d.expireLogin()
-			d.account.Set(accountView{me: me})
 			if err != nil {
+				d.Logger.Warn("sign in", "error", err)
+				d.account.Set(accountView{problem: signInProblem(err)})
 				d.fail("登录失败，请重试")
 				return
 			}
+			d.account.Set(accountView{me: me})
+			d.completeAccount(me)
 			d.set(func(v *settings.Settings) { v.Metadata, v.MetadataAsked = true, true })
-			d.ShowMain()
+			d.OpenSettings() // where the login began
 		}
 	})
+}
+
+// completeAccount gets the nickname, which Bangumi can take long to give.
+func (d *desk) completeAccount(me domain.Account) {
+	if me.ID == 0 || me.Name != "" {
+		return
+	}
+	d.run(func(ctx context.Context) func() {
+		full, err := d.App.CompleteAccount(ctx)
+		if err != nil {
+			d.Logger.Warn("read account name", "error", err)
+			return nil
+		}
+		return func() {
+			if v := d.account.Peek(); v.me == me && !v.busy {
+				d.account.Set(accountView{me: full})
+			}
+		}
+	})
+}
+
+func signInProblem(err error) string {
+	switch domain.CodeOf(err) {
+	case domain.CodeInvalidState:
+		return "授权已失效，请重新登录"
+	case domain.CodeInvalidArgument:
+		return "Bangumi 不接受此应用的密钥或回调地址"
+	case domain.CodeInternal:
+		return "无法保存登录信息，请检查钥匙串"
+	}
+	return "无法连接 Bangumi，请重试"
 }
 
 func (d *desk) signOut() {

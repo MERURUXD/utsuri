@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"utsuri/internal/domain"
 )
 
 type oauthTransport func(*http.Request) (*http.Response, error)
@@ -67,16 +69,34 @@ func TestOAuthExchange(t *testing.T) {
 					t.Errorf("wrong field %s", k)
 				}
 			}
-			return oauthReply(200, `{"access_token":"one","refresh_token":"two","expires_in":3600,"user_id":3}`), nil
+			return oauthReply(200, `{"access_token":"one","refresh_token":"two","expires_in":3600,"user_id":"3"}`), nil
 		}
 		if r.Method != "GET" || r.URL.String() != "https://api.bgm.tv/v0/me" || r.Header.Get("Authorization") != "Bearer one" {
 			t.Error("profile request")
 		}
 		return oauthReply(200, `{"id":3,"username":"name","nickname":"nick","avatar":{}}`), nil
 	})}
-	_, me, err := o.Exchange(t.Context(), "a+b", "s")
+	tokens, id, err := o.Exchange(t.Context(), "a+b", "s")
+	if err != nil || id != 3 {
+		t.Fatal("exchange")
+	}
+	me, err := o.Profile(t.Context(), tokens.Access)
 	if err != nil || me.ID != 3 || me.Name != "name" || me.Nickname != "nick" || calls != 2 {
 		t.Fatal("exchange")
+	}
+}
+
+func TestOAuthReasons(t *testing.T) {
+	for body, want := range map[string]domain.Code{
+		`{"error":"invalid_grant"}`:  domain.CodeInvalidState,
+		`{"error":"invalid_client"}`: domain.CodeInvalidArgument,
+		`{"error":"code=secret"}`:    domain.CodeUnavailable,
+	} {
+		o := OAuth{Transport: oauthTransport(func(*http.Request) (*http.Response, error) { return oauthReply(400, body), nil })}
+		_, _, err := o.Exchange(t.Context(), "code", "state")
+		if domain.CodeOf(err) != want || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v", body, err)
+		}
 	}
 }
 
@@ -103,7 +123,10 @@ func TestOAuthFailures(t *testing.T) {
 				rsp.Header.Set("Location", "https://elsewhere.invalid/")
 				return rsp, nil
 			})}
-			_, _, err := o.Exchange(t.Context(), "sensitive", "sensitive")
+			tokens, _, err := o.Exchange(t.Context(), "sensitive", "sensitive")
+			if mode == "profile redirect" && err == nil {
+				_, err = o.Profile(t.Context(), tokens.Access)
+			}
 			if err == nil || strings.Contains(err.Error(), "sensitive") {
 				t.Fatal("unsafe or missing error")
 			}

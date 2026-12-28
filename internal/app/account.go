@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -74,9 +75,16 @@ func (a *App) FinishSignIn(ctx context.Context, callbackURL string) (domain.Acco
 	code, state := attempt.Take(callbackURL, a.d.Clock())
 	s.login.Unlock()
 	if state == "" {
+		// The link holds a credential, so only its shape is logged.
+		a.d.Logger.Warn("ignored a sign-in link", "waiting", attempt != nil, "code", strings.Contains(callbackURL, "code="), "state", strings.Contains(callbackURL, "state="))
 		return domain.Account{}, nil
 	}
-	t, me, err := a.d.OAuth.Exchange(ctx, code, state)
+	t, id, err := a.d.OAuth.Exchange(ctx, code, state)
+	// The name is slow to come, and the code is spent: CompleteAccount gets it.
+	me := domain.Account{ID: id}
+	if err == nil && id == 0 {
+		me, err = a.d.OAuth.Profile(ctx, t.Access)
+	}
 	s.vault.Lock()
 	defer s.vault.Unlock()
 	s.login.Lock()
@@ -99,12 +107,16 @@ func (a *App) FinishSignIn(ctx context.Context, callbackURL string) (domain.Acco
 }
 
 func (a *App) saveAccount(ctx context.Context, me domain.Account, t bangumi.Tokens) error {
+	return a.saveCredentials(ctx, credentials{me, t.Access, t.Refresh, a.d.Clock().Add(time.Duration(t.Seconds) * time.Second)})
+}
+
+func (a *App) saveCredentials(ctx context.Context, c credentials) error {
 	if ctx.Err() != nil {
 		return domain.E(domain.CodeCanceled, "save account", ctx.Err())
 	}
-	data, err := json.Marshal(credentials{me, t.Access, t.Refresh, a.d.Clock().Add(time.Duration(t.Seconds) * time.Second)})
+	data, err := json.Marshal(c)
 	if err != nil || a.d.Vault.Set(accountKey, data) != nil {
-		return domain.E(domain.CodeUnavailable, "save account", nil)
+		return domain.E(domain.CodeInternal, "save account", nil)
 	}
 	return nil
 }
@@ -135,6 +147,31 @@ func (a *App) Account(ctx context.Context) (domain.Account, bool, error) {
 	defer a.account.vault.Unlock()
 	c, err := a.readAccount(ctx)
 	return c.Account, c.Account.ID != 0, err
+}
+
+// CompleteAccount fills in the names of an account that was saved without them.
+func (a *App) CompleteAccount(ctx context.Context) (domain.Account, error) {
+	me, ok, err := a.Account(ctx)
+	if err != nil || !ok || me.Name != "" {
+		return me, err
+	}
+	token, err := a.Token(ctx)
+	if err != nil {
+		return me, err
+	}
+	full, err := a.d.OAuth.Profile(ctx, token)
+	if err != nil {
+		return me, err
+	}
+	s := &a.account
+	s.vault.Lock()
+	defer s.vault.Unlock()
+	c, err := a.readAccount(ctx)
+	// Another login or a sign-out may have come first.
+	if err != nil || c.Account != me || full.ID != me.ID {
+		return c.Account, err
+	}
+	return full, a.saveCredentials(ctx, credentials{full, c.Access, c.Refresh, c.Expires})
 }
 
 func (a *App) SignOut(ctx context.Context) error {

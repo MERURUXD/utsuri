@@ -62,7 +62,8 @@ func TestAccountSettings(t *testing.T) {
 		return nil
 	}
 	shown := false
-	d.ShowMain = func() { shown = true }
+	d.OpenSettings = func() { shown = true }
+	d.ShowMain = func() { t.Error("the main window covered the settings") }
 	w = ui.NewTester(d.SettingsView, 560, 620)
 	defer func() { w.Close() }()
 	draw := func() {
@@ -95,9 +96,14 @@ func TestAccountSettings(t *testing.T) {
 	}
 	f.reject = true
 	click("登录")
+	d.OpenURL("utsuri://bangumi/callback?code=test&state=other")
+	draw()
+	if !w.HasText("等待浏览器授权") {
+		t.Fatal("a stray link ended the login")
+	}
 	d.OpenURL(callback)
 	draw()
-	if !r.HasText("登录失败，请重试") || !slices.Contains(w.Texts(), "登录") || r.prefs.Get().Metadata {
+	if !w.HasText("授权已失效，请重新登录") || !r.HasText("登录失败，请重试") || !slices.Contains(w.Texts(), "登录") || r.prefs.Get().Metadata {
 		t.Fatal("failed login")
 	}
 	f.reject = false

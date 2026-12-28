@@ -113,11 +113,22 @@ func TestAccountCallbacks(t *testing.T) {
 	}
 	ignore(current)
 	a = app.New(d)
-	if got, ok, err := a.Account(ctx); err != nil || !ok || got != me || api.calls != 3 {
+	if got, ok, err := a.Account(ctx); err != nil || !ok || got != me || api.calls != 2 {
 		t.Fatal("offline restore")
 	}
-	if tok, err := a.Token(ctx); err != nil || tok != "first" || api.calls != 3 {
+	if tok, err := a.Token(ctx); err != nil || tok != "first" || api.calls != 2 {
 		t.Fatal("early refresh")
+	}
+	api.failure = "network"
+	if got, err := a.CompleteAccount(ctx); err == nil || got != me {
+		t.Fatal("a missing name cost the login")
+	}
+	api.failure = ""
+	if got, err := a.CompleteAccount(ctx); err != nil || got.ID != 42 || got.Nickname != "sky" {
+		t.Fatal("name", got, err)
+	}
+	if got, _, _ := a.Account(ctx); got.Nickname != "sky" {
+		t.Fatal("name not saved")
 	}
 	now = now.Add(24 * time.Hour)
 	api.failure = "network"
