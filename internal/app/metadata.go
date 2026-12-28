@@ -8,15 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
-	"strconv"
-	"strings"
+	"slices"
 	"time"
 
-	"golang.org/x/text/unicode/norm"
-
 	"utsuri/internal/domain"
-	"utsuri/internal/parser"
+	"utsuri/internal/numbering"
 )
 
 func offlineMetadata() error { return domain.E(domain.CodeUnsupported, "bangumi", nil) }
@@ -107,6 +103,9 @@ func writeCover(path string, data []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
+// LinkSubject chooses the subject of the series as a whole. Where its name or
+// the episodes tell that it is another season than the present one, that one
+// stays linked to its own season.
 func (a *App) LinkSubject(ctx context.Context, id domain.SeriesID, subject int) error {
 	if a.d.Bangumi == nil {
 		return offlineMetadata()
@@ -114,50 +113,218 @@ func (a *App) LinkSubject(ctx context.Context, id domain.SeriesID, subject int) 
 	if subject <= 0 {
 		return domain.E(domain.CodeInvalidArgument, "subject id", nil)
 	}
-	_, err := a.linkSubject(ctx, id, subject, domain.OriginManual, nil)
-	return err
+	return a.chooseSubject(ctx, id, subject, 0)
 }
 
+// UnlinkSubject wants nothing from Bangumi for the series, in any season.
 func (a *App) UnlinkSubject(ctx context.Context, id domain.SeriesID) error {
-	_, err := a.linkSubject(ctx, id, 0, domain.OriginManual, nil)
-	return err
+	return a.chooseSubject(ctx, id, 0, 0)
 }
 
-func (a *App) linkSubject(ctx context.Context, id domain.SeriesID, subject int, origin domain.Origin, old *domain.Metadata) (bool, error) {
-	var cover string
-	m := domain.Metadata{CheckedAt: a.d.Clock()}
+// LinkSeason chooses the subjects of one season, several where Bangumi splits
+// it, and none for no subject at all. Other seasons keep theirs.
+func (a *App) LinkSeason(ctx context.Context, id domain.SeriesID, season int, subjects ...int) error {
+	if a.d.Bangumi == nil {
+		return offlineMetadata()
+	}
+	if season < 1 {
+		return domain.E(domain.CodeInvalidArgument, "season", nil)
+	}
+	for i, subject := range subjects {
+		if subject <= 0 || slices.Contains(subjects[:i], subject) {
+			return domain.E(domain.CodeInvalidArgument, "subject id", nil)
+		}
+	}
+	known, err := a.Metadata(ctx, id)
+	if err != nil {
+		return err
+	}
+	eps, err := a.Episodes(ctx, id)
+	if err != nil {
+		return err
+	}
+	// The subject of the series as a whole is the one of its own season.
+	own := numbering.LocalSeason(eps)
+	if known.Subject.ID > 0 || known.Season > 0 {
+		own = max(1, numbering.Season(known, eps))
+	}
+	lead, main := 0, season == own
+	if known.Subject.ID > 0 && slices.Contains(subjects, known.Subject.ID) {
+		lead, main = known.Subject.ID, true
+	} else if main && len(subjects) > 0 {
+		lead = subjects[0]
+	}
+	var links []domain.SeasonSubject
+	for _, subject := range subjects {
+		if subject == lead {
+			continue
+		}
+		l, err := a.seasonSubject(ctx, known, subject, season, domain.OriginManual)
+		if err != nil {
+			return err
+		}
+		links = append(links, l)
+	}
+	if main {
+		if err = a.chooseSubject(ctx, id, lead, season); err != nil {
+			return err
+		}
+	} else if len(links) == 0 {
+		links = []domain.SeasonSubject{{Season: season, Origin: domain.OriginManual, CheckedAt: a.d.Clock()}}
+	}
+	return a.editSeasons(ctx, id, func(m *domain.Metadata) bool {
+		m.More = slices.DeleteFunc(m.More, func(l domain.SeasonSubject) bool {
+			return l.Season == season || l.Subject.ID > 0 && slices.Contains(subjects, l.Subject.ID)
+		})
+		m.More = append(m.More, links...)
+		return true
+	})
+}
+
+// A choice is made again when a sync saved something meanwhile.
+const saveTries = 10
+
+func (a *App) editSeasons(ctx context.Context, id domain.SeriesID, edit func(*domain.Metadata) bool) error {
+	for range saveTries {
+		old, err := a.Metadata(ctx, id)
+		if err != nil {
+			return err
+		}
+		m := old
+		m.SeriesID, m.More = id, slices.Clone(old.More)
+		if !edit(&m) {
+			return nil
+		}
+		if saved, err := a.SaveSeasons(ctx, m, old); saved || err != nil {
+			return err
+		}
+	}
+	return domain.E(domain.CodeConflict, "season subjects", nil)
+}
+
+func episodesOf(m domain.Metadata, subject int) []domain.SubjectEpisode {
+	if m.Subject.ID == subject {
+		return m.Episodes
+	}
+	for _, l := range m.More {
+		if l.Subject.ID == subject {
+			return l.Episodes
+		}
+	}
+	return nil
+}
+
+func (a *App) seasonSubject(ctx context.Context, known domain.Metadata, subject, season int, origin domain.Origin) (domain.SeasonSubject, error) {
+	m, err := a.Subject(ctx, subject)
+	if err != nil {
+		return domain.SeasonSubject{}, err
+	}
+	if m.CheckedAt.IsZero() { // the next sync asks again
+		m.Episodes = episodesOf(known, subject)
+	}
+	return domain.SeasonSubject{Season: season, Subject: m.Subject, Episodes: m.Episodes, Origin: origin, CheckedAt: m.CheckedAt}, nil
+}
+
+// rearrange makes room among the other seasons for the new subject of the
+// series, and keeps the one it replaces if that covers another season.
+func rearrange(known, m domain.Metadata, eps []domain.EpisodeView) domain.Metadata {
+	if m.Subject.ID == 0 && m.Season == 0 && m.Origin == domain.OriginManual {
+		m.More = nil
+		return m
+	}
+	m.More = slices.DeleteFunc(slices.Clone(known.More), func(l domain.SeasonSubject) bool { return l.Subject.ID > 0 && l.Subject.ID == m.Subject.ID })
+	if m.Subject.ID == 0 {
+		return m
+	}
+	if m.Season == 0 {
+		at := domain.Metadata{Subject: m.Subject, More: m.More}
+		if known.Subject.ID == m.Subject.ID {
+			at.Season = known.Season
+		}
+		m.Season = numbering.Season(at, eps)
+	}
+	moved := false
+	if known.Subject.ID > 0 && known.Subject.ID != m.Subject.ID && m.Season > 0 {
+		old := max(1, numbering.Season(known, eps))
+		if moved = old != m.Season; moved {
+			m.More = slices.DeleteFunc(m.More, func(l domain.SeasonSubject) bool { return l.Season == old && l.Subject.ID == 0 })
+			m.More = append(m.More, domain.SeasonSubject{Season: old, Subject: known.Subject, Episodes: known.Episodes, Origin: known.Origin, CheckedAt: known.CheckedAt})
+		}
+	}
+	m.More = slices.DeleteFunc(m.More, func(l domain.SeasonSubject) bool {
+		return l.Season == m.Season && (moved && m.Origin == domain.OriginManual || l.Origin != domain.OriginManual || l.Subject.ID == 0)
+	})
+	return m
+}
+
+func (a *App) chooseSubject(ctx context.Context, id domain.SeriesID, subject, season int) error {
+	m, cover := domain.Metadata{CheckedAt: a.d.Clock()}, ""
 	if subject != 0 {
 		var err error
-		m, err = a.Subject(ctx, subject)
+		if m, cover, err = a.fetchSubject(ctx, id, subject, nil); err != nil {
+			return err
+		}
+	}
+	m.SeriesID, m.Season, m.Origin = id, season, domain.OriginManual
+	for range saveTries {
+		known, err := a.Metadata(ctx, id)
 		if err != nil {
+			return err
+		}
+		eps, err := a.Episodes(ctx, id)
+		if err != nil {
+			return err
+		}
+		if saved, err := a.SaveMetadata(ctx, rearrange(known, m, eps), cover, &known); saved || err != nil {
+			return err
+		}
+	}
+	return domain.E(domain.CodeConflict, "series subject", nil)
+}
+
+// fetchSubject falls back to what is known where Bangumi answers only in part.
+func (a *App) fetchSubject(ctx context.Context, id domain.SeriesID, subject int, old *domain.Metadata) (domain.Metadata, string, error) {
+	m, err := a.Subject(ctx, subject)
+	if err != nil {
+		return m, "", err
+	}
+	if m.CheckedAt.IsZero() { // the next sync asks again
+		known, err := a.Metadata(ctx, id)
+		if err != nil {
+			return m, "", err
+		}
+		m.Episodes = episodesOf(known, subject)
+	}
+	if a.d.CoverDir == "" {
+		return m, "", nil
+	}
+	// The pictures live on another host. Without them the rest is still
+	// worth having, and SyncMetadata asks again.
+	cover, err := a.SubjectCover(ctx, m.Subject)
+	if err != nil {
+		if ctx.Err() != nil {
+			return m, "", err
+		}
+		a.d.Logger.Warn("subject cover", "subject", subject, "code", domain.CodeOf(err))
+		if card, e := a.SeriesByID(ctx, id); e == nil && old != nil && old.Subject.ID == subject && filepath.Dir(card.Series.CoverPath) == filepath.Clean(a.d.CoverDir) {
+			cover = card.Series.CoverPath
+		}
+	}
+	return m, cover, nil
+}
+
+// linkSubject saves only while old is what is known.
+func (a *App) linkSubject(ctx context.Context, id domain.SeriesID, subject int, origin domain.Origin, old domain.Metadata, eps []domain.EpisodeView) (bool, error) {
+	m, cover := domain.Metadata{CheckedAt: a.d.Clock()}, ""
+	if subject != 0 {
+		var err error
+		if m, cover, err = a.fetchSubject(ctx, id, subject, &old); err != nil {
 			return false, err
-		}
-		if m.CheckedAt.IsZero() { // the next sync asks again
-			known, err := a.Metadata(ctx, id)
-			if err != nil {
-				return false, err
-			}
-			if known.Subject.ID == subject {
-				m.Episodes = known.Episodes
-			}
-		}
-		if a.d.CoverDir != "" {
-			// The pictures live on another host. Without them the rest is
-			// still worth having, and SyncMetadata asks again.
-			if cover, err = a.SubjectCover(ctx, m.Subject); err != nil {
-				if ctx.Err() != nil {
-					return false, err
-				}
-				a.d.Logger.Warn("subject cover", "subject", subject, "code", domain.CodeOf(err))
-				if card, e := a.SeriesByID(ctx, id); e == nil && old != nil && old.Subject.ID == subject && filepath.Dir(card.Series.CoverPath) == filepath.Clean(a.d.CoverDir) {
-					cover = card.Series.CoverPath
-				}
-			}
 		}
 	}
 	m.SeriesID, m.Origin = id, origin
-	saved, err := a.SaveMetadata(ctx, m, cover, old)
-	return saved && (old == nil || !reflect.DeepEqual(old.Subject, m.Subject) || !reflect.DeepEqual(old.Episodes, m.Episodes)), err
+	saved, err := a.SaveMetadata(ctx, rearrange(old, m, eps), cover, &old)
+	return saved && (!reflect.DeepEqual(old.Subject, m.Subject) || !reflect.DeepEqual(old.Episodes, m.Episodes)), err
 }
 
 func (a *App) RefreshMetadata(ctx context.Context, id domain.SeriesID) error {
@@ -172,30 +339,190 @@ func (a *App) RefreshMetadata(ctx context.Context, id domain.SeriesID) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.refreshMetadata(ctx, card.Series, old)
+	_, err = a.refreshMetadata(ctx, card.Series, old, true)
 	return err
 }
 
-func (a *App) refreshMetadata(ctx context.Context, s domain.Series, old domain.Metadata) (bool, error) {
-	if old.Origin == domain.OriginManual {
-		if old.Subject.ID == 0 {
-			return false, nil
-		}
-		return a.linkSubject(ctx, s.ID, old.Subject.ID, old.Origin, &old)
+const (
+	refreshAge = 14 * 24 * time.Hour
+	searchAge  = 7 * 24 * time.Hour // when nothing was found
+)
+
+// A subject the user refused is never due.
+func subjectDue(subject int, origin domain.Origin, checked, now time.Time) bool {
+	if subject == 0 {
+		return origin != domain.OriginManual && now.Sub(checked) > searchAge
 	}
+	return now.Sub(checked) > refreshAge
+}
+
+func refused(m domain.Metadata) bool {
+	return m.Subject.ID == 0 && m.Season == 0 && m.Origin == domain.OriginManual
+}
+
+// earlier says that the series began before the season its subject covers, and
+// that nobody has looked for the subject of that season yet.
+func earlier(m domain.Metadata, eps []domain.EpisodeView) bool {
+	first := numbering.LocalSeason(eps)
+	return m.Subject.ID != 0 && m.Origin != domain.OriginManual && first < numbering.Season(m, eps) &&
+		!slices.ContainsFunc(m.More, func(l domain.SeasonSubject) bool { return l.Season == first })
+}
+
+func (a *App) mainDue(s domain.Series, m domain.Metadata, eps []domain.EpisodeView) bool {
+	now := a.d.Clock().Truncate(time.Millisecond)
+	return m.SeriesID == 0 || subjectDue(m.Subject.ID, m.Origin, m.CheckedAt, now) || earlier(m, eps) ||
+		m.Subject.ID != 0 && m.Subject.CoverURL != "" && s.CoverPath == "" && now.Sub(m.CheckedAt) > 24*time.Hour
+}
+
+func (a *App) seasonsDue(m domain.Metadata, eps []domain.EpisodeView) bool {
+	now := a.d.Clock().Truncate(time.Millisecond)
+	return !refused(m) && numbering.Missing(m, eps) > 0 ||
+		slices.ContainsFunc(m.More, func(l domain.SeasonSubject) bool { return subjectDue(l.Subject.ID, l.Origin, l.CheckedAt, now) })
+}
+
+// refreshMetadata asks again about everything that is due, or with all about
+// everything there is, and looks for the subjects of seasons without one.
+func (a *App) refreshMetadata(ctx context.Context, s domain.Series, old domain.Metadata, all bool) (bool, error) {
 	eps, err := a.Episodes(ctx, s.ID)
 	if err != nil {
 		return false, err
 	}
+	changed := false
+	if all || a.mainDue(s, old, eps) {
+		if changed, err = a.refreshMain(ctx, s, old, eps); err != nil {
+			return changed, err
+		}
+		// The names may be others now.
+		card, err := a.SeriesByID(ctx, s.ID)
+		if err != nil {
+			return changed, err
+		}
+		s = card.Series
+		if old, err = a.Metadata(ctx, s.ID); err != nil {
+			return changed, err
+		}
+	}
+	if len(old.More) == 0 && !a.seasonsDue(old, eps) {
+		return changed, nil
+	}
+	more, err := a.refreshSeasons(ctx, s, old, eps, all)
+	return changed || more, err
+}
+
+func (a *App) refreshMain(ctx context.Context, s domain.Series, old domain.Metadata, eps []domain.EpisodeView) (bool, error) {
+	id := old.Subject.ID
+	if old.Origin == domain.OriginManual {
+		if id == 0 {
+			return false, nil
+		}
+		return a.linkSubject(ctx, s.ID, id, old.Origin, old, eps)
+	}
+	first := numbering.LocalSeason(eps)
+	present := max(1, numbering.Season(old, eps))
 	// A search that misses once must not take back what was right.
-	if id := old.Subject.ID; id != 0 && matchSubject(s, eps, []domain.Subject{old.Subject}) == id {
-		return a.linkSubject(ctx, s.ID, id, domain.OriginAuto, &old)
+	right := id != 0 && matchSeason(s, present, present, []domain.Subject{old.Subject}) == id
+	if right && !earlier(old, eps) {
+		return a.linkSubject(ctx, s.ID, id, domain.OriginAuto, old, eps)
+	}
+	if slices.ContainsFunc(old.More, func(l domain.SeasonSubject) bool { return l.Season == first && l.Subject.ID > 0 }) {
+		return a.linkSubject(ctx, s.ID, 0, domain.OriginAuto, old, eps) // that season has one
 	}
 	candidates, err := a.SearchSubjects(ctx, s.Title)
 	if err != nil {
 		return false, err
 	}
-	return a.linkSubject(ctx, s.ID, matchSubject(s, eps, candidates), domain.OriginAuto, &old)
+	base := first
+	if right {
+		base = present
+	}
+	found := matchSeason(s, first, base, unlinked(old, candidates, right))
+	if found == 0 && right {
+		found = id
+	}
+	return a.linkSubject(ctx, s.ID, found, domain.OriginAuto, old, eps)
+}
+
+// unlinked leaves out what the series has for its other seasons.
+func unlinked(m domain.Metadata, list []domain.Subject, main bool) []domain.Subject {
+	return slices.DeleteFunc(slices.Clone(list), func(sub domain.Subject) bool {
+		return main && sub.ID == m.Subject.ID || slices.ContainsFunc(m.More, func(l domain.SeasonSubject) bool { return l.Subject.ID == sub.ID })
+	})
+}
+
+func (a *App) refreshSeasons(ctx context.Context, s domain.Series, old domain.Metadata, eps []domain.EpisodeView, all bool) (bool, error) {
+	now := a.d.Clock().Truncate(time.Millisecond)
+	m := old
+	m.SeriesID, m.More = s.ID, nil
+	base := 1 // the season that the year of the series is about
+	if m.Subject.ID != 0 {
+		base = max(1, numbering.Season(old, eps))
+	}
+	dirty := false
+	var failure error
+	for _, l := range old.More {
+		manual := l.Origin == domain.OriginManual
+		due := all && !(manual && l.Subject.ID == 0) || subjectDue(l.Subject.ID, l.Origin, l.CheckedAt, now)
+		if !due || failure != nil {
+			m.More = append(m.More, l)
+			continue
+		}
+		dirty = true
+		if l.Subject.ID == 0 || !manual && matchSeason(s, l.Season, base, []domain.Subject{l.Subject}) != l.Subject.ID {
+			continue // looked for again below
+		}
+		fresh, err := a.seasonSubject(ctx, old, l.Subject.ID, l.Season, l.Origin)
+		if err != nil {
+			failure, fresh = err, l
+		}
+		m.More = append(m.More, fresh)
+	}
+	var candidates []domain.Subject
+	searched := false
+	for failure == nil && !refused(m) {
+		season := numbering.Missing(m, eps)
+		if season == 0 {
+			break
+		}
+		if !searched {
+			if candidates, failure = a.SearchSubjects(ctx, numbering.TrimSeason(s.Title)); failure != nil {
+				break
+			}
+			searched = true
+		}
+		l := domain.SeasonSubject{Season: season, Origin: domain.OriginAuto, CheckedAt: a.d.Clock()}
+		if id := matchSeason(s, season, base, unlinked(m, candidates, true)); id != 0 {
+			if l, failure = a.seasonSubject(ctx, old, id, season, domain.OriginAuto); failure != nil {
+				break
+			}
+		}
+		m.More = append(m.More, l)
+		dirty = true
+	}
+	if !dirty {
+		return false, failure
+	}
+	if failure != nil {
+		// What was dropped to be looked for again has not been.
+		for _, l := range old.More {
+			if !slices.ContainsFunc(m.More, func(k domain.SeasonSubject) bool { return k.Season == l.Season }) {
+				m.More = append(m.More, l)
+			}
+		}
+	}
+	saved, err := a.SaveSeasons(ctx, m, old)
+	return saved && !reflect.DeepEqual(learned(old), learned(m)), cmp.Or(failure, err)
+}
+
+// learned is what a user can see of the other seasons.
+func learned(m domain.Metadata) map[int]domain.SeasonSubject {
+	out := map[int]domain.SeasonSubject{}
+	for _, l := range m.More {
+		if l.Subject.ID > 0 {
+			l.CheckedAt = time.Time{}
+			out[l.Subject.ID] = l
+		}
+	}
+	return out
 }
 
 func (a *App) SyncMetadata(ctx context.Context, progress func(done, total int)) (int, error) {
@@ -211,7 +538,6 @@ func (a *App) SyncMetadata(ctx context.Context, progress func(done, total int)) 
 		old domain.Metadata
 	}
 	var due []pending
-	now := a.d.Clock().Truncate(time.Millisecond)
 	for _, c := range cards {
 		m, err := a.Metadata(ctx, c.Series.ID)
 		if err != nil {
@@ -221,22 +547,21 @@ func (a *App) SyncMetadata(ctx context.Context, progress func(done, total int)) 
 			a.d.Logger.Warn("read metadata", "series", c.Series.ID, "code", domain.CodeOf(err))
 			continue
 		}
-		age := 14 * 24 * time.Hour
-		if m.Subject.ID == 0 {
-			if m.Origin == domain.OriginManual {
-				continue
+		eps, err := a.Episodes(ctx, c.Series.ID)
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, err
 			}
-			age = 7 * 24 * time.Hour
-		} else if m.Subject.CoverURL != "" && c.Series.CoverPath == "" {
-			age = 24 * time.Hour
+			a.d.Logger.Warn("read episodes", "series", c.Series.ID, "code", domain.CodeOf(err))
+			continue
 		}
-		if m.SeriesID == 0 || now.Sub(m.CheckedAt) > age {
+		if a.mainDue(c.Series, m, eps) || a.seasonsDue(m, eps) {
 			due = append(due, pending{c.Series, m})
 		}
 	}
 	changed, failures := 0, 0
 	for i, p := range due {
-		saved, err := a.refreshMetadata(ctx, p.s, p.old)
+		saved, err := a.refreshMetadata(ctx, p.s, p.old, false)
 		if saved {
 			changed++
 		}
@@ -265,54 +590,12 @@ func (a *App) SyncMetadata(ctx context.Context, progress func(done, total int)) 
 	return changed, nil
 }
 
-func seasonOf(v domain.EpisodeView) int {
-	if v.Season != nil && v.Season.Number != nil {
-		return *v.Season.Number
-	}
-	return 0
-}
-
-func subjectSeason(eps []domain.EpisodeView) int {
-	season := 1
-	for i, v := range eps {
-		n := seasonOf(v)
-		if n <= 1 || i > 0 && n != season {
-			return 1
-		}
-		season = n
-	}
-	return season
-}
-
-var seasonSuffix = regexp.MustCompile(`(?i)(?:第\s*([0-9一二三四五六七八九十]+)\s*[季期]|\b([0-9]+)(?:st|nd|rd|th)[ ._-]*season|\b(?:season|s)[ ._-]*([0-9]+)|\b(X|IX|IV|V?I{1,3}|V))\s*$`)
-
-func splitSeason(name string) (string, int) {
-	name = strings.TrimSpace(norm.NFKC.String(name))
-	m := seasonSuffix.FindStringSubmatch(name)
-	if m == nil || m[0] == name {
-		return parser.MatchKey(name), 0
-	}
-	token := strings.ToUpper(cmp.Or(m[1], m[2], m[3], m[4]))
-	n, err := strconv.Atoi(token)
-	if err != nil {
-		for i, r := range []string{"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"} {
-			if token == r || token == string([]rune("一二三四五六七八九十")[i]) {
-				n = i + 1
-				break
-			}
-		}
-	}
-	if n == 0 {
-		return parser.MatchKey(name), -1
-	}
-	return parser.MatchKey(strings.TrimSpace(strings.TrimSuffix(name, m[0]))), n
-}
-
-func matchSubject(s domain.Series, eps []domain.EpisodeView, options []domain.Subject) int {
-	season := subjectSeason(eps)
+// matchSeason finds the one subject that must be a season of s. The year of s is
+// that of the season base; others can only be told to come before or after it.
+func matchSeason(s domain.Series, season, base int, options []domain.Subject) int {
 	names := map[string]bool{}
 	for _, name := range append([]string{s.Title, s.OriginalTitle}, s.Aliases...) {
-		key, n := splitSeason(name)
+		key, n := numbering.SplitSeason(name)
 		if key != "" && (n == 0 || n == season) {
 			names[key] = true
 		}
@@ -334,14 +617,16 @@ func matchSubject(s domain.Series, eps []domain.EpisodeView, options []domain.Su
 			rank++
 		}
 		if date, err := time.Parse(time.DateOnly, sub.AirDate); year != 0 && err == nil {
-			if year != date.Year() {
+			switch d := cmp.Compare(date.Year(), year); {
+			case season == base && d != 0, season > base && d < 0, season < base && d > 0:
 				continue
+			case season == base:
+				rank++
 			}
-			rank++
 		}
 		fits, explicit := false, 0
 		for _, name := range append([]string{sub.Title, sub.Original}, sub.Aliases...) {
-			key, n := splitSeason(name)
+			key, n := numbering.SplitSeason(name)
 			if n != 0 {
 				if n != season {
 					fits = false
@@ -365,66 +650,16 @@ func matchSubject(s domain.Series, eps []domain.EpisodeView, options []domain.Su
 	return id
 }
 
-// EpisodeTitles overlays only unambiguous regular episode numbers.
+// EpisodeTitles overlays only unambiguous regular episode numbers,
+// those of every season that has a subject.
 func (*App) EpisodeTitles(eps []domain.EpisodeView, m domain.Metadata) map[domain.EpisodeID]domain.SubjectEpisode {
 	return EpisodeTitles(eps, m)
 }
 
 func EpisodeTitles(eps []domain.EpisodeView, m domain.Metadata) map[domain.EpisodeID]domain.SubjectEpisode {
-	season := subjectSeason(eps)
-	numbers, absolute := map[float64]int{}, map[float64]int{}
-	add := func(index map[float64]int, n float64, i int) {
-		if n <= 0 {
-			return
-		}
-		if index[n] != 0 {
-			index[n] = -1
-		} else {
-			index[n] = i + 1
-		}
-	}
-	count := m.Subject.Episodes
-	for i, e := range m.Episodes {
-		if e.Kind != domain.EpisodeRegular {
-			continue
-		}
-		add(numbers, cmp.Or(e.Number, e.Sort), i)
-		add(absolute, e.Sort, i)
-		if m.Subject.Episodes == 0 {
-			count++
-		}
-	}
 	out := make(map[domain.EpisodeID]domain.SubjectEpisode)
-	used := map[int]domain.EpisodeID{}
-	for _, v := range eps {
-		e := v.Episode
-		if n := seasonOf(v); e.Kind != domain.EpisodeRegular || n != 0 && n != season {
-			continue
-		}
-		var index int
-		if e.Number != nil {
-			index = numbers[*e.Number]
-			if index == 0 && *e.Number > float64(count) {
-				index = absolute[*e.Number]
-			}
-		}
-		if e.Absolute != nil && *e.Absolute > float64(count) {
-			other := absolute[*e.Absolute]
-			if index == 0 {
-				index = other
-			} else if other != 0 && other != index {
-				continue
-			}
-		}
-		if index <= 0 {
-			continue
-		}
-		if prior, ok := used[index]; ok {
-			delete(out, prior)
-			continue
-		}
-		used[index] = e.ID
-		out[e.ID] = m.Episodes[index-1]
+	for id, p := range numbering.New(m, eps).Episodes(eps) {
+		out[id] = p.Episode
 	}
 	return out
 }

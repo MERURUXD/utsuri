@@ -7,7 +7,7 @@ Judge behavior by the current source, tests and running app. Change only the fil
 ## Read by task
 
 - **Interface**: [design/foundations.md](design/foundations.md), before changing looks, motion or wording. Code and tests are in `internal/desktop`; windows and menus are in `cmd/utsuri-desktop`.
-- **Core**: `internal/app` holds the use cases. Below it, `library` scans, `playback` runs a session, `watch` decides what counts as watched, `subtitle` finds subtitle files, `danmaku` finds and filters timed comments, `release` finds published torrents, `download` fetches them. Interfaces are declared by the package that uses them; `store/sqlite` and `playback/mpv` implement them.
+- **Core**: `internal/app` holds the use cases. Below it, `library` scans, `playback` runs a session, `watch` decides what counts as watched, `numbering` tells which Bangumi subject and episode a local episode is, `subtitle` finds subtitle files, `danmaku` finds and filters timed comments, `release` finds published torrents, `download` fetches them. Interfaces are declared by the package that uses them; `store/sqlite` and `playback/mpv` implement them.
 - **Licenses and copied source**: [NOTICE](NOTICE).
 
 `docs/` is ignored by Git and holds local decisions, plans and reports. Never force it in, and never refer to it from tracked files. A rule others must follow belongs here, in `design/`, in a test or in a code comment.
@@ -30,6 +30,7 @@ Judge behavior by the current source, tests and running app. Change only the fil
 - An unreachable or suspiciously empty root is marked offline; its records are kept.
 - Manual corrections (`OriginManual`, `MatchManual`) survive every rescan.
 - Uncertain parses stay `MatchPending`. Do not guess.
+- A series may have several Bangumi subjects, one for each season or part. Only `numbering` turns season-local and continuing episode numbers of the library into subject episodes. A place marked `Doubt` has another reading: nothing irreversible may rest on it.
 - Watched state belongs to an episode; exact position belongs to an asset.
 - Seeking to the end, failing to open, or switching files never marks anything watched.
 - Every backend event carries a generation. Stale generations are ignored.

@@ -12,6 +12,7 @@ import (
 	"utsuri/internal/bangumi"
 	"utsuri/internal/domain"
 	"utsuri/internal/library"
+	"utsuri/internal/numbering"
 	"utsuri/internal/parser"
 	"utsuri/internal/store/sqlite"
 )
@@ -137,7 +138,7 @@ func TestImportDownload(t *testing.T) {
 	}
 	for _, c := range cards {
 		eps, _ := a.Episodes(ctx, c.Series.ID)
-		if c.Series.Title == "海边" && (len(eps) != 2 || !slices.ContainsFunc(eps, func(v domain.EpisodeView) bool { return seasonOf(v) == 2 && *v.Episode.Number == 2 })) {
+		if c.Series.Title == "海边" && (len(eps) != 2 || !slices.ContainsFunc(eps, func(v domain.EpisodeView) bool { return numbering.SeasonOf(v) == 2 && *v.Episode.Number == 2 })) {
 			t.Error("second season", eps)
 		}
 	}

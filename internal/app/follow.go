@@ -13,6 +13,7 @@ import (
 
 	"utsuri/internal/domain"
 	"utsuri/internal/follow"
+	"utsuri/internal/numbering"
 	"utsuri/internal/parser"
 )
 
@@ -299,8 +300,44 @@ func (a *App) SkipFollowEpisode(ctx context.Context, subject int, episode float6
 	})
 }
 
-// markOwned uses season-local numbers only within the right season. A bare
-// series name can span several seasons even when linked to just one subject.
+// followedEpisodes gives numbering what it needs of a follow.
+func followedEpisodes(f domain.Follow) []domain.SubjectEpisode {
+	out := make([]domain.SubjectEpisode, 0, len(f.Episodes))
+	for _, e := range f.Episodes {
+		out = append(out, domain.SubjectEpisode{Kind: domain.EpisodeRegular, Number: e.Number, Sort: e.Sort})
+	}
+	return out
+}
+
+// withFollowed places the followed subject among those of a series. It is the
+// given season of a series that has no link to it, and has no place there when
+// that season is another subject's.
+func withFollowed(m domain.Metadata, eps []domain.EpisodeView, f domain.Follow, season int) (all domain.Metadata, linked, ok bool) {
+	list := followedEpisodes(f)
+	if m.Subject.ID == f.Subject.ID {
+		m.Subject, m.Episodes = f.Subject, list
+		return m, true, true
+	}
+	taken := m.Subject.ID > 0 && max(1, numbering.Season(m, eps)) == season
+	m.More = slices.Clone(m.More)
+	for i := range m.More {
+		l := &m.More[i]
+		if l.Subject.ID == f.Subject.ID {
+			l.Subject, l.Episodes = f.Subject, list
+			return m, true, true
+		}
+		taken = taken || l.Subject.ID > 0 && l.Season == season
+	}
+	if taken {
+		return m, false, false
+	}
+	m.More = append(m.More, domain.SeasonSubject{Season: season, Subject: f.Subject, Episodes: list})
+	return m, false, true
+}
+
+// markOwned finds the episodes that the library or the downloads have. It also
+// learns from the library how the episodes are numbered from the first season
+// on, where Bangumi does not tell.
 func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domain.Download) error {
 	if len(f.Episodes) == 0 {
 		return nil
@@ -317,7 +354,7 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 	names := map[string]bool{}
 	season := 0
 	for _, name := range subjectNames(f.Subject) {
-		key, n := splitSeason(name)
+		key, n := numbering.SplitSeason(name)
 		if key != "" {
 			names[key] = true
 		}
@@ -328,72 +365,66 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 	if season == 0 {
 		season = 1
 	}
-	own := func(number, absolute float64) {
-		var match *domain.FollowEpisode
-		for i := range f.Episodes {
-			e := &f.Episodes[i]
-			if number > 0 && (number == e.Number || number == e.Sort) || absolute > 0 && absolute == e.Sort {
-				if match != nil || absolute > 0 && e.Sort > 0 && absolute != e.Sort {
-					return
-				}
-				match = e
-			}
+	own := func(p numbering.Place, ok bool) {
+		if !ok || p.Subject != id || p.Doubt {
+			return
 		}
-		if match != nil && (match.State == domain.FollowWaiting || match.State == domain.FollowOffered) {
-			match.State, match.Candidates = domain.FollowOwned, nil
+		if e := followEpisode(f, p.Number); e != nil && (e.State == domain.FollowWaiting || e.State == domain.FollowOffered) {
+			e.State, e.Candidates = domain.FollowOwned, nil
 		}
 	}
+	whole := map[float64]float64{} // -1 where two series disagree
 	for _, card := range cards {
 		s := card.Series
-		direct := linked[id] == s.ID
 		byName := false
-		_, localSeason := splitSeason(s.Title)
+		_, localSeason := numbering.SplitSeason(s.Title)
 		for _, name := range append([]string{s.Title, s.OriginalTitle}, s.Aliases...) {
-			key, n := splitSeason(name)
+			key, n := numbering.SplitSeason(name)
 			if names[key] && (n == 0 || n == season) {
 				byName = true
 				break
 			}
 		}
-		if !direct && !byName {
+		if linked[id] != s.ID && !byName {
 			continue
 		}
 		eps, err := a.Episodes(ctx, s.ID)
 		if err != nil {
 			return err
 		}
+		known, err := a.Metadata(ctx, s.ID)
+		if err != nil {
+			return err
+		}
+		all, direct, ok := withFollowed(known, eps, *f, season)
+		if !ok {
+			continue
+		}
+		places := numbering.New(all, eps)
+		for _, e := range f.Episodes {
+			if n := places.Whole(id, e.Number); n > 0 {
+				if old := whole[e.Number]; old != 0 && old != n {
+					n = -1
+				}
+				whole[e.Number] = n
+			}
+		}
 		for _, v := range eps {
-			e := v.Episode
-			if len(v.Assets) == 0 || e.Kind != domain.EpisodeRegular {
+			if len(v.Assets) == 0 {
 				continue
 			}
-			n := seasonOf(v)
-			if n == 0 {
-				n = localSeason
+			if !direct && localSeason > 0 && numbering.SeasonOf(v) == 0 {
+				v.Season = &domain.Season{Number: &localSeason}
 			}
-			if n != 0 && n != season {
-				continue
-			}
-			var num, abs float64
-			if e.Number != nil {
-				num = *e.Number
-			}
-			if e.Absolute != nil {
-				abs = *e.Absolute
-			}
-			if n == 0 && season > 1 && !direct {
-				// Without a season only a distinct absolute number identifies this run.
-				if abs == 0 {
-					abs = num
-				}
-				if !slices.ContainsFunc(f.Episodes, func(e domain.FollowEpisode) bool { return e.Sort == abs && e.Sort != e.Number }) {
-					continue
-				}
-				num = 0
-			}
-			own(num, abs)
+			own(places.FindEpisode(v))
 		}
 	}
+	for i := range f.Episodes {
+		if e := &f.Episodes[i]; (e.Sort == 0 || e.Sort == e.Number) && whole[e.Number] > 0 {
+			e.Sort = whole[e.Number]
+		}
+	}
+	places := numbering.New(domain.Metadata{Subject: f.Subject, Season: season, Episodes: followedEpisodes(*f)}, nil)
 	for _, dl := range downloads {
 		if dl.Subject != id {
 			continue
@@ -408,7 +439,7 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 				abs = p.Absolute[0]
 			}
 			for _, n := range p.Episodes {
-				own(n, abs)
+				own(places.Find(season, n, abs))
 			}
 		}
 		read(dl.Title, nil)

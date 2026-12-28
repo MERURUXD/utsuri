@@ -32,11 +32,24 @@ type SubjectEpisode struct {
 	AirDate  string
 }
 
-// Metadata is what was learned online about a series.
+// Metadata is what was learned online about a series. Subject describes the
+// series as a whole and covers one season of it; More covers the others.
 type Metadata struct {
 	SeriesID  SeriesID
 	Subject   Subject // ID 0 when none fits, or when the user wants none
+	Season    int     // the one Subject covers, 0 while undecided; see numbering.Season
 	Episodes  []SubjectEpisode
 	Origin    Origin // OriginManual when the user chose, also when they chose none
+	CheckedAt time.Time
+	More      []SeasonSubject // by season
+}
+
+// SeasonSubject is a further subject of a series: another season, or another
+// part of a season that Bangumi splits.
+type SeasonSubject struct {
+	Season    int     // from 1
+	Subject   Subject // ID 0 when none fits, or when the user wants none
+	Episodes  []SubjectEpisode
+	Origin    Origin
 	CheckedAt time.Time
 }

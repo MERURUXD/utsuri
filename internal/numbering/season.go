@@ -1,0 +1,148 @@
+// Package numbering tells which episode of which subject a local episode is.
+// Files are numbered within their season or on from the first one, and a season
+// is a subject of its own on Bangumi. It does no input or output.
+package numbering
+
+import (
+	"cmp"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"golang.org/x/text/unicode/norm"
+
+	"utsuri/internal/domain"
+	"utsuri/internal/parser"
+)
+
+var seasonSuffix = regexp.MustCompile(`(?i)(?:第\s*([0-9一二三四五六七八九十]+)\s*[季期]|\b([0-9]+)(?:st|nd|rd|th)[ ._-]*season|\b(?:season|s)[ ._-]*([0-9]+)|\b(X|IX|IV|V?I{1,3}|V))\s*$`)
+
+// SplitSeason returns the match key of a name without its season, and that
+// season: 0 when it names none, -1 when it cannot be read.
+func SplitSeason(name string) (string, int) {
+	name = strings.TrimSpace(norm.NFKC.String(name))
+	m := seasonSuffix.FindStringSubmatch(name)
+	if m == nil || m[0] == name {
+		return parser.MatchKey(name), 0
+	}
+	token := strings.ToUpper(cmp.Or(m[1], m[2], m[3], m[4]))
+	n, err := strconv.Atoi(token)
+	if err != nil {
+		for i, r := range []string{"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"} {
+			if token == r || token == string([]rune("一二三四五六七八九十")[i]) {
+				n = i + 1
+				break
+			}
+		}
+	}
+	if n == 0 {
+		return parser.MatchKey(name), -1
+	}
+	return parser.MatchKey(strings.TrimSpace(strings.TrimSuffix(name, m[0]))), n
+}
+
+// TrimSeason returns a name without the season it ends in, otherwise as written
+// where it can.
+func TrimSeason(name string) string {
+	if _, n := SplitSeason(name); n <= 0 {
+		return name
+	}
+	m := seasonSuffix.FindString(name)
+	if m == "" { // full-width digits, one-letter numerals
+		name = strings.TrimSpace(norm.NFKC.String(name))
+		m = seasonSuffix.FindString(name)
+	}
+	return strings.TrimSpace(strings.TrimSuffix(name, m))
+}
+
+// SeasonOf returns 0 when the season is unknown.
+func SeasonOf(v domain.EpisodeView) int {
+	if v.Season != nil && v.Season.Number != nil {
+		return *v.Season.Number
+	}
+	return 0
+}
+
+func regular(eps []domain.EpisodeView) []domain.EpisodeView {
+	return slices.DeleteFunc(slices.Clone(eps), func(v domain.EpisodeView) bool { return v.Episode.Kind != domain.EpisodeRegular })
+}
+
+// LocalSeason is the season of a series known by nothing but its episodes: the
+// later one that all of them belong to, else the first.
+func LocalSeason(eps []domain.EpisodeView) int {
+	if list := regular(eps); len(list) > 0 {
+		eps = list
+	}
+	season := 1
+	for i, v := range eps {
+		n := SeasonOf(v)
+		if n <= 1 || i > 0 && n != season {
+			return 1
+		}
+		season = n
+	}
+	return season
+}
+
+// Season tells which season m.Subject covers. What was recorded holds for as
+// long as the library has that season, because episodes may be moved by hand.
+// It is m.Season, possibly 0, when there are no episodes to go by.
+func Season(m domain.Metadata, eps []domain.EpisodeView) int {
+	local := map[int]bool{}
+	for _, v := range regular(eps) {
+		local[SeasonOf(v)] = true
+	}
+	if len(local) == 0 || m.Season > 0 && (local[m.Season] || m.Season == 1 && local[0]) {
+		return m.Season
+	}
+	guess := LocalSeason(eps)
+	for _, name := range append([]string{m.Subject.Title, m.Subject.Original}, m.Subject.Aliases...) {
+		if _, n := SplitSeason(name); n > 0 {
+			if local[n] {
+				guess = n
+			}
+			break
+		}
+	}
+	if m.Season > 0 && slices.ContainsFunc(m.More, func(l domain.SeasonSubject) bool { return l.Season == guess && l.Subject.ID > 0 }) {
+		return m.Season
+	}
+	return guess
+}
+
+// Missing returns the first season with local episodes that nothing is known
+// about, 0 when there is none. Numbers that run on past the last known season
+// belong to the next one.
+func Missing(m domain.Metadata, eps []domain.EpisodeView) int {
+	known := map[int]bool{max(1, Season(m, eps)): true}
+	if m.Subject.ID == 0 && m.Season == 0 {
+		known = map[int]bool{LocalSeason(eps): true}
+	}
+	for _, l := range m.More {
+		known[l.Season] = true
+	}
+	first := 0
+	list := regular(eps)
+	for _, v := range list {
+		if n := SeasonOf(v); n > 0 && !known[n] && (first == 0 || n < first) {
+			first = n
+		}
+	}
+	if first > 0 {
+		return first
+	}
+	places := New(m, eps)
+	next, total := places.end()
+	if next == 1 || known[next] {
+		return 0
+	}
+	for _, v := range list {
+		if number, absolute := numbers(v.Episode); SeasonOf(v) == 0 && max(number, absolute) > total {
+			if _, ok := places.Find(0, number, absolute); !ok {
+				return next
+			}
+		}
+	}
+	return 0
+}

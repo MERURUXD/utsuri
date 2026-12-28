@@ -12,6 +12,7 @@ import (
 
 	"utsuri/internal/danmaku"
 	"utsuri/internal/domain"
+	"utsuri/internal/numbering"
 )
 
 // DanmakuEpisode is a comment library on the danmaku service.
@@ -225,8 +226,9 @@ func (a *App) episodesOfAsset(ctx context.Context, id domain.AssetID) ([]domain.
 }
 
 // followDanmaku looks up an unlinked regular episode using the work chosen by
-// hand for another episode of the same series, only when the work title matches
-// exactly and exactly one episode there has the same number.
+// hand for another episode of the same season, only when the work title matches
+// exactly and exactly one episode there has the same number. The service has a
+// work for each season, as Bangumi has, whatever way the files are numbered.
 func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client *danmaku.Client) (danmaku.Episode, bool, error) {
 	owned, err := a.episodesOfAsset(ctx, assetID)
 	if err != nil || len(owned) != 1 {
@@ -234,10 +236,6 @@ func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client 
 	}
 	ep := owned[0]
 	if ep.Kind != domain.EpisodeRegular {
-		return danmaku.Episode{}, false, nil
-	}
-	wantNum, ok := episodeNumber(ep)
-	if !ok || wantNum <= 0 {
 		return danmaku.Episode{}, false, nil
 	}
 	eps, err := a.Episodes(ctx, ep.SeriesID)
@@ -259,41 +257,57 @@ func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client 
 	if !foundTarget {
 		return danmaku.Episode{}, false, nil
 	}
-	work, err := a.linkedDanmakuWork(ctx, target, eps, multiSeason)
+	known, err := a.Metadata(ctx, ep.SeriesID)
+	if err != nil {
+		return danmaku.Episode{}, false, err
+	}
+	places := numbering.New(known, eps)
+	var wanted []float64
+	if p, ok := places.FindEpisode(target); ok && !p.Doubt {
+		wanted = p.Numbers()
+	} else if n, ok := episodeNumber(ep); ok && n > 0 {
+		wanted = []float64{n}
+	}
+	if len(wanted) == 0 {
+		return danmaku.Episode{}, false, nil
+	}
+	work, err := a.linkedDanmakuWork(ctx, target, eps, places, multiSeason)
 	if err != nil || work == "" {
 		return danmaku.Episode{}, false, err
 	}
-	results, err := client.Search(ctx, work, formatEpisodeNumber(wantNum))
-	if err != nil {
-		if ctx.Err() != nil {
-			return danmaku.Episode{}, false, err
+	for _, number := range wanted {
+		results, err := client.Search(ctx, work, formatEpisodeNumber(number))
+		if err != nil {
+			if ctx.Err() != nil {
+				return danmaku.Episode{}, false, err
+			}
+			a.d.Logger.Warn("follow danmaku search", "error", err)
+			return danmaku.Episode{}, false, nil
 		}
-		a.d.Logger.Warn("follow danmaku search", "error", err)
-		return danmaku.Episode{}, false, nil
+		var matched []danmaku.Episode
+		for _, r := range results {
+			if r.Anime != work {
+				continue
+			}
+			n, ok := parseDanmakuEpisodeNumber(r.Title)
+			if !ok || n != number {
+				continue
+			}
+			if !slices.ContainsFunc(matched, func(e danmaku.Episode) bool { return e.ID == r.ID }) {
+				matched = append(matched, r)
+			}
+		}
+		if len(matched) > 0 {
+			return matched[0], len(matched) == 1, nil
+		}
 	}
-	var matched []danmaku.Episode
-	for _, r := range results {
-		if r.Anime != work {
-			continue
-		}
-		n, ok := parseDanmakuEpisodeNumber(r.Title)
-		if !ok || n != wantNum {
-			continue
-		}
-		if !slices.ContainsFunc(matched, func(e danmaku.Episode) bool { return e.ID == r.ID }) {
-			matched = append(matched, r)
-		}
-	}
-	if len(matched) != 1 {
-		return danmaku.Episode{}, false, nil
-	}
-	return matched[0], true, nil
+	return danmaku.Episode{}, false, nil
 }
 
-func (a *App) linkedDanmakuWork(ctx context.Context, target domain.EpisodeView, eps []domain.EpisodeView, multiSeason bool) (string, error) {
+func (a *App) linkedDanmakuWork(ctx context.Context, target domain.EpisodeView, eps []domain.EpisodeView, places numbering.Map, multiSeason bool) (string, error) {
 	var work string
 	for _, e := range eps {
-		if !sameDanmakuSeason(target, e, multiSeason) {
+		if !sameDanmakuWork(places, target, e, multiSeason) {
 			continue
 		}
 		var hasManual bool
@@ -339,6 +353,16 @@ func (a *App) danmakuWorkTitle(ctx context.Context, id domain.EpisodeID, fallbac
 		}
 	}
 	return animeFromLinkTitle(fallbackLinkTitle), nil
+}
+
+// Where both episodes have a subject, that decides; a season may have several.
+func sameDanmakuWork(places numbering.Map, a, b domain.EpisodeView, multiSeason bool) bool {
+	p, known := places.FindEpisode(a)
+	q, also := places.FindEpisode(b)
+	if known && also && !p.Doubt && !q.Doubt {
+		return p.Subject == q.Subject
+	}
+	return sameDanmakuSeason(a, b, multiSeason)
 }
 
 func sameDanmakuSeason(a, b domain.EpisodeView, multiSeason bool) bool {

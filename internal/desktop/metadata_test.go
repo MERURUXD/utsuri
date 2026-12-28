@@ -189,6 +189,26 @@ func TestMetadataCachedTitles(t *testing.T) {
 	}
 }
 
+func TestMetadataTitlesOfSeasons(t *testing.T) {
+	r := metadataRig(t, func(*http.Request) (int, string) { t.Error("network while disabled"); return 404, "" }, "海雾")
+	id := r.desk.shelf.Peek().cards[0].Series.ID
+	n, season := 1.0, 2
+	if _, err := r.app.EnsureEpisode(t.Context(), domain.Episode{SeriesID: id, Number: &n, Kind: domain.EpisodeRegular}, &season); err != nil {
+		t.Fatal(err)
+	}
+	list := func(title string) []domain.SubjectEpisode {
+		return []domain.SubjectEpisode{{Kind: domain.EpisodeRegular, Number: 1, Title: title}}
+	}
+	m := domain.Metadata{SeriesID: id, CheckedAt: time.Now(), Origin: domain.OriginManual, Season: 1, Subject: domain.Subject{ID: 1}, Episodes: list("启程"),
+		More: []domain.SeasonSubject{{Season: 2, Subject: domain.Subject{ID: 2}, Episodes: list("归来"), Origin: domain.OriginManual, CheckedAt: time.Now()}}}
+	if ok, err := r.app.SaveMetadata(t.Context(), m, "", nil); !ok || err != nil {
+		t.Fatal(err)
+	}
+	r.desk.openSeries(id, "")
+	r.see("第 1 集　启程")
+	r.see("第 1 集　归来")
+}
+
 func TestMetadataSyncCoalesces(t *testing.T) {
 	var calls atomic.Int32
 	release := make(chan struct{})

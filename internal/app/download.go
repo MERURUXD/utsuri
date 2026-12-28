@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"utsuri/internal/domain"
+	"utsuri/internal/numbering"
 	"utsuri/internal/parser"
 )
 
@@ -171,10 +172,8 @@ func (a *App) placeDownload(ctx context.Context, path, series string) error {
 		return nil // it is still not clear which episode this is
 	}
 	title, season := series, r.Season
-	if m := seasonSuffix.FindString(series); m != "" && m != series {
-		if _, n := splitSeason(series); n > 0 {
-			title, season = strings.TrimSpace(strings.TrimSuffix(series, m)), &n
-		}
+	if _, n := numbering.SplitSeason(series); n > 0 {
+		title, season = numbering.TrimSeason(series), &n
 	}
 	e := domain.Episode{Kind: r.Kind, Number: &r.Episodes[0], Origin: domain.OriginManual}
 	if len(r.Absolute) == 1 {
@@ -192,26 +191,70 @@ func (a *App) linkDownload(ctx context.Context, id domain.SeriesID, dl domain.Do
 	if err != nil {
 		return err
 	}
-	mine := false
+	// Seasons of the series that the download has files of, and that others have.
+	mine, others := map[int]bool{}, map[int]bool{}
 	for _, ep := range eps {
 		for _, v := range ep.Assets {
-			// Another season, from elsewhere, may share the series.
 			rel, err := filepath.Rel(dl.Folder, v.Path)
 			if v.Path == "" || err != nil || !filepath.IsLocal(rel) {
-				return nil
+				others[numbering.SeasonOf(ep)] = true
+			} else if slices.Contains(dl.Files, rel) {
+				mine[numbering.SeasonOf(ep)] = true
 			}
-			mine = mine || slices.Contains(dl.Files, rel)
 		}
 	}
-	if !mine {
+	if len(mine) == 0 {
 		return nil
 	}
 	old, err := a.Metadata(ctx, id)
-	if err != nil || old.Subject.ID != 0 || old.Origin == domain.OriginManual {
+	if err != nil || refused(old) {
 		return err
 	}
-	_, err = a.linkSubject(ctx, id, dl.Subject, domain.OriginManual, &old)
-	return err
+	if len(others) == 0 && old.Subject.ID == 0 {
+		if old.Origin == domain.OriginManual {
+			return nil
+		}
+		_, err = a.linkSubject(ctx, id, dl.Subject, domain.OriginManual, old, eps)
+		return err
+	}
+	return a.linkDownloadSeason(ctx, id, dl, old, eps, mine, others)
+}
+
+// linkDownloadSeason leaves the other seasons of the series alone, and does
+// nothing unless the whole season came with the download.
+func (a *App) linkDownloadSeason(ctx context.Context, id domain.SeriesID, dl domain.Download, old domain.Metadata, eps []domain.EpisodeView, mine, others map[int]bool) error {
+	season := 0
+	for n := range mine {
+		season = n
+	}
+	if len(mine) != 1 || season < 1 || others[season] {
+		return nil
+	}
+	if _, n := numbering.SplitSeason(dl.Series); n != 0 && n != season {
+		return nil
+	}
+	free := func(m domain.Metadata) bool {
+		if refused(m) || m.Subject.ID == dl.Subject || (m.Subject.ID != 0 || m.Season != 0) && numbering.Season(m, eps) == season {
+			return false
+		}
+		return !slices.ContainsFunc(m.More, func(l domain.SeasonSubject) bool {
+			return l.Subject.ID == dl.Subject || l.Season == season && (l.Subject.ID != 0 || l.Origin == domain.OriginManual)
+		})
+	}
+	if !free(old) {
+		return nil
+	}
+	l, err := a.seasonSubject(ctx, old, dl.Subject, season, domain.OriginManual)
+	if err != nil {
+		return err
+	}
+	return a.editSeasons(ctx, id, func(m *domain.Metadata) bool {
+		if !free(*m) {
+			return false
+		}
+		m.More = append(slices.DeleteFunc(m.More, func(k domain.SeasonSubject) bool { return k.Season == season }), l)
+		return true
+	})
 }
 
 // SeriesFolder names the folder of a series below root so that every system

@@ -45,7 +45,7 @@ const (
 // FollowEpisode is one regular episode of the subject.
 type FollowEpisode struct {
 	Number     float64 // within the subject
-	Sort       float64 // continues across seasons
+	Sort       float64 // continues across seasons, also where Bangumi's own starts over, once the library knows the earlier ones
 	Title      string
 	AirDate    string // ISO date in Japan, "" when unknown
 	State      FollowState

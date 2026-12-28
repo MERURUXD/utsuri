@@ -40,6 +40,7 @@ type Catalog interface {
 
 	Metadata(ctx context.Context, id domain.SeriesID) (domain.Metadata, error)
 	SaveMetadata(ctx context.Context, m domain.Metadata, cover string, expected *domain.Metadata) (bool, error)
+	SaveSeasons(ctx context.Context, m, expected domain.Metadata) (bool, error) // only m.Season and m.More
 	SeriesOfSubjects(ctx context.Context, ids []int) (map[int]domain.SeriesID, error)
 
 	Prefs(ctx context.Context, id domain.AssetID) (domain.AssetPrefs, error) // zero value when absent

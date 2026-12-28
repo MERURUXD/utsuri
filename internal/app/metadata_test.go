@@ -12,6 +12,7 @@ import (
 
 	"utsuri/internal/bangumi"
 	"utsuri/internal/domain"
+	"utsuri/internal/numbering"
 	"utsuri/internal/parser"
 	"utsuri/internal/store/sqlite"
 )
@@ -25,6 +26,10 @@ func numbered(id domain.EpisodeID, season int, n float64) domain.EpisodeView {
 }
 
 func TestMatchSubject(t *testing.T) {
+	matchSubject := func(s domain.Series, eps []domain.EpisodeView, options []domain.Subject) int {
+		season := numbering.LocalSeason(eps)
+		return matchSeason(s, season, season, options)
+	}
 	local := domain.Series{Title: "Blue-Sky", Kind: domain.SeriesTV, Year: 2020, Aliases: []string{"蓝天"}, OriginalTitle: "青空"}
 	first := domain.Subject{ID: 1, Title: "Blue SKY", Kind: domain.SeriesTV, AirDate: "2020-01-01"}
 	second := domain.Subject{ID: 2, Title: "Blue Sky 第二季"}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"utsuri/internal/domain"
+	"utsuri/internal/numbering"
 )
 
 // A picture from the media folder replaces a downloaded one, however late it
@@ -35,20 +36,58 @@ func metadata(ctx context.Context, db database, id domain.SeriesID) (domain.Meta
 	var a applied
 	var details, fields string
 	var at int64
-	err := db.QueryRowContext(ctx, "SELECT series_id,origin,checked_at,details,applied FROM series_metadata WHERE series_id=?", id).Scan(&m.SeriesID, &m.Origin, &at, &details, &fields)
-	if errors.Is(err, sql.ErrNoRows) {
-		return m, a, nil
-	}
-	if err != nil {
+	err := db.QueryRowContext(ctx, "SELECT series_id,season,origin,checked_at,details,applied FROM series_metadata WHERE series_id=?", id).Scan(&m.SeriesID, &m.Season, &m.Origin, &at, &details, &fields)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return m, a, err
 	}
-	m.CheckedAt = instant(at)
-	var data metadataDetails
-	if err = json.Unmarshal([]byte(details), &data); err != nil {
-		return m, a, err
+	if err == nil {
+		m.CheckedAt = instant(at)
+		var data metadataDetails
+		if err = json.Unmarshal([]byte(details), &data); err != nil {
+			return m, a, err
+		}
+		m.Subject, m.Episodes = data.Subject, data.Episodes
+		if err = json.Unmarshal([]byte(fields), &a); err != nil {
+			return m, a, err
+		}
 	}
-	m.Subject, m.Episodes = data.Subject, data.Episodes
-	return m, a, json.Unmarshal([]byte(fields), &a)
+	m.More, err = collect(ctx, db, func(r row) (domain.SeasonSubject, error) {
+		var l domain.SeasonSubject
+		var data metadataDetails
+		if err := r.Scan(&l.Season, &l.Origin, &at, &details); err != nil {
+			return l, err
+		}
+		l.CheckedAt = instant(at)
+		err := json.Unmarshal([]byte(details), &data)
+		l.Subject, l.Episodes = data.Subject, data.Episodes
+		return l, err
+	}, "SELECT season,origin,checked_at,details FROM season_subjects WHERE series_id=? ORDER BY season,subject_id", id)
+	return m, a, err
+}
+
+func saveSeasons(ctx context.Context, tx *sql.Tx, id domain.SeriesID, list []domain.SeasonSubject) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM season_subjects WHERE series_id=?", id); err != nil {
+		return err
+	}
+	for _, l := range list {
+		details, err := json.Marshal(metadataDetails{l.Subject, l.Episodes})
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO season_subjects(series_id,season,subject_id,origin,checked_at,details) VALUES(?,?,?,?,?,?)",
+			id, l.Season, l.Subject.ID, l.Origin, l.CheckedAt.UnixMilli(), string(details)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unchanged compares links, not what was learned about them.
+func unchanged(a, b domain.Metadata) bool {
+	return a.Origin == b.Origin && a.Subject.ID == b.Subject.ID && a.Season == b.Season && a.CheckedAt.Equal(b.CheckedAt) &&
+		slices.EqualFunc(a.More, b.More, func(a, b domain.SeasonSubject) bool {
+			return a.Season == b.Season && a.Origin == b.Origin && a.Subject.ID == b.Subject.ID && a.CheckedAt.Equal(b.CheckedAt)
+		})
 }
 
 func (s *Store) Metadata(ctx context.Context, id domain.SeriesID) (domain.Metadata, error) {
@@ -65,7 +104,8 @@ func (s *Store) SeriesOfSubjects(ctx context.Context, ids []int) (map[int]domain
 	if err != nil {
 		return nil, fail(err)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT subject_id,min(series_id) FROM series_metadata
+	rows, err := s.db.QueryContext(ctx, `SELECT subject_id,min(series_id) FROM
+ (SELECT subject_id,series_id FROM series_metadata UNION ALL SELECT subject_id,series_id FROM season_subjects)
  WHERE subject_id>0 AND subject_id IN (SELECT value FROM json_each(?)) GROUP BY subject_id`, string(data))
 	if err != nil {
 		return nil, fail(err)
@@ -82,7 +122,8 @@ func (s *Store) SeriesOfSubjects(ctx context.Context, ids []int) (map[int]domain
 	return result, fail(rows.Err())
 }
 
-// A refresh of a manual link may only update the link it started with.
+// SaveMetadata replaces all that is known, m.More included. With expected it
+// saves only if the links are still those the caller started with.
 func (s *Store) SaveMetadata(ctx context.Context, m domain.Metadata, cover string, expected *domain.Metadata) (bool, error) {
 	saved := false
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -93,10 +134,33 @@ func (s *Store) SaveMetadata(ctx context.Context, m domain.Metadata, cover strin
 		if old.Origin == domain.OriginManual && m.Origin != domain.OriginManual {
 			return nil
 		}
-		if expected != nil && (old.Origin != expected.Origin || old.Subject.ID != expected.Subject.ID || !old.CheckedAt.Equal(expected.CheckedAt)) {
+		if expected != nil && !unchanged(old, *expected) {
 			return nil
 		}
 		if err = s.applyMetadata(ctx, tx, m, cover, a); err != nil {
+			return err
+		}
+		saved = true
+		return nil
+	})
+	return saved && err == nil, err
+}
+
+// SaveSeasons replaces m.Season and m.More and leaves the series itself alone.
+func (s *Store) SaveSeasons(ctx context.Context, m, expected domain.Metadata) (bool, error) {
+	saved := false
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM series WHERE id=?", m.SeriesID).Scan(&m.SeriesID); err != nil {
+			return err
+		}
+		old, _, err := metadata(ctx, tx, m.SeriesID)
+		if err != nil || !unchanged(old, expected) {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE series_metadata SET season=? WHERE series_id=?", m.Season, m.SeriesID); err != nil {
+			return err
+		}
+		if err = saveSeasons(ctx, tx, m.SeriesID, m.More); err != nil {
 			return err
 		}
 		saved = true
@@ -183,27 +247,107 @@ func (s *Store) applyMetadata(ctx context.Context, tx *sql.Tx, m domain.Metadata
 	if err != nil {
 		return err
 	}
-	return change(ctx, tx, `INSERT OR REPLACE INTO series_metadata(series_id,subject_id,origin,checked_at,details,applied) VALUES(?,?,?,?,?,?)`,
-		v.ID, m.Subject.ID, m.Origin, m.CheckedAt.UnixMilli(), string(details), string(fields))
+	if err = change(ctx, tx, `INSERT OR REPLACE INTO series_metadata(series_id,subject_id,season,origin,checked_at,details,applied) VALUES(?,?,?,?,?,?,?)`,
+		v.ID, m.Subject.ID, m.Season, m.Origin, m.CheckedAt.UnixMilli(), string(details), string(fields)); err != nil {
+		return err
+	}
+	return saveSeasons(ctx, tx, v.ID, m.More)
 }
 
 // Strip the source's online names before MergeSeries copies its aliases.
-// Ownership has to be recomputed against the destination's local fields.
+// Ownership has to be recomputed against the destination's local fields. Runs
+// before the episodes move, while they still tell the seasons apart.
 func (s *Store) mergeMetadata(ctx context.Context, tx *sql.Tx, into, from domain.SeriesID) error {
 	src, owned, err := metadata(ctx, tx, from)
-	if err != nil || src.SeriesID == 0 {
+	if err != nil || src.SeriesID == 0 && len(src.More) == 0 {
 		return err
 	}
 	dst, prior, err := metadata(ctx, tx, into)
 	if err != nil {
 		return err
 	}
-	if err = s.applyMetadata(ctx, tx, domain.Metadata{SeriesID: from, Origin: domain.OriginAuto}, "", owned); err != nil {
-		return err
+	for _, m := range []struct {
+		*domain.Metadata
+		id domain.SeriesID
+	}{{&src, from}, {&dst, into}} {
+		if m.Subject.ID == 0 {
+			continue
+		}
+		eps, err := views(ctx, tx, "WHERE e.series_id=?", m.id)
+		if err != nil {
+			return err
+		}
+		m.Season = max(1, numbering.Season(*m.Metadata, eps))
 	}
-	if dst.Subject.ID != 0 || dst.Origin == domain.OriginManual || dst.SeriesID != 0 && src.Subject.ID == 0 {
-		return nil
+	if src.SeriesID != 0 {
+		if err = s.applyMetadata(ctx, tx, domain.Metadata{SeriesID: from, Origin: domain.OriginAuto}, "", owned); err != nil {
+			return err
+		}
 	}
-	src.SeriesID = into
-	return s.applyMetadata(ctx, tx, src, owned.Cover, prior)
+	merged, taken := mergeSubjects(dst, src)
+	merged.SeriesID = into
+	if taken {
+		return s.applyMetadata(ctx, tx, merged, owned.Cover, prior)
+	}
+	if dst.SeriesID != 0 {
+		if _, err = tx.ExecContext(ctx, "UPDATE series_metadata SET season=? WHERE series_id=?", merged.Season, into); err != nil {
+			return err
+		}
+	}
+	return saveSeasons(ctx, tx, into, merged.More)
+}
+
+// mergeSubjects keeps what dst has for a season unless only src's was chosen
+// by hand. taken says that the subject of the series as a whole is src's.
+func mergeSubjects(dst, src domain.Metadata) (merged domain.Metadata, taken bool) {
+	if dst.Subject.ID == 0 && dst.Season == 0 && dst.Origin == domain.OriginManual {
+		return dst, false // the user wants nothing for this series
+	}
+	at := func(m domain.Metadata, season int) (list []domain.SeasonSubject) {
+		for _, l := range m.More {
+			if l.Season == season {
+				list = append(list, l)
+			}
+		}
+		return list
+	}
+	decided := func(l domain.SeasonSubject) bool { return l.Subject.ID > 0 || l.Origin == domain.OriginManual }
+	manual := func(l domain.SeasonSubject) bool { return l.Origin == domain.OriginManual }
+
+	merged = dst
+	merged.More = slices.Clone(dst.More)
+	rest := slices.Clone(src.More)
+	switch {
+	case src.SeriesID == 0:
+	case dst.Subject.ID == 0 && dst.Origin != domain.OriginManual && (dst.SeriesID == 0 && len(dst.More) == 0 || src.Subject.ID != 0) &&
+		!slices.ContainsFunc(at(dst, src.Season), decided):
+		merged, taken = src, true
+		merged.More = slices.DeleteFunc(slices.Clone(dst.More), func(l domain.SeasonSubject) bool { return l.Season == src.Season })
+		merged.More = append(merged.More, at(src, src.Season)...) // further parts of the same season
+		rest = slices.DeleteFunc(rest, func(l domain.SeasonSubject) bool { return l.Season == src.Season })
+	case src.Subject.ID != 0:
+		rest = append(rest, domain.SeasonSubject{Season: src.Season, Subject: src.Subject, Episodes: src.Episodes, Origin: src.Origin, CheckedAt: src.CheckedAt})
+	}
+	seasons := map[int][]domain.SeasonSubject{}
+	for _, l := range rest {
+		seasons[l.Season] = append(seasons[l.Season], l)
+	}
+	for n, list := range seasons {
+		known := at(merged, n)
+		if n == merged.Season && (merged.Subject.ID > 0 || merged.Origin == domain.OriginManual) ||
+			slices.ContainsFunc(known, decided) && (slices.ContainsFunc(known, manual) || !slices.ContainsFunc(list, manual)) {
+			continue
+		}
+		merged.More = slices.DeleteFunc(merged.More, func(l domain.SeasonSubject) bool { return l.Season == n })
+		merged.More = append(merged.More, list...)
+	}
+	// One subject covers one season.
+	seen := map[int]bool{merged.Subject.ID: merged.Subject.ID > 0}
+	slices.SortStableFunc(merged.More, func(a, b domain.SeasonSubject) int { return a.Season - b.Season })
+	merged.More = slices.DeleteFunc(merged.More, func(l domain.SeasonSubject) bool {
+		twice := l.Subject.ID > 0 && seen[l.Subject.ID]
+		seen[l.Subject.ID] = true
+		return twice
+	})
+	return merged, taken
 }
