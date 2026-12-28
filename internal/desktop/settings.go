@@ -202,7 +202,11 @@ func (d *desk) general(*ui.Context) {
 			return ""
 		}, func() { d.open(route{page: pageFolders}) }),
 		d.flag("启动时自动扫描", "", func(v *settings.Settings) *bool { return &v.ScanOnLaunch }))
-	group("放送", d.flag("获取放送数据", "来自 Bangumi，需要联网", func(v *settings.Settings) *bool { return &v.Schedule }, func() { d.loadWeek(false) }))
+	if d.App.AccountAvailable() {
+		d.accountGroup()
+	}
+	group("联网", d.flag("获取放送数据", "来自 Bangumi，需要联网", func(v *settings.Settings) *bool { return &v.Schedule }, func() { d.loadWeek(false) }),
+		d.flag("获取番剧资料", "来自 Bangumi，发送番名", func(v *settings.Settings) *bool { return &v.Metadata }))
 }
 
 func (d *desk) watching(*ui.Context) {

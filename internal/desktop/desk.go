@@ -41,6 +41,7 @@ type Host struct {
 	Reveal           func(path string)
 	ToggleFullScreen func()
 	OpenSettings     func()
+	OpenBrowser      func(string) error
 	ShowMain         func() // brings the main window to the front
 	KeepAwake        func() func()
 	NowPlaying       func(mygo.NowPlayingInfo)
@@ -61,11 +62,13 @@ const (
 	pagePending
 	pageFolders
 	pageSeries
+	pageSubject
 )
 
 func (k pageKind) nested() bool { return k >= pagePending }
 
 type route struct {
+	entry  schedule.Entry
 	page   pageKind
 	filter domain.SeriesFilter
 	series domain.SeriesID
@@ -110,6 +113,10 @@ type desk struct {
 	loads   guard
 	scans   sync.Mutex // one scan at a time
 
+	account     *ui.Signal[accountView]
+	expireLogin func()
+	metadata    metadataSync
+
 	prefs  *ui.Signal[settings.Settings]
 	shades *ui.Signal[shades] // the accent on show
 	at     *ui.Signal[route]
@@ -141,7 +148,8 @@ func New(h Host) *Desk {
 		h.Logger = slog.Default()
 	}
 	d := &desk{
-		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
+		account: ui.NewSignal(accountView{}),
+		Host:    h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
 		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade,
 		scrolls: map[string]*ui.ScrollState{}, listings: map[domain.SeriesFilter]*listing{}, details: map[domain.SeriesID]*detail{},
@@ -234,6 +242,7 @@ func (d *desk) reload() {
 						v.revision = old.revision + 1
 					}
 					d.shelf.Set(v)
+					d.matchWeek()
 				})
 			}
 			if !d.loads.again() {
@@ -311,11 +320,21 @@ func (d *desk) read(ctx context.Context) (*shelf, error) {
 }
 
 func (d *desk) set(change func(*settings.Settings)) {
-	if err := d.Settings.Update(change); err != nil {
+	before := d.prefs.Peek().Metadata
+	if err := d.Settings.Update(func(v *settings.Settings) {
+		change(v)
+		if v.Metadata != before {
+			v.MetadataAsked = true
+		}
+	}); err != nil {
 		d.Logger.Error("save settings", "error", err)
 		d.fail("设置未保存，请检查磁盘空间")
 	}
-	d.prefs.Set(d.Settings.Get())
+	v := d.Settings.Get()
+	d.prefs.Set(v)
+	if before != v.Metadata {
+		d.metadataConsent(v.Metadata, true)
+	}
 }
 
 func (d *desk) open(r route) {
@@ -432,6 +451,7 @@ func (d *desk) scanRoots(roots []domain.LibraryRoot) {
 		}
 		return func() {
 			d.scan.Set(nil)
+			d.syncMetadata(false)
 			d.reload()
 			switch {
 			case failed != nil:
@@ -493,11 +513,25 @@ func (d *desk) owned(ctx context.Context, w schedule.Week) map[int]domain.Series
 			names, ids = append(names, []string{e.Title, e.Original}), append(ids, e.ID)
 		}
 	}
-	found, err := d.App.Match(ctx, names)
+	out, err := d.App.SeriesOfSubjects(ctx, ids)
 	if err != nil {
-		return nil
+		d.Logger.Warn("match subjects", "code", domain.CodeOf(err))
+		out = map[int]domain.SeriesID{}
 	}
-	out := map[int]domain.SeriesID{}
+	n := 0
+	for i, id := range ids {
+		if out[id] == 0 {
+			ids[n], names[n] = id, names[i]
+			n++
+		}
+	}
+	if n == 0 {
+		return out
+	}
+	found, err := d.App.Match(ctx, names[:n])
+	if err != nil {
+		return out
+	}
 	for i, id := range found {
 		if id != 0 {
 			out[ids[i]] = id

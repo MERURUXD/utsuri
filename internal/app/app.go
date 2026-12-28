@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"utsuri/internal/bangumi"
 	"utsuri/internal/danmaku"
 	"utsuri/internal/domain"
 	"utsuri/internal/library"
@@ -28,13 +29,19 @@ type Deps struct {
 	Logger             *slog.Logger
 	Policy             watch.Policy
 	PreferredLanguages []string
+	Bangumi            *bangumi.Client // nil keeps metadata offline
+	CoverDir           string          // for downloaded covers
+	OAuth              bangumi.OAuth
+	Vault              Vault
 	Danmaku            *danmaku.Client // nil keeps danmaku offline
 }
 
 // App exposes the catalog operations alongside the composed use cases.
 type App struct {
 	Catalog
-	d Deps
+	d         Deps
+	account   accountState
+	coverGate chan struct{}
 }
 
 func New(d Deps) *App {
@@ -48,7 +55,7 @@ func New(d Deps) *App {
 		d.Policy = watch.DefaultPolicy()
 	}
 	d.PreferredLanguages = slices.Clone(d.PreferredLanguages)
-	return &App{d.Catalog, d}
+	return &App{Catalog: d.Catalog, d: d, coverGate: make(chan struct{}, 1)}
 }
 
 func (a *App) AddRoot(ctx context.Context, path string) (domain.LibraryRoot, error) {

@@ -163,6 +163,9 @@ func (s *Store) MergeSeries(ctx context.Context, into, from domain.SeriesID) err
 		return domain.E(domain.CodeInvalidArgument, "merge into self", nil)
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
+		if err := s.mergeMetadata(ctx, tx, into, from); err != nil {
+			return err
+		}
 		var title, original string
 		var favorite bool
 		if err := tx.QueryRowContext(ctx, "SELECT title,original_title,favorite FROM series WHERE id=?", from).Scan(&title, &original, &favorite); err != nil {

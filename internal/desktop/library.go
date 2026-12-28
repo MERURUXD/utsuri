@@ -50,6 +50,7 @@ func (d *desk) library(filter domain.SeriesFilter) {
 			}
 		})
 	})
+	d.metadataStrip(pageTop + choicesH)
 	type state struct {
 		loaded, empty, searched, roots bool
 		text                           string
@@ -118,19 +119,22 @@ func (d *desk) wall(list *ui.Signal[*listing], filter domain.SeriesFilter, dlg *
 			}).
 			CellSize(w, w*1.5).Select(chosen).ItemLabel(func(c domain.SeriesCard) string { return c.Series.Title }).
 			OnActivate(func(c domain.SeriesCard) { d.openSeries(c.Series.ID, "library") }).Label("番剧")
-		top := float32(pageTop + choicesH)
+		top := func() float32 { return pageTop + choicesH + d.stripSpace() }
 		ui.Show(func() bool { return len(d.shelf.Get().offline()) > 0 }, func() {
-			ui.Row().Style(s.Position(s.Absolute), s.Top(pageTop+choicesH), s.Right(edge), s.Left(func() s.Length { return s.Px(d.edge()) }), s.ZIndex(2),
+			ui.Row().Style(s.Position(s.Absolute), s.Top(func() s.Length { return s.Px(top()) }), s.Right(edge), s.Left(func() s.Length { return s.Px(d.edge()) }), s.ZIndex(2),
 				s.Height(44), s.Padding(0, 16), s.Gap(11), s.Radius(12), s.Background(surface), s.Shadow(rest)).Children(func() {
 				glyph(iconUnplugged, 18)
 				ui.Text(d.offlineNote).Style(s.FontSize(14), cut)
 			})
 		})
-		if v := d.shelf.Peek(); v != nil && len(v.offline()) > 0 {
-			top += 62
+		padding := func() float32 {
+			if v := d.shelf.Get(); v != nil && len(v.offline()) > 0 {
+				return top() + 62
+			}
+			return top()
 		}
 		grid.TrackScroll(scroll)
-		grid.Style(cover, s.Gap(gridGap), s.PaddingTop(top), s.PaddingRight(edge-4), s.PaddingBottom(edge), s.PaddingLeft(d.left), s.X(d.drift))
+		grid.Style(cover, s.Gap(gridGap), s.PaddingTop(padding), s.PaddingRight(edge-4), s.PaddingBottom(edge), s.PaddingLeft(d.left), s.X(d.drift))
 	})
 }
 

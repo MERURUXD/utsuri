@@ -92,8 +92,9 @@ func (d *desk) heroText(v *domain.Series, kicker, sub string, buttons func(), mo
 	d.backdrop(toneOf(v.ID), heroKey{v.ID}, heroH)
 	k := func() float32 { return min(max(d.c.Size().Get().Width/1920, 0.6), 1.25) }
 	ui.Column().Style(
-		s.PaddingLeft(func() float32 { return d.edge() + 24*k() }), s.PaddingTop(func() float32 { return max(92, 112*k()) }), s.PaddingRight(edge), s.PaddingBottom(34), s.Align(s.Start),
+		s.PaddingLeft(func() float32 { return d.edge() + 24*k() }), s.PaddingTop(func() float32 { return max(92, 112*k()) + d.stripSpace() }), s.PaddingRight(edge), s.PaddingBottom(34), s.Align(s.Start),
 	).Children(func() {
+		d.metadataStrip(pageTop)
 		ui.Text(kicker).Style(s.FontSize(16), s.FontWeight(s.Medium), s.TextColor(soft), s.FixedLineHeight(24))
 		ui.Text(v.Title).Role(ui.RoleHeading).Style(
 			s.FontSize(func() float32 { return max(34, 64*k()) }), s.FontWeight(s.Bold), s.TextColor(heroFill), s.LineHeight(1.26), s.LetterSpacing(1),
@@ -355,7 +356,7 @@ func ownedFirst(w *week, day time.Weekday) []schedule.Entry {
 func (d *desk) openEntry(w *week, e schedule.Entry) {
 	if id := w.owned[e.ID]; id != 0 {
 		d.openSeries(id, "")
-	} else if ui.SafeToOpen(e.URL) {
-		d.c.OpenURL(e.URL)
+	} else if d.prefs.Peek().Schedule {
+		d.open(route{page: pageSubject, entry: e})
 	}
 }

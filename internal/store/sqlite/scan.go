@@ -230,7 +230,7 @@ func (s *Store) SaveFiles(ctx context.Context, id domain.RootID, files []library
 					return err
 				}
 			} else if f.Cover != "" {
-				if _, err = tx.ExecContext(ctx, `UPDATE series SET cover_path=?,updated_at=? WHERE origin='auto' AND cover_path='' AND id IN
+				if _, err = tx.ExecContext(ctx, `UPDATE series SET cover_path=?,updated_at=? WHERE origin='auto' AND `+noLocalCover+` AND id IN
  (SELECT e.series_id FROM episodes e JOIN episode_assets l ON e.id=l.episode_id WHERE l.asset_id=?)`, f.Cover, now, aid); err != nil {
 					return err
 				}
@@ -334,7 +334,7 @@ func (s *Store) match(ctx context.Context, tx *sql.Tx, aid domain.AssetID, f lib
 		}
 	}
 	if f.Cover != "" {
-		if _, err = tx.ExecContext(ctx, "UPDATE series SET cover_path=?,updated_at=? WHERE id=? AND origin='auto' AND cover_path=''", f.Cover, now, sid); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE series SET cover_path=?,updated_at=? WHERE id=? AND origin='auto' AND "+noLocalCover, f.Cover, now, sid); err != nil {
 			return err
 		}
 	}

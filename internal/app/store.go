@@ -38,6 +38,10 @@ type Catalog interface {
 	EnsureEpisode(ctx context.Context, e domain.Episode, season *int) (domain.EpisodeID, error)
 	CreateSeries(ctx context.Context, title string, kind domain.SeriesKind) (domain.SeriesID, error)
 
+	Metadata(ctx context.Context, id domain.SeriesID) (domain.Metadata, error)
+	SaveMetadata(ctx context.Context, m domain.Metadata, cover string, expected *domain.Metadata) (bool, error)
+	SeriesOfSubjects(ctx context.Context, ids []int) (map[int]domain.SeriesID, error)
+
 	Prefs(ctx context.Context, id domain.AssetID) (domain.AssetPrefs, error) // zero value when absent
 	SavePrefs(ctx context.Context, p domain.AssetPrefs) error
 	DanmakuLink(ctx context.Context, id domain.AssetID) (domain.DanmakuLink, error) // zero value when absent

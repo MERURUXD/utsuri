@@ -39,6 +39,9 @@ type Settings struct {
 	DanmakuArea      int     `json:"danmaku_area"`    // percent of the height, from the top
 	DanmakuFixed     bool    `json:"danmaku_fixed"`   // also those that stand still
 	DanmakuMerge     bool    `json:"danmaku_merge"`   // repeated ones show once
+	DanmakuOnline    bool    `json:"danmaku_online"`  // sends what identifies a video to dandanplay
+	Metadata         bool    `json:"metadata"`        // sends the titles of the library to Bangumi
+	MetadataAsked    bool    `json:"metadata_asked"`  // the user was offered Metadata once
 	PosterWidth      int     `json:"poster_width"`
 	SidebarHidden    bool    `json:"sidebar_hidden"`
 }
@@ -76,6 +79,9 @@ func Default() Settings {
 		DanmakuArea:      50,
 		DanmakuFixed:     true,
 		DanmakuMerge:     true,
+		DanmakuOnline:    false,
+		Metadata:         false,
+		MetadataAsked:    false,
 		PosterWidth:      220,
 		SidebarHidden:    false,
 	}

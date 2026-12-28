@@ -318,6 +318,9 @@ func TestUpdateWritesAtomicallyAndSkipsNoOp(t *testing.T) {
 		"danmaku_area",
 		"danmaku_fixed",
 		"danmaku_merge",
+		"danmaku_online",
+		"metadata",
+		"metadata_asked",
 		"poster_width",
 		"sidebar_hidden",
 	}

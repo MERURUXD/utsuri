@@ -3,6 +3,7 @@
   "identifier": "app.utsuri.desktop",
   "version": "0.1.0",
   "out": "../../dist",
+  "urlSchemes": ["utsuri"],
   "macos": {
     "minimumSystemVersion": "14.0",
     "infoPlist": { "LSApplicationCategoryType": "public.app-category.video", "CFBundleDevelopmentRegion": "zh-Hans" }

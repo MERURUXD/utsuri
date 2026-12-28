@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
+	"utsuri/internal/bangumi"
 	"utsuri/internal/desktop"
 	"utsuri/internal/library"
 	"utsuri/internal/parser"
@@ -38,6 +41,12 @@ func main() {
 func run() error {
 	data := flag.String("data", "", "directory for the library, settings and cache")
 	flag.Parse()
+	mygo.App.SetName("Utsuri")
+	id, secret := bangumiKeys()
+	// On Windows and Linux a protocol link starts another process.
+	if id != "" && secret != "" && (runtime.GOOS == "windows" || runtime.GOOS == "linux") && !mygo.App.RequestSingleInstanceLock() {
+		return nil
+	}
 	if *data == "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {
@@ -75,17 +84,22 @@ func run() error {
 		scanner.Prober = nil
 	}
 	deps.Scanner = scanner
+	deps.OAuth.ClientID, deps.OAuth.ClientSecret = id, secret
+	deps.Vault = vault{}
+	deps.Bangumi = &bangumi.Client{}
+	deps.CoverDir = filepath.Join(*data, "covers")
 
 	w := &windows{log: log}
 	w.desk = desktop.New(desktop.Host{
 		App: app.New(deps), Settings: prefs, Logger: log,
-		Schedule: schedule.New(*data, &http.Client{Timeout: 20 * time.Second}),
-		Screen:   screens.get, PickFolder: w.pickFolder, PickSubtitle: w.pickSubtitle,
+		OpenBrowser: mygo.Shell.OpenExternal,
+		Schedule:    schedule.New(*data, &http.Client{Timeout: 20 * time.Second}),
+		Screen:      screens.get, PickFolder: w.pickFolder, PickSubtitle: w.pickSubtitle,
 		Reveal: mygo.Shell.ShowItemInFolder, ToggleFullScreen: func() { w.main.ToggleFullScreen() }, OpenSettings: w.settings, ShowMain: func() { w.main.Focus() },
 		KeepAwake:  func() func() { return mygo.Power.KeepAwake("Utsuri 正在播放视频", true) },
 		NowPlaying: mygo.NowPlaying.Set, ClearPlaying: mygo.NowPlaying.Clear, OnMediaCommand: mygo.NowPlaying.OnCommand,
 	})
-	mygo.App.SetName("Utsuri")
+	defer mygo.App.OnOpenURL(w.desk.OpenURL)()
 	mygo.App.WhenReady(w.open)
 	mygo.App.OnWindowAllClosed(mygo.App.Quit)
 	// The last position is saved here: when the system logs out, the process
@@ -95,6 +109,19 @@ func run() error {
 	w.desk.Close()
 	return err
 }
+
+type vault struct{}
+
+func (vault) Get(key string) ([]byte, error) {
+	b, err := mygo.Secrets.Get(key)
+	if errors.Is(err, mygo.ErrSecretNotFound) {
+		return nil, nil
+	}
+	return b, err
+}
+
+func (vault) Set(key string, value []byte) error { return mygo.Secrets.Set(key, value) }
+func (vault) Delete(key string) error            { return mygo.Secrets.Delete(key) }
 
 // tool finds a program. Apps opened from the Finder have no shell's PATH.
 func tool(name string) string {

@@ -59,6 +59,7 @@ func (d *Desk) View() {
 	d.follow()
 	d.themes(c)
 	d.reload()
+	d.metadataConsent(d.prefs.Peek().Metadata, false)
 	c.Post(func() { d.loadWeek(false) })
 	if d.prefs.Peek().ScanOnLaunch {
 		d.run(func(ctx context.Context) func() {
@@ -130,6 +131,8 @@ func (d *desk) page(r route) {
 		d.foldersPage()
 	case pageSeries:
 		d.seriesPage(r)
+	case pageSubject:
+		d.subjectPage(r.entry)
 	}
 }
 

@@ -15,8 +15,10 @@ import (
 )
 
 type detail struct {
-	card domain.SeriesCard
-	eps  []domain.EpisodeView
+	meta   domain.Metadata
+	titles map[domain.EpisodeID]domain.SubjectEpisode
+	card   domain.SeriesCard
+	eps    []domain.EpisodeView
 }
 
 const (
@@ -39,19 +41,39 @@ func (d *desk) seriesPage(r route) {
 		}
 	}
 	view := ui.NewSignal(known)
+	choose := d.subjectPicker(view)
+	expanded := ui.NewSignal(false)
+	turn := 0
+	ui.OnCleanup(func() { turn++ })
 	ui.Watch(func() int {
 		if v := d.shelf.Get(); v != nil {
 			return v.revision + 1
 		}
 		return 0
 	}, func(_, _ int) {
+		turn++
+		mine := turn
 		d.run(func(ctx context.Context) func() {
 			card, err := d.App.SeriesByID(ctx, r.series)
 			var eps []domain.EpisodeView
 			if err == nil {
 				eps, err = d.App.Episodes(ctx, r.series)
 			}
+			var meta domain.Metadata
+			var titles map[domain.EpisodeID]domain.SubjectEpisode
+			if err == nil {
+				var readErr error
+				meta, readErr = d.App.Metadata(ctx, r.series)
+				if readErr != nil {
+					d.Logger.Warn("read metadata", "code", domain.CodeOf(readErr))
+				} else {
+					titles = d.App.EpisodeTitles(eps, meta)
+				}
+			}
 			return func() {
+				if mine != turn {
+					return
+				}
 				if err != nil {
 					if domain.CodeOf(err) == domain.CodeNotFound {
 						d.leaveMissingSeries(r.series)
@@ -63,7 +85,7 @@ func (d *desk) seriesPage(r route) {
 				if now := d.at.Peek(); now.page != pageSeries || now.series != r.series {
 					return
 				}
-				d.details[r.series] = &detail{card, eps}
+				d.details[r.series] = &detail{card: card, eps: eps, meta: meta, titles: titles}
 				view.Set(d.details[r.series])
 			}
 		})
@@ -98,7 +120,8 @@ func (d *desk) seriesPage(r route) {
 					ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 						ui.DynamicOn(view.Get, func(v *detail) {
 							if v != nil {
-								d.about(v, dlg)
+								d.about(v, dlg, choose)
+								subjectSummary(v.meta.Subject.Summary, expanded)
 							}
 						})
 						open := ui.NewSignal(false)
@@ -120,6 +143,16 @@ func (d *desk) seriesPage(r route) {
 
 func seriesScroll(id domain.SeriesID) string { return "series/" + strconv.FormatInt(int64(id), 10) }
 
+func fact(name, text string) {
+	if text == "" {
+		return
+	}
+	ui.Row().Style(s.Align(s.Start), s.FontSize(13), s.FixedLineHeight(20)).Children(func() {
+		ui.Text(name).Style(s.Width(52), s.NoShrink(true), s.TextColor(muted))
+		ui.Text(text).Selectable().Style(s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0))
+	})
+}
+
 func (d *desk) facts(v *detail) {
 	files, playable := 0, 0
 	for _, e := range v.eps {
@@ -129,19 +162,8 @@ func (d *desk) facts(v *detail) {
 		}
 	}
 	names := v.card.Series.Aliases
-	if o := v.card.Series.OriginalTitle; o != "" && o != v.card.Series.Title {
-		names = append([]string{o}, names...)
-	}
-	fact := func(name, text string) {
-		if text == "" {
-			return
-		}
-		ui.Row().Style(s.Align(s.Start), s.FontSize(13), s.FixedLineHeight(20)).Children(func() {
-			ui.Text(name).Style(s.Width(52), s.NoShrink(true), s.TextColor(muted))
-			ui.Text(text).Selectable().Style(s.FontWeight(s.Medium), s.Grow(1), s.MinWidth(0))
-		})
-	}
 	ui.Column().Style(s.Gap(6)).Children(func() {
+		subjectFacts(v.meta.Subject, v.card.Series)
 		fact("别名", strings.Join(names[:min(len(names), 4)], "\n"))
 		if v.eps != nil {
 			fact("本地", fmt.Sprintf("%d 集，%d 个文件", playable, files))
@@ -149,7 +171,7 @@ func (d *desk) facts(v *detail) {
 	})
 }
 
-func (d *desk) about(v *detail, dlg *editDialog) {
+func (d *desk) about(v *detail, dlg *editDialog, choose func()) {
 	c := v.card
 	ui.Column().Style(s.Align(s.Start), s.MinHeight(stripH/2)).Children(func() {
 		ui.Text(c.Series.Title).Role(ui.RoleHeading).Style(s.FontSize(40), s.FontWeight(s.Bold), s.TextColor(heroFill), s.LineHeight(1.2), s.MaxLines(2), s.LetterSpacing(0.5))
@@ -191,11 +213,20 @@ func (d *desk) about(v *detail, dlg *editDialog) {
 						break
 					}
 				}
+				d.metadataMenu(m, v, choose)
 				m.Separator()
 				m.Item("重命名…").OnClick(func() { dlg.openRename(c.Series) })
 				m.Item("合并到其他番剧…").Disabled(d.mergeUnavailable()).OnClick(func() { dlg.openMerge(c) })
 			})
 		})
+		if v.meta.SeriesID != 0 && v.meta.Subject.ID == 0 && v.meta.Origin != domain.OriginManual {
+			ui.Show(func() bool { return d.prefs.Get().Metadata }, func() {
+				ui.Row().Style(s.MarginTop(10)).Children(func() {
+					ui.Text("未找到对应资料").Style(small)
+					button("选择条目", dressing{dress: link}, choose)
+				})
+			})
+		}
 		if c.Playable == 0 && c.Episodes > 0 {
 			ui.Row().Style(s.Gap(8), s.MarginTop(12), s.TextColor(soft)).Children(func() {
 				glyph(iconUnplugged, 16)
@@ -332,8 +363,12 @@ func (d *desk) episode(e domain.EpisodeView, v *detail, dlg *editDialog) {
 		key = stillKey{a.Asset.ID, look}
 	}
 	name := episodeName(e.Episode)
+	title := e.Episode.Title
+	if title == "" {
+		title = v.titles[id].Title
+	}
 	// Keep the row enabled when offline so its context menu can still open.
-	row := ui.ButtonBase().Group().Label(name + " " + e.Episode.Title).OnClick(func() {
+	row := ui.ButtonBase().Group().Label(name + " " + title).OnClick(func() {
 		if a != nil {
 			d.play(app.PlayRequest{EpisodeID: id}, key)
 		}
@@ -380,8 +415,8 @@ func (d *desk) episode(e domain.EpisodeView, v *detail, dlg *editDialog) {
 		})
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Start)).Children(func() {
 			text := name
-			if e.Episode.Title != "" {
-				text += "　" + e.Episode.Title
+			if title != "" {
+				text += "　" + title
 			}
 			ui.Text(text).Style(strong, cut)
 			sub := "无文件"
