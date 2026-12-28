@@ -54,4 +54,4 @@ Judge behavior by the current source, tests and running app. Change only the fil
 
 ## Git
 
-- `main` always builds. Branches are `feat/<module>`. Conventional Commits. Never push.
+- `main` always builds. Work on it directly; use a `feat/<module>` branch only for parallel or experimental work. Conventional Commits. Never push.
