@@ -119,6 +119,33 @@ func (a *App) AssignByTitle(ctx context.Context, id domain.AssetID, title string
 	return a.Assign(ctx, id, e, season)
 }
 
+// Match finds the series with any of the given names, 0 where there is none.
+// Each element of names lists the names one work goes by.
+func (a *App) Match(ctx context.Context, names [][]string) ([]domain.SeriesID, error) {
+	cards, err := a.Series(ctx, domain.SeriesQuery{})
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]domain.SeriesID{}
+	for _, c := range cards {
+		for _, n := range append([]string{c.Series.Title, c.Series.OriginalTitle}, c.Series.Aliases...) {
+			if n != "" {
+				ids[parser.MatchKey(n)] = c.Series.ID
+			}
+		}
+	}
+	out := make([]domain.SeriesID, len(names))
+	for i, list := range names {
+		for _, n := range list {
+			if id := ids[parser.MatchKey(n)]; n != "" && id != 0 {
+				out[i] = id
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 type Inspection struct {
 	Parsed    parser.Result
 	Info      domain.MediaInfo

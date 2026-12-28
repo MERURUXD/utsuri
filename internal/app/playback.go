@@ -29,6 +29,8 @@ type Playback struct {
 	external    map[playback.TrackID]string
 	override    string
 	noNext      bool
+	subs, audio []string
+	silent      bool // no subtitles unless a file has a saved choice
 }
 
 func (a *App) OpenPlayer(ctx context.Context, r PlayRequest) (*Playback, error) {
@@ -53,7 +55,11 @@ func (a *App) OpenPlayer(ctx context.Context, r PlayRequest) (*Playback, error) 
 	if err != nil {
 		return nil, err
 	}
-	p := &Playback{Player: playback.New(b, playback.Options{AutoAdvance: true}), app: a, override: r.Subtitle, noNext: r.NoNext}
+	p := &Playback{Player: playback.New(b, playback.Options{AutoAdvance: !r.Manual}), app: a, override: r.Subtitle, noNext: r.NoNext, silent: r.NoSubtitles}
+	p.audio = slices.Clone(r.AudioLanguages)
+	if p.subs = slices.Clone(r.SubtitleLanguages); len(p.subs) == 0 {
+		p.subs = d.PreferredLanguages
+	}
 	p.Updates, p.unsubscribe = p.Subscribe()
 	progress, release := p.Subscribe()
 	settings, stop := p.Subscribe()
@@ -94,6 +100,34 @@ func (p *Playback) Close() error {
 	p.unsubscribe()
 	p.wg.Wait()
 	return errors.Join(err, p.trackErr)
+}
+
+// Sidecars lists the subtitle files that belong to the current item. Add one
+// with AddSubtitle.
+func (p *Playback) Sidecars() ([]domain.SubtitleTrack, error) {
+	return subtitle.Discover(p.Snapshot().Item.Path)
+}
+
+// Identify returns the episode and series an item belongs to, nil for a video
+// the library does not know.
+func (p *Playback) Identify(ctx context.Context, item playback.Item) (*domain.EpisodeView, *domain.Series, error) {
+	id, ok := assetID(item)
+	if !ok {
+		return nil, nil, nil
+	}
+	eps, err := p.app.d.Store.EpisodesOfAsset(ctx, id)
+	if err != nil || len(eps) == 0 {
+		return nil, nil, err
+	}
+	v, err := p.app.EpisodeByID(ctx, eps[0].ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	card, err := p.app.SeriesByID(ctx, v.Episode.SeriesID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &v, &card.Series, nil
 }
 
 func (p *Playback) SwitchVersion(ctx context.Context, id domain.AssetID) error {
@@ -237,7 +271,11 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 	if err = item.SetSubtitleDelay(ctx, prefs.SubtitleDelay); err != nil {
 		return err
 	}
-	if id := embedded(tracks, playback.TrackAudio, []string{prefs.AudioLang}); id != "" {
+	id := embedded(tracks, playback.TrackAudio, []string{prefs.AudioLang})
+	if id == "" {
+		id = embedded(tracks, playback.TrackAudio, p.audio)
+	}
+	if id != "" {
 		if err = item.SelectTrack(ctx, playback.TrackAudio, id); err != nil {
 			return err
 		}
@@ -279,8 +317,11 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 			}
 		}
 	}
-	langs := p.app.d.PreferredLanguages
-	id := embedded(tracks, playback.TrackSubtitle, []string{prefs.SubtitleLang})
+	if p.silent && prefs.SubtitleLang == "" && prefs.SubtitlePath == "" {
+		return item.SelectTrack(ctx, playback.TrackSubtitle, "")
+	}
+	langs := p.subs
+	id = embedded(tracks, playback.TrackSubtitle, []string{prefs.SubtitleLang})
 	if id == "" {
 		if i := choose(subs, langs); i >= 0 {
 			sub := subs[i]

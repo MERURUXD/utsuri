@@ -23,6 +23,14 @@ type PlayRequest struct {
 	From              time.Duration
 	StartOver, NoNext bool
 	Subtitle          string
+	// Manual leaves going on to the next item to the caller, as a UI that
+	// announces it first does.
+	Manual bool
+	// SubtitleLanguages and AudioLanguages order the choices for files without
+	// a saved one. Without SubtitleLanguages, Deps.PreferredLanguages apply.
+	SubtitleLanguages, AudioLanguages []string
+	// NoSubtitles starts files without a saved choice with subtitles off.
+	NoSubtitles bool
 }
 
 func (r PlayRequest) Validate() error {
