@@ -270,7 +270,6 @@ func TestPlayerResumeAfterLeaving(t *testing.T) {
 	r.press("返回")
 	r.until("engine closed", func() bool { return m.State().Closed })
 	r.see("继续播放")
-	r.see("5:00")
 
 	items, err := r.app.Continue(t.Context(), 5)
 	if err != nil || len(items) != 1 || items[0].Resume != pos {
@@ -288,7 +287,7 @@ func TestPlayerResumeAfterLeaving(t *testing.T) {
 
 func TestPlayerAfterDoneAndSuggest(t *testing.T) {
 	r := newRig(t, "海雾与口琴", "铁皮花园")
-	r.see("最近添加")
+	r.see("新添加")
 	r.press("追番")
 	r.until("library loaded", func() bool { _, ok := r.AccessNamed("海雾与口琴，未看"); return ok })
 	r.rest()

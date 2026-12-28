@@ -32,8 +32,8 @@ func date(ago int) string {
 	return quarterAt(time.Now()).add(-ago).start().AddDate(0, 0, 4).Format(time.DateOnly)
 }
 
-// waiting is a follow whose next episode airs in some days.
-func waiting(id int, name string, next float64, days int) *domain.Follow {
+// awaitedFollow is a follow whose next episode airs in some days.
+func awaitedFollow(id int, name string, next float64, days int) *domain.Follow {
 	return &domain.Follow{Subject: domain.Subject{ID: id, Title: name, Episodes: 12, AirDate: date(0), Kind: domain.SeriesTV}, Rule: domain.FollowRule{Group: "组"},
 		Episodes: []domain.FollowEpisode{{Number: next, State: domain.FollowWaiting, AirDate: time.Now().AddDate(0, 0, days).Format(time.DateOnly)}}}
 }
@@ -115,9 +115,9 @@ func label(q quarter) string { return fmt.Sprintf("%d 年%s季", q.year, q.seaso
 func TestLibraryStandsBySeason(t *testing.T) {
 	now := quarterAt(time.Now())
 	r := wallRig(t, []wallShow{
-		{name: "旧作", ago: 6, seen: 3}, {name: "上季", ago: 1, seen: 1, total: 12}, {name: "无日期", ago: -1}, {name: "本季", ago: 0, seen: 2, follow: waiting(0, "本季", 4, 3)},
-		{name: "等待中", ago: 0, seen: 3, follow: waiting(0, "等待中", 4, 3)},
-	}, waiting(900, "新番", 1, 9))
+		{name: "旧作", ago: 6, seen: 3}, {name: "上季", ago: 1, seen: 1, total: 12}, {name: "无日期", ago: -1}, {name: "本季", ago: 0, seen: 2, follow: awaitedFollow(0, "本季", 4, 3)},
+		{name: "等待中", ago: 0, seen: 3, follow: awaitedFollow(0, "等待中", 4, 3)},
+	}, awaitedFollow(900, "新番", 1, 9))
 	next := time.Now().AddDate(0, 0, 3).Format(time.DateOnly)
 	fresh, idle, new := "本季，第 3 集可以看", "等待中，"+airsOn(4, next), "新番，"+airsOn(1, time.Now().AddDate(0, 0, 9).Format(time.DateOnly))
 	old := fmt.Sprintf("旧作，看完　%d", now.add(-6).year)
@@ -312,7 +312,7 @@ func TestLibraryCaptions(t *testing.T) {
 }
 
 func TestFollowWithoutFilesOpensItsPage(t *testing.T) {
-	r := wallRig(t, []wallShow{{name: "旧作", ago: 2, seen: 3}}, waiting(900, "新番", 1, 9))
+	r := wallRig(t, []wallShow{{name: "旧作", ago: 2, seen: 3}}, awaitedFollow(900, "新番", 1, 9))
 	name := "新番，" + airsOn(1, time.Now().AddDate(0, 0, 9).Format(time.DateOnly))
 	r.press(name)
 	r.rest()
@@ -357,7 +357,7 @@ func TestLibraryMenuButton(t *testing.T) {
 
 func TestNewEpisodeComesToTheFront(t *testing.T) {
 	r := wallRig(t, []wallShow{
-		{name: "甲", ago: 0, seen: 3, follow: waiting(0, "甲", 4, 3)}, {name: "乙", ago: 0, seen: 3, follow: waiting(0, "乙", 4, 3)},
+		{name: "甲", ago: 0, seen: 3, follow: awaitedFollow(0, "甲", 4, 3)}, {name: "乙", ago: 0, seen: 3, follow: awaitedFollow(0, "乙", 4, 3)},
 	})
 	idle := airsOn(4, time.Now().AddDate(0, 0, 3).Format(time.DateOnly))
 	who := "甲"

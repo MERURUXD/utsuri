@@ -71,9 +71,6 @@ const (
 	railWidth   = 80  // the distance of its icons' centers from the window
 	choicesH    = 48  // of the row of choices some pages have there
 	edge        = 26  // room at the right of a page
-	cardW       = 320
-	cardH       = 128
-	heroH       = 460 // of the color behind the first series
 	gridGap     = 20
 	contentStep = 8
 )

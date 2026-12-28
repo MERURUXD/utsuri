@@ -214,7 +214,7 @@ func TestRenameSeriesAndCancel(t *testing.T) {
 
 func TestMergeSeriesWithTrailAndHistory(t *testing.T) {
 	r := newRig(t, "海雾与口琴", "铁皮花园", "星辰之歌")
-	r.see("最近添加")
+	r.see("新添加")
 	from := seriesByTitle(t, r.app, "铁皮花园")
 	into := seriesByTitle(t, r.app, "海雾与口琴")
 
@@ -288,7 +288,7 @@ func TestMergeDisambiguatesSameTitleByYearAndEpisodes(t *testing.T) {
 		"同名番 (2024)/[组] 同名番 - 02 [1080p].mkv": strings.Repeat("c", 120),
 		"待合并 (2024)/[组] 待合并 - 01 [1080p].mkv": strings.Repeat("d", 120),
 	}, nil)
-	r.see("最近添加")
+	r.see("新添加")
 	r.press("追番")
 	r.until("wall loaded", func() bool { _, ok := r.AccessNamed("待合并，未看"); return ok })
 	r.rest()
@@ -335,7 +335,7 @@ func TestCorrectEpisodeSurvivesRescanAndEmptiesSeries(t *testing.T) {
 		"海雾与口琴 (2024)/[组] 海雾与口琴 - 01 [1080p].mkv": strings.Repeat("1", 120),
 		"错认番 (2024)/[组] 错认番 - 01 [1080p].mkv":     strings.Repeat("2", 120),
 	}, nil)
-	r.see("最近添加")
+	r.see("新添加")
 	r.press("追番")
 	r.until("wall ready", func() bool { _, ok := r.AccessNamed("错认番，未看"); return ok })
 	r.rest()
@@ -531,7 +531,7 @@ func TestCorrectAmbiguousTitleStaysOpen(t *testing.T) {
 		"同名番 (2024)/[组] 同名番 - 01 [1080p].mkv":     strings.Repeat("b", 120),
 		"海雾与口琴 (2024)/[组] 海雾与口琴 - 01 [1080p].mkv": strings.Repeat("c", 120),
 	}, nil)
-	r.see("最近添加")
+	r.see("新添加")
 	r.press("追番")
 	r.until("wall", func() bool { _, ok := r.AccessNamed("海雾与口琴，未看"); return ok })
 	r.press("海雾与口琴，未看")

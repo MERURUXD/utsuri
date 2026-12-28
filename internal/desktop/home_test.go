@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"context"
+	"image/color"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +13,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
+	"utsuri/internal/domain"
 	"utsuri/internal/playback"
+	"utsuri/internal/schedule"
+	"utsuri/internal/settings"
 )
 
 func saveProgress(t *testing.T, r *rig, req app.PlayRequest, pos time.Duration) {
@@ -40,9 +45,10 @@ func saveProgress(t *testing.T, r *rig, req app.PlayRequest, pos time.Duration) 
 	}
 }
 
-func TestHomeContinueCardsAndPendingCard(t *testing.T) {
-	// Two matched shows plus two unparseable pending files populate the hero,
-	// continueCard row, and pendingCard on Home.
+// twoStarted is a library with two series and a file of none half watched, the
+// latest first.
+func twoStarted(t *testing.T) (*rig, string) {
+	t.Helper()
 	r, _, media := customRig(t, map[string]string{
 		"海雾与口琴/[组] 海雾与口琴 - 01 [1080p].mkv": "show1 ep1",
 		"海雾与口琴/[组] 海雾与口琴 - 02 [1080p].mkv": "show1 ep2",
@@ -50,100 +56,387 @@ func TestHomeContinueCardsAndPendingCard(t *testing.T) {
 		"mystery_clip.mkv": "pending one",
 		"another_clip.mkv": "pending two",
 	}, nil)
+	pending := filepath.Join(media, "mystery_clip.mkv")
+	// Times are kept in milliseconds, and two equal ones would not be ordered.
+	apart := func() { time.Sleep(2 * time.Millisecond) }
+	saveProgress(t, r, app.PlayRequest{Path: pending}, 2*time.Minute)
+	apart()
+	saveProgress(t, r, app.PlayRequest{SeriesID: seriesByTitle(t, r.app, "铁皮花园").Series.ID}, 3*time.Minute)
+	apart()
+	saveProgress(t, r, app.PlayRequest{SeriesID: seriesByTitle(t, r.app, "海雾与口琴").Series.ID}, 4*time.Minute)
+	r.see("海雾与口琴")
+	r.reload()
+	r.pick("海雾与口琴，第 1 集")
+	return r, pending
+}
 
-	s1 := seriesByTitle(t, r.app, "海雾与口琴")
-	s2 := seriesByTitle(t, r.app, "铁皮花园")
+func (r *rig) reload() {
+	r.Helper()
+	was := r.desk.shelf.Peek()
+	r.desk.c.Post(r.desk.reload)
+	r.until("the library again", func() bool { return r.desk.shelf.Peek() != was })
+	r.desk.jobs.Wait()
+	r.rest()
+}
 
-	// Watch pending file, then 铁皮花园, then 海雾与口琴 so 海雾与口琴 is the
-	// hero and both 铁皮花园 and mystery_clip.mkv appear as continueCards.
-	pendingPath := filepath.Join(media, "mystery_clip.mkv")
-	saveProgress(t, r, app.PlayRequest{Path: pendingPath}, 2*time.Minute)
-	saveProgress(t, r, app.PlayRequest{SeriesID: s2.Series.ID}, 3*time.Minute)
-	saveProgress(t, r, app.PlayRequest{SeriesID: s1.Series.ID}, 4*time.Minute)
+// chosen is the card of the row whose series is on show.
+func (r *rig) chosen() string {
+	for _, a := range r.AccessAll() {
+		if a.Role == ui.RoleRadio && a.Checked {
+			return a.Name
+		}
+	}
+	return ""
+}
 
+func (r *rig) pick(card string) {
+	r.Helper()
+	r.until(card, func() bool { _, ok := r.AccessNamed(card); return ok })
+	if r.chosen() != card {
+		r.press(card)
+	}
+	r.until(card+" chosen", func() bool { return r.chosen() == card })
+	r.rest()
+}
+
+func TestHomeChoosesThenPlays(t *testing.T) {
+	r, pendingPath := twoStarted(t)
 	var revealed string
 	r.desk.Reveal = func(path string) { revealed = path }
-	r.desk.c.Post(r.desk.reload)
-	r.see("继续播放")
+	r.see("还剩 20 分钟")
 	r.see("2 个文件待确认")
-	r.rest()
 
-	// Context menu on the series continueCard exposes series navigation,
-	// marking watched, and Reveal in Finder.
-	cardLabel := "铁皮花园 第 1 集，还剩 21 分钟"
-	r.until("series continue card", func() bool { _, ok := r.AccessNamed(cardLabel); return ok })
-	if err := r.Hover(cardLabel); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.RightClick(cardLabel); err != nil {
+	const garden = "铁皮花园，第 1 集"
+	if err := r.RightClick(garden); err != nil {
 		t.Fatal(err)
 	}
 	menu := r.Menu()
-	for _, want := range []string{"打开番剧页", "标记为看过", "在访达中显示"} {
+	for _, want := range []string{"打开番剧页", "从头播放", "标记为看过", "在访达中显示"} {
 		if !slices.Contains(menu, want) {
-			t.Fatalf("continueCard menu %q missing %q", menu, want)
+			t.Fatalf("menu %q misses %q", menu, want)
 		}
 	}
 	if err := r.ChooseMenuItem("在访达中显示"); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(revealed, "铁皮花园") {
-		t.Fatalf("Reveal got %q, want 铁皮花园 asset", revealed)
+		t.Fatalf("revealed %q", revealed)
 	}
 
-	// Clicking the series continueCard resumes via continueRequest(EpisodeID).
-	r.press(cardLabel)
-	m := <-r.mocks
-	r.until("continueCard opened 铁皮花园 at 3m", func() bool {
+	// The first press shows a series, the second plays it.
+	r.pick(garden)
+	if len(r.mocks) != 0 || r.desk.player.Peek() != nil {
+		t.Fatal("choosing a series played it")
+	}
+	r.press(garden)
+	m := nextMock(r)
+	r.until("the episode at 3m", func() bool {
 		opens := m.State().Opens
 		return len(opens) == 1 && strings.Contains(opens[0].Path, "铁皮花园") && opens[0].Start == 3*time.Minute
 	})
-	r.press("返回")
-	r.until("closed series continue player", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
 	r.rest()
+	r.press("返回")
+	r.until("the player gone", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
+	drainDownloads(r)
+	r.rest()
+	if got := r.chosen(); got != garden {
+		t.Errorf("%q is chosen after playing", got)
+	}
 
-	// Clicking the pending continueCard resumes via continueRequest(Path).
-	pendingLabel := "mystery_clip.mkv 待确认，还剩 22 分钟"
-	r.until("pending continue card", func() bool { _, ok := r.AccessNamed(pendingLabel); return ok })
-	r.press(pendingLabel)
-	m2 := <-r.mocks
-	r.until("pending continueCard opened path at 2m", func() bool {
-		opens := m2.State().Opens
+	// A file of no series is there too.
+	const clip = "mystery_clip.mkv，待确认"
+	r.pick(clip)
+	r.press("继续播放")
+	m = nextMock(r)
+	r.until("the file at 2m", func() bool {
+		opens := m.State().Opens
 		return len(opens) == 1 && opens[0].Path == pendingPath && opens[0].Start == 2*time.Minute
 	})
+	r.rest()
 	r.press("返回")
-	r.until("closed pending continue player", func() bool { return m2.State().Closed && r.desk.player.Peek() == nil })
+	r.until("the player gone", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
+	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.rest()
 
-	// Hero "更多" menu can start over from 0:00 or mark the episode watched.
-	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
+	r.pick("海雾与口琴，第 1 集")
 	r.press("更多")
 	r.Advance(menuTime)
 	r.press("从头播放")
-	mHero := nextMock(r)
-	r.until("hero start over opened at 0:00", func() bool {
-		opens := mHero.State().Opens
+	m = nextMock(r)
+	r.until("the episode from its start", func() bool {
+		opens := m.State().Opens
 		return len(opens) == 1 && strings.Contains(opens[0].Path, "海雾与口琴") && opens[0].Start == 0
 	})
 	r.rest()
 	r.press("返回")
-	r.until("closed hero start over", func() bool { return mHero.State().Closed && r.desk.player.Peek() == nil })
+	r.until("the player gone", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
 	drainDownloads(r)
 	r.rest()
 
+	// Marked as watched, the series goes on with its next episode in place.
 	r.press("更多")
 	r.Advance(menuTime)
 	r.press("标记为看过")
 	r.see("播放下一集")
-	r.see("接着看第 2 集")
+	r.until("the next episode", func() bool { return r.chosen() == "海雾与口琴，第 2 集" })
 	if got := seriesByTitle(t, r.app, "海雾与口琴").Watched; got != 1 {
-		t.Fatalf("hero 标记为看过 left Watched=%d, want 1", got)
+		t.Fatalf("%d episodes watched, want 1", got)
 	}
 
-	// Clicking the pendingCard ("去确认") opens the pending confirmation page.
-	r.press("去确认")
-	r.see("待确认")
+	r.press("2 个文件待确认")
 	r.see("mystery_clip.mkv")
+}
+
+// What is on show stays until the user chooses another or it leaves the row.
+func TestHomeKeepsTheChosenSeries(t *testing.T) {
+	r, _ := twoStarted(t)
+	const garden = "铁皮花园，第 1 集"
+	r.pick(garden)
+
+	r.press("追番")
+	r.rest()
+	r.press("首页")
+	r.until("the chosen series again", func() bool { return r.chosen() == garden })
+
+	// An episode that comes in, and one watched later, do not take over.
+	media := filepath.Join(r.dir, "media", "新来的", "[组] 新来的 - 0")
+	if err := os.MkdirAll(filepath.Dir(media), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	add := func(n string) {
+		t.Helper()
+		if err := os.WriteFile(media+n+" [1080p].mkv", []byte("new"+n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		roots, err := r.app.Roots(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.app.Scan(t.Context(), roots[0].ID, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("1")
+	eps, err := r.app.Episodes(t.Context(), seriesByTitle(t, r.app, "新来的").Series.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.app.SetWatched(t.Context(), eps[0].Episode.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond) // times are kept in milliseconds
+	add("2")
+	r.reload()
+	r.see("今天新到")
+	if got := r.chosen(); got != garden {
+		t.Fatalf("%q took over", got)
+	}
+
+	// With its last episode watched it leaves, and the one after it follows.
+	r.press("更多")
+	r.Advance(menuTime)
+	r.press("标记为看过")
+	r.until("the neighbor", func() bool { return r.chosen() == "mystery_clip.mkv，待确认" })
+	if _, ok := r.AccessNamed(garden); ok {
+		t.Error("the series is still in the row")
+	}
+}
+
+func TestChosenLead(t *testing.T) {
+	of := func(ids ...domain.SeriesID) (out []lead) {
+		for _, id := range ids {
+			out = append(out, lead{key: leadKey{series: id}})
+		}
+		return out
+	}
+	order := leadKeys(of(1, 2, 3, 4))
+	for _, c := range []struct {
+		list     []lead
+		at, want domain.SeriesID
+	}{
+		{of(9, 1, 2, 3, 4), 2, 2}, {of(1, 3, 4), 2, 3}, {of(4, 1), 3, 4}, {of(1, 2, 3), 4, 3}, {of(9, 1), 4, 1}, {of(8, 9), 2, 8}, {of(5, 1), 0, 5},
+	} {
+		if v, ok := chosenLead(c.list, order, leadKey{series: c.at}); !ok || v.key.series != c.want {
+			t.Errorf("%v at %d: %d, want %d", leadKeys(c.list), c.at, v.key.series, c.want)
+		}
+	}
+	if _, ok := chosenLead(nil, order, leadKey{series: 1}); ok {
+		t.Error("one of none")
+	}
+}
+
+func TestLeadDays(t *testing.T) {
+	now := time.Date(2024, 3, 13, 0, 30, 0, 0, time.Local) // Wednesday
+	for days, want := range map[int]string{0: "今天", 1: "昨天", 2: "周一", 3: "上周日", 9: "上周一", 10: "3 月 3 日"} {
+		if got := arrivedOn(now, now.AddDate(0, 0, -days)); got != want {
+			t.Errorf("%d days ago: %q, want %q", days, got, want)
+		}
+	}
+	for days, want := range map[int]string{-1: "昨天已更新", 0: "今天更新", 1: "明天更新", 4: "周日更新", 5: "下周一更新", 6: "下周二更新"} {
+		if got := comingOn(now, now.AddDate(0, 0, days)); got != want {
+			t.Errorf("in %d days: %q, want %q", days, got, want)
+		}
+	}
+}
+
+// Of one series there is nothing to choose.
+func TestHomeOfOneSeriesHasNoRow(t *testing.T) {
+	r := newRig(t, "海雾与口琴")
+	r.see("开始播放")
+	if got := r.chosen(); got != "" {
+		t.Errorf("a row with %q", got)
+	}
+	r.press("番剧页")
+	r.see("播放第 1 集")
+}
+
+func TestHomeWaitsForBroadcast(t *testing.T) {
+	r := newRig(t, "海雾与口琴", "铁皮花园")
+	r.see("新添加")
+	ctx := t.Context()
+	now := time.Now()
+	w := schedule.Week{FetchedAt: now, Format: 1 << 10}
+	for i, title := range []string{"海雾与口琴", "铁皮花园"} {
+		id := seriesByTitle(t, r.app, title).Series.ID
+		eps, err := r.app.Episodes(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range eps {
+			if err := r.app.SetWatched(ctx, e.Episode.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		day := now.AddDate(0, 0, i+1)
+		m := domain.Metadata{SeriesID: id, Subject: domain.Subject{ID: 900 + i, Title: title}, Origin: domain.OriginManual, CheckedAt: now}
+		for n := range 4 { // three are here
+			m.Episodes = append(m.Episodes, domain.SubjectEpisode{ID: 9000 + 10*i + n, Kind: domain.EpisodeRegular, Number: float64(n + 1), Sort: float64(n + 1), AirDate: day.AddDate(0, 0, 7*(n-3)).Format(time.DateOnly)})
+		}
+		if ok, err := r.app.SaveMetadata(ctx, m, "", nil); !ok || err != nil {
+			t.Fatal(err)
+		}
+		w.Days[day.Weekday()] = append(w.Days[day.Weekday()], schedule.Entry{ID: 900 + i, Title: title, Weekday: day.Weekday()})
+	}
+	r.desk.set(func(p *settings.Settings) { p.Schedule = true })
+	r.desk.week.Set(&week{Week: w})
+	r.desk.matchWeek()
+	r.reload()
+	r.see("明天，第 4 集")
+	r.pick("海雾与口琴，第 4 集")
+	r.see("明天更新")
+	r.pick("铁皮花园，第 4 集")
+	if r.HasText("本周更新") {
+		t.Error("the week is there twice")
+	}
+	if _, ok := r.AccessNamed("开始播放"); ok {
+		t.Error("something to play")
+	}
+	r.press("番剧页")
+	r.see("铁皮花园")
+	r.until("the series", func() bool { return r.desk.at.Peek().page == pageSeries })
+
+	// At the start nothing else shows while the days are looked up.
+	r.press("追番")
+	r.rest()
+	r.desk.front = newFront()
+	r.press("首页")
+	r.desk.jobs.Wait() // the time of the test runs ahead of the lookup
+	r.until("the first of the row", func() bool {
+		got := r.chosen()
+		if got != "" && got != "海雾与口琴，第 4 集" {
+			t.Fatalf("%q came first", got)
+		}
+		return got != ""
+	})
+}
+
+func TestHomeWithoutDisk(t *testing.T) {
+	r, _ := twoStarted(t)
+	usb := filepath.Join(r.dir, "usb")
+	for n := range 2 {
+		name := filepath.Join(usb, "远方的岛", "[组] 远方的岛 - 0"+string(rune('1'+n))+" [1080p].mkv")
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte{byte(n)}, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	root, err := r.app.AddRoot(ctx, usb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func(id domain.RootID) {
+		t.Helper()
+		if _, err := r.app.Scan(ctx, id, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan(root.ID)
+	saveProgress(t, r, app.PlayRequest{SeriesID: seriesByTitle(t, r.app, "远方的岛").Series.ID}, 5*time.Minute)
+	if err := os.RemoveAll(usb); err != nil {
+		t.Fatal(err)
+	}
+	scan(root.ID)
+	r.reload()
+
+	// It was watched last, but cannot be: so it stands at the end.
+	const island = "远方的岛，第 1 集"
+	r.until("the series of the disk", func() bool { _, ok := r.AccessNamed(island); return ok })
+	last := ""
+	for _, a := range r.AccessAll() {
+		if a.Role == ui.RoleRadio {
+			last = a.Name
+		}
+	}
+	if last != island {
+		t.Errorf("%q is last", last)
+	}
+	r.pick(island)
+	if v, ok := r.AccessNamed("继续播放"); !ok || !v.Disabled {
+		t.Errorf("a file that is not there can be played: %+v", v)
+	}
+	r.press(island)
+	r.rest()
+	if r.desk.player.Peek() != nil {
+		t.Error("the card played it")
+	}
+
+	// Without any disk there is a page about that alone.
+	if err := os.RemoveAll(filepath.Join(r.dir, "media")); err != nil {
+		t.Fatal(err)
+	}
+	roots, err := r.app.Roots(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range roots {
+		scan(v.ID)
+	}
+	r.reload()
+	r.see("连接后重新扫描")
+	r.see("重新扫描")
+	if _, ok := r.AccessNamed(island); ok {
+		t.Error("the row is still there")
+	}
+}
+
+func TestHomeWhileScanningFirst(t *testing.T) {
+	r := newRig(t)
+	r.see("添加番剧文件夹")
+	if _, err := r.app.AddRoot(t.Context(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	r.desk.scan.Set(&scanning{done: 214, discovered: 506})
+	r.reload()
+	r.see("正在扫描")
+	r.see("已处理 214 / 已发现 506")
+	r.desk.scan.Set(nil)
+	r.rest()
+	if r.HasText("正在扫描") {
+		t.Error("still scanning")
+	}
 }
 
 func TestLibraryOfflineNoteAndFavorite(t *testing.T) {
@@ -331,5 +624,39 @@ func TestDeskMenuCommandsAndDragDrop(t *testing.T) {
 	}
 	if r.desk.player.Peek() == nil {
 		t.Fatal("Back closed player")
+	}
+}
+
+// The page of the series on show keeps its picture where it is, with the
+// colors already found, and so does the way back.
+func TestHomePictureStaysOnTheSeriesPage(t *testing.T) {
+	r := newRig(t, "海雾与口琴")
+	id := seriesByTitle(t, r.app, "海雾与口琴").Series.ID
+	file := writeSolidPNG(t, r.dir, "night.png", 320, 180, color.NRGBA{8, 12, 40, 255})
+	r.desk.calls.artworkAvailable = func() bool { return true }
+	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
+		return domain.Artwork{Backdrop: file}, nil
+	}
+	r.desk.calls.fetchArtwork = func(context.Context, domain.SeriesID) (bool, error) { return false, nil }
+	r.SetDark(false)
+	r.see("开始播放")
+	r.reload()
+	r.until("the dark picture", func() bool { return r.desk.front.night.Peek() })
+	r.rest()
+
+	r.press("番剧页")
+	r.Advance(time.Millisecond)
+	if r.desk.darkHero.Peek() != id {
+		t.Error("the page of the series begins without its picture")
+	}
+	r.see("播放第 1 集")
+	r.rest()
+	if r.desk.front.night.Peek() {
+		t.Error("the home page still colors the bar")
+	}
+	r.press("返回")
+	r.see("开始播放")
+	if !r.desk.front.night.Peek() {
+		t.Error("the home page comes back without its picture")
 	}
 }

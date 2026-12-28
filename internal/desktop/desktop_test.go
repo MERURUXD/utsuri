@@ -184,7 +184,7 @@ func TestSearchWithoutMatches(t *testing.T) {
 
 func TestPosterOpensSeriesAndBack(t *testing.T) {
 	r := newRig(t, "海雾与口琴", "铁皮花园")
-	r.see("最近添加")
+	r.see("新添加")
 	r.press("追番")
 	r.until("the wall", func() bool { _, ok := r.AccessNamed("铁皮花园，未看"); return ok })
 	r.rest()
@@ -239,24 +239,24 @@ func TestPlayToTheEnd(t *testing.T) {
 // What rows show under the sidebar is only right when they start beside it.
 func TestRowsStartBesideTheSidebar(t *testing.T) {
 	r := newRig(t, "一号", "二号", "三号", "四号", "五号", "六号", "七号", "八号", "九号")
-	r.see("最近添加")
+	r.see("新添加")
 	r.rest()
-	poster := func() ui.Rect {
-		i := slices.IndexFunc(r.AccessAll(), func(a ui.AccessInfo) bool { return strings.HasSuffix(a.Name, "，未看") })
+	card := func() ui.Rect {
+		i := slices.IndexFunc(r.AccessAll(), func(a ui.AccessInfo) bool { return strings.HasSuffix(a.Name, "，新添加") })
 		if i < 0 {
-			t.Fatal("no posters")
+			t.Fatal("no cards")
 		}
 		return r.AccessAll()[i].Bounds
 	}
-	before := poster()
+	before := card()
 	if before.X < sideWidth {
-		t.Fatalf("the first poster starts at %v, under the sidebar", before.X)
+		t.Fatalf("the first card starts at %v, under the sidebar", before.X)
 	}
 	// The launch scan can rebuild the row in the frame of one scroll event.
 	r.until("the row under the sidebar", func() bool {
 		r.Scroll(ui.Point{X: before.X + 20, Y: before.Y + 20}, 150, 0)
 		r.rest()
-		return poster().X < sideWidth
+		return card().X < sideWidth
 	})
 }
 

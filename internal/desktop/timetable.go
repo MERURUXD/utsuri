@@ -146,12 +146,17 @@ type weekly struct {
 }
 
 func (d *desk) weekly(v show, day time.Time) weekly {
-	var out weekly
 	w := d.week.Get()
 	if w == nil {
-		return out
+		return weekly{}
 	}
 	e, known := w.airing[v.entry.ID]
+	return d.airingOn(v, day, e, known)
+}
+
+// airingOn is what e, the episode of day if known, comes to.
+func (d *desk) airingOn(v show, day time.Time, e app.SeasonEpisode, known bool) weekly {
+	var out weekly
 	if known {
 		out.number, out.title = e.Number, cmp.Or(e.Online.Title, e.Online.Original)
 	}

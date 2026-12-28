@@ -46,6 +46,17 @@ var (
 	// blend turns the color behind a page into another.
 	blend = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: enterTime, Ease: ui.Linear}})
 
+	// crossfade turns a large picture into another in place.
+	crossfade = s.Of(
+		ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: enterTime, Ease: ui.Linear}, ExitDuration: enterTime, ExitEase: ui.Linear}),
+		s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
+	)
+	// settleIn is how the picture of a page comes in with it.
+	settleIn = s.Of(
+		ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: openTime, Ease: glide}}),
+		s.Enter(s.Opacity(0), s.Scale(1.03)),
+	)
+
 	// settle moves the rows of a list into the room others leave.
 	settle = s.Of(
 		ui.Animate(&ui.Transition{Position: true, Opacity: true, Pose: true, Animation: ui.Animation{Duration: enterTime, Ease: arrive}, ExitDuration: exitTime, ExitEase: ui.EaseIn}),
@@ -92,6 +103,7 @@ type (
 		shelf  string
 	}
 	heroKey  struct{ series domain.SeriesID }
+	sceneKey struct{ series domain.SeriesID } // of the home page, which the page of the series does not take over: a flight would pass over its text
 	stillKey struct {
 		asset domain.AssetID
 		tone  tone

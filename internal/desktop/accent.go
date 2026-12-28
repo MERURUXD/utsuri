@@ -174,8 +174,14 @@ func (d *desk) subject() *domain.Series {
 			}
 		}
 	}
-	if len(v.resume) > 0 && v.resume[0].Series != nil {
-		return v.resume[0].Series
+	at := d.front.at.Get().series
+	for i := range v.cards {
+		if v.cards[i].Series.ID == at {
+			return &v.cards[i].Series
+		}
+	}
+	if len(v.next) > 0 && v.next[0].Series != nil {
+		return v.next[0].Series
 	}
 	if len(v.added) > 0 {
 		return &v.added[0].Series

@@ -151,7 +151,7 @@ func (j *journey) add(offline bool) {
 		j.files.Media = j.files.Offline
 	}
 	j.click("添加文件夹")
-	j.see("最近添加")
+	j.see("新添加")
 }
 
 func start(t *testing.T) *journey {
@@ -379,8 +379,7 @@ func TestJourneyContinue(t *testing.T) {
 	j.click("返回")
 	j.see("全部")
 	j.click("首页")
-	j.see("继续观看")
-	j.until("latest episode on home", func() bool { return strings.Contains(strings.Join(j.Texts(), " "), "看到第 2 集") })
+	j.until("latest episode on home", func() bool { return j.HasText("第 2 集") && j.HasText("继续播放") })
 	j.resume()
 }
 
@@ -391,7 +390,9 @@ func TestJourneyCorrupt(t *testing.T) {
 	eps, err := j.db.EpisodesOfAsset(t.Context(), bad.Asset.ID)
 	check(t, err)
 	if len(eps) == 0 {
-		j.click("去确认")
+		pending, err := j.db.Pending(t.Context())
+		check(t, err)
+		j.click(fmt.Sprintf("%d 个文件待确认", len(pending)))
 		j.see(filepath.Base(j.files.Corrupt))
 		j.click("直接播放")
 	} else {

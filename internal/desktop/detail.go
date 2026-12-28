@@ -138,14 +138,24 @@ func (d *desk) seriesPage(r route) {
 	if known != nil {
 		initArt = known.art
 	}
+	scene := d.front.looks[r.series]
+	if scene != nil && scene.backdrop.Peek().hue == unread {
+		scene = nil
+	}
+	if scene != nil && initArt.Backdrop == "" { // the home page has it
+		initArt = *d.picturesOf(r.series).Peek()
+	}
 	art := ui.NewSignal(&initArt)
 	hadBackdropAtOpen := initArt.Backdrop != ""
 	lateBackdrop := ui.NewSignal(false)
 
 	lightW, darkW := washColors(0, 0, false, t)
-	bpLook := ui.NewSignal(backdropLook{light: lightW, dark: darkW})
+	bpLook := ui.NewSignal(backdropLook{hue: unread, light: lightW, dark: darkW})
 	cvLook := ui.NewSignal(defaultCoverLook(t))
 	logoSig := ui.NewSignal[*chosenLogo](nil)
+	if scene != nil && hadBackdropAtOpen {
+		bpLook, logoSig = ui.NewSignal(scene.backdrop.Peek()), ui.NewSignal(scene.logo.Peek())
+	}
 
 	aliveFlag := true
 	turn := 0
@@ -205,6 +215,9 @@ func (d *desk) seriesPage(r route) {
 			return logoWatchKey{}
 		}
 		lk := bpLook.Get()
+		if lk.hue == unread {
+			return logoWatchKey{}
+		}
 		darkHero := c.Theme().Dark || lk.darkLeft
 		w := lk.light
 		if darkHero {
@@ -421,7 +434,7 @@ func (d *desk) seriesPage(r route) {
 
 			enterStyle := ui.Box().Style(s.Width(s.Fill))
 			if hadBackdropAtOpen {
-				enterStyle.Style(from(16, 0))
+				enterStyle.Style(arriving(16, 0, 0))
 			}
 			enterStyle.Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.PaddingBottom(60)).Children(func() {

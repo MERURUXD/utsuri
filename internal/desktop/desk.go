@@ -80,7 +80,7 @@ type shelf struct {
 	cards    []domain.SeriesCard // most recently watched first
 	added    []domain.SeriesCard
 	titles   []app.Title
-	resume   []domain.ContinueItem
+	next     []domain.ContinueItem // what to go on with, as the home page orders it
 	pending  []domain.AssetView
 	roots    []domain.LibraryRoot
 	totals   map[domain.RootID]rootTotal
@@ -143,6 +143,7 @@ type desk struct {
 	unfolded bool
 	covers   map[string]*ui.Signal[calendarCover] // of the calendar, by address
 	pictures map[domain.SeriesID]*ui.Signal[*domain.Artwork]
+	front    front
 
 	player *ui.Signal[*player]
 	// under says the player covers the window, so that no page shows.
@@ -168,7 +169,7 @@ func New(h Host) *Desk {
 		account: ui.NewSignal(accountView{}), backdrops: ui.NewSignal(0), artCache: newArtAnalysisCache(), calls: callsOf(h.App), darkHero: ui.NewSignal(domain.SeriesID(0)),
 		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
-		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), day: ui.NewSignal(0), covers: map[string]*ui.Signal[calendarCover]{}, pictures: map[domain.SeriesID]*ui.Signal[*domain.Artwork]{}, player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade,
+		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), day: ui.NewSignal(0), covers: map[string]*ui.Signal[calendarCover]{}, pictures: map[domain.SeriesID]*ui.Signal[*domain.Artwork]{}, player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade, front: newFront(),
 		scrolls: map[string]*ui.ScrollState{}, collection: ui.NewSignal[*collected](nil), details: map[domain.SeriesID]*detail{},
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
@@ -297,7 +298,7 @@ func (d *desk) read(ctx context.Context, sort domain.SeriesSort) (*shelf, error)
 	if v.titles, err = d.App.Collection(ctx, "", sort); err != nil {
 		return nil, err
 	}
-	if v.resume, err = d.App.Continue(ctx, 12); err != nil {
+	if v.next, err = d.App.UpNext(ctx, leadMax); err != nil {
 		return nil, err
 	}
 	if v.pending, err = d.App.Pending(ctx); err != nil {
@@ -379,6 +380,9 @@ func (d *desk) open(r route) {
 	switch now := d.at.Peek(); {
 	case r.page == pageSeries:
 		d.turn = fade // its cover brings it in
+		if now.page == pageHome && d.front.at.Peek().series == r.series {
+			d.turn = s.Of() // its picture is there already
+		}
 	case r.page == now.page:
 		way := float32(16) // along the filters
 		if slices.Index(filters, r.filter) < slices.Index(filters, now.filter) {
@@ -447,6 +451,12 @@ func (d *desk) goBack() {
 		d.turn = from(-16, 0)
 		if d.at.Peek().page == pageSeries {
 			d.turn = fade // the cover flies back
+			if r.page == pageHome {
+				d.front.back = true
+				if d.front.at.Peek().series == d.at.Peek().series {
+					d.turn = s.Of()
+				}
+			}
 		}
 		d.at.Set(r)
 	}

@@ -242,7 +242,12 @@ func TestDetailDarkPictureInLightThemeAndLogoRules(t *testing.T) {
 	}
 	r.SetDark(false)
 	r.desk.openSeries(id, "")
-	r.until("tall logo chosen", func() bool { _, ok := r.AccessNamed("Night Flight"); return ok })
+	// Until the logo is there the original title stands below as text.
+	r.until("tall logo chosen", func() bool {
+		logo, ok := r.AccessNamed("Night Flight")
+		title, there := r.AccessByRole(ui.RoleHeading, "夜航")
+		return ok && there && title.Bounds.X > logo.Bounds.X
+	})
 	r.rest()
 
 	// Verify the left hero area stays dark in light theme while the area below hero is light ground.

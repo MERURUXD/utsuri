@@ -3,187 +3,392 @@ package desktop
 import (
 	"context"
 	"fmt"
-	"path/filepath"
-	"strconv"
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"utsuri/internal/app"
 	"utsuri/internal/domain"
 	"utsuri/internal/schedule"
 )
 
 func (d *desk) home() {
-	type state struct{ loaded, roots, cards bool }
+	d.followAhead()
+	// With all watched, the page is about what comes next. That is known soon
+	// after the library, which would show something else for an instant.
+	hold := ui.NewSignal(!d.front.opened && d.prefs.Peek().Schedule)
+	if hold.Peek() {
+		ui.OnCleanup(d.c.After(300*time.Millisecond, func() { hold.Set(false) }))
+	}
+	type state struct{ loaded, roots, items, busy, gone bool }
 	ui.DynamicOn(func() state {
 		v := d.shelf.Get()
-		if v == nil {
+		if v == nil || len(v.next) == 0 && len(v.cards) > 0 && hold.Get() && d.front.ahead.Get() == nil {
 			return state{}
 		}
-		return state{true, len(v.roots) > 0, len(v.cards)+len(v.pending) > 0}
+		st := state{loaded: true, roots: len(v.roots) > 0, items: len(v.cards)+len(v.pending) > 0}
+		st.gone = st.roots && len(v.offline()) == len(v.roots)
+		st.busy = !st.items && d.scan.Get() != nil
+		return st
 	}, func(v state) {
 		switch {
 		case !v.loaded:
 		case !v.roots:
 			d.addFirst()
-		case !v.cards:
+		case v.busy:
+			d.firstScan()
+		case v.gone:
+			d.allGone()
+		case !v.items:
 			d.nothingFound()
 		default:
-			d.homeShelves()
+			d.homePage()
 		}
 	})
 }
 
-// backdrop colors the top of a page and runs into the ground.
-func (d *desk) backdrop(t tone, key any, height float32) {
-	ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(height), s.Background(t.color()), carry(key, false)).Children(func() {
-		ui.Box().Style(cover, ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: groundUp, At: 0}, {Color: ground, At: 1}}}))
-	})
+// firstScan stands where the series will be, until the first are found.
+func (d *desk) firstScan() {
+	d.blankPage(blank{duo(duoFolder, 48), "正在扫描", "", func() {
+		ui.Column().Style(s.Align(s.Center), s.Gap(20), s.MarginTop(-14)).Children(func() {
+			ui.Text(func() string {
+				if v := d.scan.Get(); v != nil {
+					return fmt.Sprintf("已处理 %d / 已发现 %d", v.done, v.discovered)
+				}
+				return ""
+			}).Style(s.FontSize(14), s.FixedLineHeight(22), s.TextColor(muted), s.FontFeatures("tnum"))
+			progress(d.scanned, 4, wash).Style(s.Width(240))
+		})
+	}})
 }
 
-func (d *desk) homeShelves() {
+// allGone is a library of which no disk is connected.
+func (d *desk) allGone() {
+	d.blankPage(blank{duo(duoDrive, 48), "硬盘未连接", "连接后重新扫描", func() {
+		accentButton("重新扫描", nil, d.rescan).Disabled(func() bool { return d.scan.Get() != nil })
+		button("添加文件夹", dressing{dress: ghost, size: medium36}, func() { d.addFolder(d.PickFolder()) })
+	}})
+}
+
+// homePage is one large scene, a row to choose another from, and shelves.
+func (d *desk) homePage() {
+	d.matchWeek() // the week may have turned since
+	leads := ui.NewMemoFunc(d.leads, func(a, b []lead) bool { return equalLeads(a, b) })
+	chosen := ui.NewMemo(func() lead {
+		v, _ := chosenLead(leads.Get(), d.front.order, d.front.at.Get())
+		return v
+	})
+	ui.WatchFunc(leads.Get, func(list, _ []lead) {
+		if v, ok := chosenLead(list, d.front.order, d.front.at.Peek()); ok {
+			d.front.order = leadKeys(list)
+			d.front.at.Set(v.key)
+		}
+	}, equalLeads)
+	d.followArt(func() []artNeed {
+		var out []artNeed
+		for _, v := range leads.Get() {
+			n := artNeed{series: v.key.series}
+			if v.kind == leadStarted {
+				n.episode = v.episode
+			}
+			out = append(out, n)
+		}
+		return out
+	})
+	ui.For(leads, func(v lead) leadKey { return v.key }, d.followLook)
+	d.holdScenes(leads.Get)
+	ui.Watch(func() bool { return d.nightly(chosen.Get()) }, func(on, _ bool) { d.front.night.Set(on) })
+	ui.OnCleanup(func() { d.front.night.Set(false) })
+
+	// Everything comes in once; the text also on the way back from a series.
+	coming, back := !d.front.opened, d.front.back
+	d.front.opened, d.front.back = true, false
+	in := func() s.Attr {
+		switch {
+		case coming:
+			return arriving(0, 8, 0)
+		case back:
+			return arriving(-16, 0, 0)
+		}
+		return s.Of()
+	}
+
+	// Without a second one there is nothing to choose.
+	row := func() bool { return len(leads.Get()) > 1 || len(d.shelf.Get().pending) > 0 }
+	sizes := ui.NewMemo(func() sceneSizes { return sceneOf(d.heroMetrics(), row()) })
 	ui.ScrollView().TrackScroll(d.scroll("home")).Style(cover).Children(func() {
-		ui.DynamicOn(d.shelf.Get, func(v *shelf) {
-			ui.Column().Style(s.PaddingBottom(48)).Children(func() {
-				rest := v.resume
-				if len(rest) > 0 && rest[0].Series != nil {
-					d.hero(rest[0])
-					rest = rest[1:]
-				} else if len(v.added) > 0 {
-					d.firstHero(v.added[0])
-				} else {
-					ui.Box().Style(s.Height(pageTop))
+		ui.DynamicOn(func() bool { return len(leads.Get()) > 0 }, func(any bool) {
+			if !any {
+				ui.Box().Style(s.PaddingTop(pageTop)).Children(func() { d.leadRow(leads, chosen, sizes, s.Of()) })
+				return
+			}
+			ui.Box().Style(s.Width(s.Fill), s.NoShrink(true), s.Height(func() s.Length { return s.Px(sizes.Get().high) })).Children(func() {
+				type subject struct {
+					key   leadKey
+					cover string // can come later than the series
 				}
-				if len(rest) > 0 || len(v.pending) > 0 {
-					d.shelfRow("继续观看", 14, func() {
-						for _, it := range rest {
-							d.continueCard(it)
-						}
-						if len(v.pending) > 0 {
-							d.pendingCard(v.pending[0], len(v.pending))
-						}
+				ui.DynamicOn(func() subject { v := chosen.Get(); return subject{v.key, v.cover} }, func(subject) { d.sceneBackdrop(ui.Untrack(chosen.Get), coming) })
+				d.sceneWords(leads, chosen, sizes, in)
+				ui.Show(row, func() {
+					d.leadRow(leads, chosen, sizes, s.Of(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(func() s.Length { return s.Px(sizes.Get().row) }), in()))
+				})
+				d.metadataStrip(pageTop)
+			})
+		})
+		ui.Column().Style(s.PaddingLeft(d.left), s.X(d.drift), s.PaddingTop(func() float32 {
+			if sizes.Get().small {
+				return 12
+			}
+			return 18
+		}), s.PaddingBottom(48)).Children(func() {
+			ui.Column().Style(s.Width(func() s.Length { return s.Px(d.room()) }), s.Gap(18), in()).Children(func() { d.homeShelves(leads, row) })
+		})
+	})
+	coming, back = false, false
+}
+
+func equalLeads(a, b []lead) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// holdScenes keeps the pictures of the first leads read, so that choosing one
+// goes from picture to picture.
+func (d *desk) holdScenes(leads func() []lead) {
+	c := ui.Current()
+	type scene struct {
+		file string
+		side int
+	}
+	ui.For(func() []scene {
+		var out []scene
+		side := wideSide(d.heroMetrics(), c.Scale().Get())
+		for _, v := range leads() {
+			if v.key.series != 0 && len(out) < 6 {
+				if file := d.artOf(v.key.series).Backdrop; file != "" {
+					out = append(out, scene{file, side})
+				}
+			}
+		}
+		return out
+	}, func(v scene) scene { return v }, func(v scene) { d.gallery.hold(picture{v.file, v.side}) })
+}
+
+// sceneWords changes the text over the picture. What is chosen further on in
+// the row comes from the right, what stands before from the left.
+func (d *desk) sceneWords(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *ui.Memo[sceneSizes], in func() s.Attr) {
+	c := ui.Current()
+	last := -1
+	ui.DynamicOn(func() leadKey { return chosen.Get().key }, func(k leadKey) {
+		at := indexOf(ui.Untrack(leads.Get), k)
+		come := in()
+		if last >= 0 {
+			way := float32(16)
+			if at < last {
+				way = -way
+			}
+			come = from(way, 0)
+		}
+		last = at
+		ui.Themed(func() *ui.Theme { return themeOf(c.Theme().Dark || d.nightly(chosen.Get()), d.shades.Get()) }).Style(
+			s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(d.edge()) }), s.Top(0), s.Background(s.Transparent),
+			s.Width(func() s.Length {
+				z := sizes.Get()
+				w := min(z.text, d.room())
+				if v := chosen.Get(); v.cover != "" && d.artOf(v.key.series).Backdrop == "" {
+					w = min(w, max(200, z.coverLeft-d.edge()-24))
+				}
+				return s.Px(w)
+			}),
+			s.Height(func() s.Length { return s.Px(sizes.Get().bottom) }), s.Direction(s.Vertical), s.Justify(s.End), s.Align(s.Start), come,
+		).Children(func() {
+			type words struct {
+				lead
+				small bool
+			}
+			ui.DynamicOn(func() words { return words{chosen.Get(), sizes.Get().small} }, func(v words) {
+				if v.key == k {
+					ui.Column().Style(s.Align(s.Start), s.Width(s.Fill)).Children(func() { d.sceneText(v.lead, v.small) })
+				}
+			})
+		})
+	})
+}
+
+func indexOf(list []lead, k leadKey) int {
+	for i, v := range list {
+		if v.key == k {
+			return i
+		}
+	}
+	return -1
+}
+
+// leadRow is where another series is chosen. It scrolls sideways across the
+// whole window, so that what leaves at the left passes under the sidebar.
+func (d *desk) leadRow(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *ui.Memo[sceneSizes], place s.Attr) {
+	const above = 10
+	label := func() string {
+		switch v := leads.Get(); {
+		case len(v) > 0 && v[0].kind == leadWaiting:
+			return "等更新"
+		case len(v) > 0 && v[0].kind == leadAdded:
+			return "新添加"
+		}
+		return "接着看"
+	}
+	rs := d.scroll("home/leads")
+	ui.DynamicOn(func() [3]float32 { z := sizes.Get(); return [3]float32{z.cardW, z.cardH, z.gap} }, func(z [3]float32) {
+		w, h, gap := z[0], z[1], z[2]
+		ui.Row().TrackScroll(rs).ScrollbarAxes(false, false).Style(
+			s.Overflow(s.ScrollX), s.Align(s.Start), s.Width(s.Fill), s.NoShrink(true), s.PaddingTop(above), s.PaddingBottom(12), s.PaddingRight(edge), s.PaddingLeft(d.edge), place,
+		).Children(func() {
+			// One chosen while it stands half outside comes in whole.
+			ui.Watch(func() int { return max(0, indexOf(leads.Get(), chosen.Get().key)) }, func(at, _ int) {
+				x := float32(at) * (w + gap)
+				if to := min(max(rs.X(), x+w-ui.Untrack(d.room)), x); to != rs.X() {
+					rs.ScrollTo(to, 0, ui.Animation{Duration: openTime, Ease: glide})
+				}
+			})
+			ui.Row().Style(s.Gap(gap), s.Align(s.Start), s.NoShrink(true)).Children(func() {
+				ui.Row().Role(ui.RoleRadioGroup).Label(label).FocusGroup(ui.Horizontal).Style(s.Gap(gap), s.Align(s.Start), s.NoShrink(true)).Children(func() {
+					ui.For(leads, func(v lead) leadKey { return v.key }, func(v lead) { d.leadCard(v, chosen, w, h) })
+				})
+				ui.Show(func() bool { return len(d.shelf.Get().pending) > 0 }, func() { d.pendingCard(w, h) })
+				ui.Show(func() bool { return len(leads.Get()) > 0 }, func() {
+					at := ui.AnimateTo(func() float32 { return float32(max(0, indexOf(leads.Get(), chosen.Get().key))) * (w + gap) }, slide)
+					ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Left(-6), s.Top(-6), s.Width(w+12), s.Height(h+12), s.X(at.Get)).Draw(func(p *ui.Painter, r ui.Rect) {
+						p.Border(r, p.Theme().Resolve(ink), 3, 18)
+						p.Border(ui.Rect{X: r.X + 3, Y: r.Y + 3, W: r.W - 6, H: r.H - 6}, p.Theme().Resolve(ground), 3, 15)
 					})
-				}
-				ui.Show(func() bool { w := d.week.Get(); return w != nil && !w.FetchedAt.IsZero() }, d.homeWeek)
-				var unseen, liked []domain.SeriesCard
-				for _, c := range v.added {
-					if c.Watched == 0 && c.LastWatchedAt == nil {
-						unseen = append(unseen, c)
-					}
-				}
-				for _, c := range v.cards {
-					if c.Series.Favorite {
-						liked = append(liked, c)
-					}
-				}
-				d.posters("最近添加", v.added, route{page: pageLibrary})
-				if len(unseen) < len(v.added) {
-					d.posters("未看", unseen, route{page: pageLibrary, filter: domain.FilterUnwatched})
-				}
-				d.posters("收藏", liked, route{page: pageLibrary, filter: domain.FilterFavorite})
+				})
 			})
 		})
 	})
 }
 
-func (d *desk) heroText(v *domain.Series, kicker, sub string, buttons func(), more func()) {
-	d.backdrop(toneOf(v.ID), heroKey{v.ID}, heroH)
-	k := func() float32 { return min(max(d.c.Size().Get().Width/1920, 0.6), 1.25) }
-	ui.Column().Style(
-		s.PaddingLeft(func() float32 { return d.edge() + 24*k() }), s.PaddingTop(func() float32 { return max(92, 112*k()) + d.stripSpace() }), s.PaddingRight(edge), s.PaddingBottom(34), s.Align(s.Start),
+// leadCard chooses its series, and plays it when it is chosen already.
+func (d *desk) leadCard(v lead, chosen *ui.Memo[lead], w, h float32) {
+	on := func() bool { return chosen.Get().key == v.key }
+	name := v.title
+	if v.name != "" {
+		name += "，" + v.name
+	}
+	card := ui.ButtonBase().Group().Role(ui.RoleRadio).Checked(on).Label(name).OnClick(func() {
+		if chosen.Peek().key != v.key {
+			d.front.at.Set(v.key)
+		} else if v.plays() {
+			d.play(v.request(), v.origin())
+		}
+	})
+	card.ContextMenu(func(m *ui.Menu) {
+		if v.key.series != 0 {
+			m.Item("打开番剧页").OnClick(func() { d.openSeries(v.key.series, "") })
+			m.Separator()
+		}
+		d.leadMenu(m, v)
+	})
+	card.Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(w), s.NoShrink(true), s.Radius(12), settle).Children(func() {
+		ui.Box().Style(s.Width(w), s.Height(h), s.NoShrink(true), s.Radius(12), s.Shadow(rest), raise, s.GroupHover(s.Shadow(lift), s.Y(-3))).Children(func() {
+			ui.Box().Style(cover, s.Radius(12), s.Overflow(s.Clip), s.Background(ground)).Children(func() { d.leadPicture(v, w, h) })
+			ui.Show(func() bool { return on() && v.plays() }, func() { playHint() })
+		})
+		tint, weight := muted, s.Regular
+		if v.kind == leadNew && !v.away {
+			tint, weight = accent, s.Semibold
+		}
+		ui.Text(v.title).Style(strong, cut, s.MarginTop(10), s.TextAlign(s.Start)).TooltipTruncated()
+		ui.Text(v.note).Style(small, cut, s.TextAlign(s.Start), s.TextColor(tint), s.FontWeight(weight))
+	})
+}
+
+// leadPicture is the still of an episode half watched, else the wide picture of
+// the series, else its cover. A still of what was not begun would tell too much.
+func (d *desk) leadPicture(v lead, w, h float32) {
+	c, id := ui.Current(), v.key.series
+	type source struct {
+		file   string
+		scale  float32
+		cover  coverLook
+		covers bool
+	}
+	ui.DynamicOn(func() source {
+		if id == 0 {
+			return source{}
+		}
+		out := source{scale: c.Scale().Get()}
+		art := d.artOf(id)
+		if v.kind == leadStarted {
+			out.file = art.Stills[v.episode].File
+		}
+		if out.file == "" {
+			out.file = art.Backdrop
+		}
+		if out.file == "" && v.cover != "" {
+			out.covers, out.cover = true, d.sceneLook(id).cover.Get()
+		}
+		return out
+	}, func(src source) {
+		dim := s.Of()
+		if v.away {
+			dim = s.Opacity(0.42)
+		}
+		ui.Box().PassThrough(true).Style(cover, dim).Children(func() {
+			switch {
+			case src.file != "":
+				d.filled(src.file, int(math.Ceil(float64(w*src.scale))), fade)
+			case src.covers:
+				live(ui.Box().Style(cover), func() { c.Theme() }, func(p *ui.Painter, r ui.Rect) { p.FillGradient(r, src.cover.gradient(p.Theme().Dark, 90), 0) })
+				high := float32(math.Round(float64(h * 0.83)))
+				wide := float32(math.Round(float64(high * 2 / 3)))
+				ui.Row().Style(cover, center).Children(func() {
+					d.art(v.tone(), v.cover, wide, high).Style(s.Width(wide), s.Height(high), s.Radius(6), s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.3)}))
+				})
+			default:
+				ui.Row().Style(cover, center, s.Background(v.tone().color())).Children(duo(duoFilm, h*0.28))
+			}
+		})
+		pictured := src.file != "" || src.covers
+		if v.progress > 0 && !v.away {
+			if pictured {
+				ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(44),
+					ui.GradientFill(ui.LinearGradient{Angle: 180, From: s.RGBA(0, 0, 0, 0), To: s.RGBA(0, 0, 0, 0.5)}))
+			}
+			done(v.progress, 4, pictured).Style(s.Position(s.Absolute), s.Left(12), s.Right(12), s.Bottom(10))
+		}
+		if v.away {
+			glyph(iconUnplugged, 18).Style(s.Position(s.Absolute), s.Left(12), s.Top(12), s.TextColor(ink))
+		}
+	})
+}
+
+func (d *desk) pendingCard(w, h float32) {
+	text := func() string { return plural(len(d.shelf.Get().pending), "个文件待确认") }
+	ui.ButtonBase().Label(text).OnClick(func() { d.open(route{page: pagePending}) }).Style(
+		s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.SpaceBetween), s.Width(w), s.Height(h), s.Radius(12), s.Padding(14), s.NoShrink(true),
+		s.Background(raised), raise, settle, s.Hover(s.Shadow(lift), s.Y(-3)),
 	).Children(func() {
-		d.metadataStrip(pageTop)
-		ui.Text(kicker).Style(s.FontSize(16), s.FontWeight(s.Medium), s.TextColor(soft), s.FixedLineHeight(24))
-		ui.Text(v.Title).Role(ui.RoleHeading).Style(
-			s.FontSize(func() float32 { return max(34, 64*k()) }), s.FontWeight(s.Bold), s.TextColor(heroFill), s.LineHeight(1.26), s.LetterSpacing(1),
-			s.MarginTop(6), s.MaxLines(2), s.MaxWidth(func() s.Length { return s.Px(d.c.Size().Get().Width * 0.62) }))
-		if sub != "" {
-			ui.Text(sub).Style(s.FontSize(19), s.TextColor(soft), s.FixedLineHeight(30), s.MarginTop(6), s.MaxLines(1), s.MaxWidth(func() s.Length { return s.Px(d.c.Size().Get().Width * 0.5) }))
-		}
-		ui.Row().Style(s.Gap(6), s.MarginTop(24)).Children(buttons)
-		if more != nil {
-			more()
-		}
+		ui.Row().Style(s.Width(s.Fill)).Children(func() { glyph(iconQuestion, 22).Style(s.TextColor(accent)) })
+		ui.Text(text).Style(strong)
 	})
 }
 
-func (d *desk) hero(it domain.ContinueItem) {
-	kicker, sub := "", ""
-	if it.Episode != nil {
-		name := episodeName(*it.Episode)
-		if it.Resume > 0 {
-			kicker = lastSeen(time.Now(), it.LastSeen) + "看到" + name
-		} else {
-			kicker = "接着看" + name
-		}
-		sub = it.Episode.Title
-	}
-	total := duration(it.Asset)
-	if it.Resume > 0 && total > it.Resume {
-		if sub != "" {
-			sub += "，"
-		}
-		sub += "还剩" + spaced(total-it.Resume)
-	}
-	d.heroText(it.Series, kicker, sub, func() {
-		label := "继续播放"
-		if it.Resume == 0 {
-			label = "播放下一集"
-		}
-		heroButton(label, iconPlay, true, func() { d.play(continueRequest(it), heroKey{it.Series.ID}) }).Disabled(it.Asset.Path == "")
-		ui.Box().Style(s.Width(4))
-		iconButton("选集", iconList, 48, func() { d.openSeries(it.Series.ID, "") })
-		more := iconButton("更多", iconMore, 48, nil)
-		more.PopoverMenuButton(func(m *ui.Menu) {
-			m.Item("从头播放").Disabled(it.Asset.Path == "").OnClick(func() {
-				r := continueRequest(it)
-				r.StartOver = true
-				d.play(r, heroKey{it.Series.ID})
-			})
-			if it.Episode != nil {
-				m.Item("标记为看过").OnClick(func() { d.watched(true, it.Episode.ID) })
-			}
-			if it.Asset.Path != "" {
-				m.Separator()
-				m.Item("在访达中显示").OnClick(func() { d.Reveal(it.Asset.Path) })
-			}
+// playHint shows over a card while it is hovered or holds the focus.
+func playHint() {
+	ui.Row().PassThrough(true).Style(cover, center, s.Opacity(0), s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1)),
+		ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime}})).Children(func() {
+		ui.Row().Style(s.Height(40), s.Width(40), s.Radius(12), s.Background(white), s.TextColor(onWhite), s.Justify(s.Center), s.Shadow(lift)).Children(func() {
+			glyph(iconPlay, 18)
 		})
-	}, func() {
-		if it.Asset.Path == "" {
-			ui.Text("硬盘未连接").Style(s.FontSize(14), s.TextColor(soft), s.MarginTop(16))
-			return
-		}
-		if it.Resume > 0 && total > 0 {
-			ui.Row().Style(s.Gap(12), s.MarginTop(20), s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(heroFill)).Children(func() {
-				ui.Text(clock(it.Resume))
-				done(it.Resume.Seconds()/total.Seconds(), 5, false).Style(s.Width(302))
-				ui.Text(clock(total))
-			})
-		}
 	})
-}
-
-func (d *desk) firstHero(c domain.SeriesCard) {
-	d.heroText(&c.Series, "新添加", fmt.Sprintf("全 %d 集", c.Episodes), func() {
-		heroButton("开始播放", iconPlay, true, func() { d.play(app.PlayRequest{SeriesID: c.Series.ID}, heroKey{c.Series.ID}) }).Disabled(c.Playable == 0)
-		iconButton("选集", iconList, 48, func() { d.openSeries(c.Series.ID, "") })
-	}, nil)
-}
-
-func duration(a domain.AssetView) time.Duration {
-	if a.Progress != nil && a.Progress.Duration > 0 {
-		return a.Progress.Duration
-	}
-	return a.Asset.Info.Duration
-}
-
-func continueRequest(it domain.ContinueItem) app.PlayRequest {
-	if it.Episode != nil {
-		return app.PlayRequest{EpisodeID: it.Episode.ID, AssetID: it.Asset.Asset.ID}
-	}
-	return app.PlayRequest{Path: it.Asset.Path}
 }
 
 func (d *desk) watched(on bool, ids ...domain.EpisodeID) {
@@ -195,162 +400,6 @@ func (d *desk) watched(on bool, ids ...domain.EpisodeID) {
 		}
 		return nil
 	})
-}
-
-// shelfRow scrolls sideways across the whole window, so that what leaves at
-// the left passes under the sidebar.
-func (d *desk) shelfRow(label string, gap float32, fn func()) {
-	ui.Row().Label(label).TrackScroll(d.scroll("home/"+label)).ScrollbarAxes(false, false).Style(
-		s.Overflow(s.ScrollX), s.Gap(gap), s.Align(s.Start), s.Width(s.Fill), s.NoShrink(true),
-		s.PaddingTop(10), s.PaddingBottom(26), s.PaddingRight(edge), s.PaddingLeft(d.edge),
-	).Children(fn)
-}
-
-func (d *desk) head(title string, more string, do func()) {
-	ui.Row().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.MarginTop(6)).Children(func() {
-		ui.Text(title).Role(ui.RoleHeading).Style(h2, s.Grow(1))
-		if more != "" {
-			button(more, dressing{dress: link, trail: iconChevronRight}, do)
-		}
-	})
-}
-
-func (d *desk) continueCard(it domain.ContinueItem) {
-	title, sub := it.Asset.Asset.OriginalName, "待确认"
-	look := tone(0)
-	if it.Series != nil {
-		title, look = it.Series.Title, toneOf(it.Series.ID)
-		sub = ""
-		if it.Episode != nil {
-			sub = episodeName(*it.Episode)
-		}
-	}
-	total := duration(it.Asset)
-	switch {
-	case it.Asset.Path == "":
-		sub += "，硬盘未连接"
-	case it.Resume > 0 && total > it.Resume:
-		sub += "，还剩" + spaced(total-it.Resume)
-	case it.Series != nil:
-		sub += "，下一集"
-	}
-	key := stillKey{it.Asset.Asset.ID, look}
-	card := ui.ButtonBase().Group().Label(title + " " + sub).OnClick(func() { d.play(continueRequest(it), key) }).Disabled(it.Asset.Path == "")
-	card.Style(s.Width(cardW), s.Height(cardH), s.Radius(16), s.Overflow(s.Clip), s.NoShrink(true), s.Shadow(rest), raise, s.Hover(s.Shadow(lift), s.Y(-3)), s.Pressed(s.Y(-1)))
-	card.ContextMenu(func(m *ui.Menu) {
-		if it.Series != nil {
-			m.Item("打开番剧页").OnClick(func() { d.openSeries(it.Series.ID, "") })
-		}
-		if it.Episode != nil {
-			m.Item("标记为看过").OnClick(func() { d.watched(true, it.Episode.ID) })
-		}
-		if it.Asset.Path != "" {
-			m.Item("在访达中显示").OnClick(func() { d.Reveal(it.Asset.Path) })
-		}
-	}).Children(func() {
-		sleeve(look, cardW, cardH, func() {}).Style(cover, s.Radius(16), carry(key, false))
-		glyph(duoFilm, 26).Style(s.Position(s.Absolute), s.Left(16), s.Top(16), s.TextColor(quiet))
-		playHint("")
-		ui.Column().Style(s.Position(s.Absolute), s.Left(18), s.Right(18), s.Bottom(14), s.TextColor(ink), s.Gap(1)).Children(func() {
-			ui.Text(title).Style(s.FontSize(15), s.FontWeight(s.Semibold), s.FixedLineHeight(22), cut)
-			ui.Text(sub).Style(s.FontSize(12), s.FontWeight(s.Medium), s.FixedLineHeight(17), s.TextColor(muted), cut)
-			if it.Resume > 0 && total > 0 {
-				done(it.Resume.Seconds()/total.Seconds(), 4, false).Style(s.MarginTop(7))
-			}
-		})
-	})
-}
-
-// playHint shows over a card while it is hovered or holds the focus.
-func playHint(label string) {
-	ui.Row().PassThrough(true).Style(cover, center, s.Opacity(0), s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1)),
-		ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime}})).Children(func() {
-		ui.Row().Style(s.Height(44), s.MinWidth(44), s.Padding(0, 14), s.Gap(8), s.Radius(12), s.Background(white), s.TextColor(onWhite), s.FontSize(14), s.FontWeight(s.Semibold), s.Justify(s.Center), s.Shadow(lift)).Children(func() {
-			glyph(iconPlay, 17)
-			if label != "" {
-				ui.Text(label)
-			}
-		})
-	})
-}
-
-func (d *desk) pendingCard(a domain.AssetView, n int) {
-	ui.ButtonBase().Label("去确认").OnClick(func() { d.open(route{page: pagePending}) }).Style(
-		s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(cardW), s.Height(cardH), s.Radius(16), s.Padding(18), s.NoShrink(true),
-		s.Background(surface), s.Shadow(rest), raise, s.Hover(s.Shadow(lift), s.Y(-3)),
-	).Children(func() {
-		ui.Row().Children(func() {
-			glyph(iconQuestion, 24).Style(s.TextColor(accent))
-			ui.Spacer()
-			ui.Text("去确认").Style(s.FontWeight(s.Semibold), s.TextColor(accent))
-		})
-		ui.Spacer()
-		ui.Text(filepath.Base(a.Asset.OriginalName)).Style(strong, cut, s.TextAlign(s.Start))
-		text := "待确认"
-		if n > 1 {
-			text = fmt.Sprintf("%d 个文件待确认", n)
-		}
-		ui.Text(text).Style(small, s.TextAlign(s.Start))
-	})
-}
-
-func (d *desk) posters(title string, cards []domain.SeriesCard, r route) {
-	if len(cards) == 0 {
-		return
-	}
-	d.head(title, "全部", func() { d.open(r) })
-	d.shelfRow(title, gridGap, func() {
-		for _, c := range cards[:min(len(cards), 20)] {
-			d.poster(c, 176, 264, title)
-		}
-	})
-}
-
-func (d *desk) homeWeek() {
-	d.head("本周放送", "放送日历", func() { d.open(route{page: pageSchedule}) })
-	d.shelfRow("本周放送", 16, func() {
-		ui.DynamicOn(d.week.Get, func(w *week) {
-			if w == nil {
-				return
-			}
-			now := time.Now()
-			for i := range 7 {
-				day := now.AddDate(0, 0, i)
-				list := ownedFirst(w, day.Weekday())
-				if len(list) == 0 {
-					continue
-				}
-				ui.Column().Style(s.Width(200), s.Gap(8), s.NoShrink(true)).Children(func() {
-					ui.Row().Style(s.Gap(9), s.Align(s.End)).Children(func() {
-						tint, name := ink, weekdays[day.Weekday()]
-						if i == 0 {
-							tint, name = accent, "今天"
-						}
-						ui.Text(strconv.Itoa(day.Day())).Style(s.FontSize(28), s.FixedLineHeight(32), s.TextColor(tint))
-						ui.Text(name).Style(s.FontSize(14), s.FixedLineHeight(24), s.TextColor(muted), s.When(i == 0, s.TextColor(accent), s.FontWeight(s.Semibold)))
-					})
-					for _, e := range list[:min(4, len(list))] {
-						d.airing(w, e, 200)
-					}
-					if n := len(list) - 4; n > 0 {
-						ui.Text(fmt.Sprintf("还有 %d 部", n)).Style(small)
-					}
-				})
-			}
-		})
-	})
-}
-
-func ownedFirst(w *week, day time.Weekday) []schedule.Entry {
-	var have, other []schedule.Entry
-	for _, e := range w.Days[day] {
-		if w.owned[e.ID] != 0 {
-			have = append(have, e)
-		} else {
-			other = append(other, e)
-		}
-	}
-	return append(have, other...)
 }
 
 func (d *desk) openEntry(w *week, e schedule.Entry) {

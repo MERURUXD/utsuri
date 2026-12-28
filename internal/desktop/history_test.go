@@ -60,7 +60,7 @@ func newHistoryRig(t *testing.T) *historyRig {
 		h.db = &historyDB{Catalog: c}
 		return h.db
 	})
-	h.see("最近添加")
+	h.see("新添加")
 	h.desk.jobs.Wait()
 	for _, name := range []string{"海雾与口琴", "铁皮花园"} {
 		eps, err := h.app.Episodes(t.Context(), seriesByTitle(t, h.app, name).Series.ID)

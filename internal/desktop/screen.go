@@ -86,6 +86,8 @@ func (p *player) source() tone {
 		return k.tone
 	case cardKey:
 		return k.tone
+	case sceneKey:
+		return toneOf(k.series)
 	case heroKey:
 		return toneOf(k.series)
 	case coverKey:

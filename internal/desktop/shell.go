@@ -335,7 +335,7 @@ func (d *desk) bar() {
 	).Children(func() {
 		ui.Themed(func() *ui.Theme {
 			r := d.at.Get()
-			dark := c.Theme().Dark || r.page == pageSeries && d.darkHero.Get() == r.series && veil() < 0.5
+			dark := c.Theme().Dark || r.page == pageHome && d.front.night.Get() && veil() < 0.5 || r.page == pageSeries && d.darkHero.Get() == r.series && veil() < 0.5
 			return themeOf(dark, d.shades.Get())
 		}).Style(s.Direction(s.Horizontal), s.Background(s.Transparent), s.Gap(8), s.NoShrink(true)).Children(func() {
 			iconButton("切换侧栏", iconSidebar, barHeight, d.toggleSide)

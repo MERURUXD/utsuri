@@ -24,6 +24,10 @@ var heroEaseStops = [11]float32{1, .972, .896, .784, .648, .5, .352, .216, .104,
 
 var heroTopAlphas = [9]float32{.550, .526, .464, .376, .275, .174, .086, .024, 0}
 
+// unread is the hue of a picture that nobody has looked at yet. A logo waits
+// for it: which one can be read depends on the colors.
+const unread = -1
+
 type backdropLook struct {
 	hue      float64
 	sat      float64
@@ -427,7 +431,7 @@ func washTopStops(c s.Color) []ui.GradientStop {
 func (d *desk) resolveBackdropLook(file string, fallback tone, out *ui.Signal[backdropLook], alive func() bool) {
 	if file == "" {
 		l, dk := washColors(0, 0, false, fallback)
-		out.Set(backdropLook{light: l, dark: dk})
+		out.Set(backdropLook{hue: unread, light: l, dark: dk})
 		return
 	}
 	if cached, ok := d.artCache.backdrops[file]; ok {

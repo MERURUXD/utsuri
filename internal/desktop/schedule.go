@@ -577,20 +577,4 @@ func (d *calendar) shape() {
 	})
 }
 
-const airingH = 64
-
-// airing is an entry in the row of the home page.
-func (d *desk) airing(v *week, e schedule.Entry, w float32) {
-	id := v.owned[e.ID]
-	ui.ButtonBase().Label(e.Title).Tooltip(e.Title).OnClick(func() { d.openEntry(v, e) }).Style(
-		s.Width(w), s.Height(airingH), s.Radius(12), s.Padding(0, 12), s.Gap(8), s.NoShrink(true), s.Justify(s.Start), s.Background(surface), s.Shadow(rest),
-		raise, s.Hover(s.Shadow(lift), s.Y(-2)), s.Pressed(s.Y(0)), s.When(id != 0, s.Background(toneOf(id).color())),
-	).Children(func() {
-		ui.Text(e.Title).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.TextColor(ink), s.FontSize(13), s.FontWeight(s.Semibold), s.LineHeight(1.4), s.MaxLines(2), s.TextAlign(s.Start))
-		if id != 0 {
-			glyph(iconFollowed, 15).Style(s.TextColor(accent))
-		}
-	})
-}
-
 func plural(n int, unit string) string { return strconv.Itoa(n) + " " + unit }
