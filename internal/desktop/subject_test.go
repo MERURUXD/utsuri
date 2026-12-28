@@ -184,3 +184,25 @@ func TestListedArtwork(t *testing.T) {
 		t.Errorf("untracked reads: %q", missed)
 	}
 }
+
+// The next start shows what was there, also without a connection.
+func TestListedFromLastTime(t *testing.T) {
+	r := metadataRig(t, func(*http.Request) (int, string) { return 503, "" })
+	sub := domain.Subject{ID: 7, Title: "春风", Summary: "风吹过山谷。"}
+	old := time.Now().Add(-3 * listAge)
+	if err := r.app.SaveSeenSubject(t.Context(), sub, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.app.SaveSeenEpisodes(t.Context(), 7, []domain.SubjectEpisode{{ID: 71, Kind: domain.EpisodeRegular, Number: 1, Title: "山谷", AirDate: "2024-03-04"}}, old); err != nil {
+		t.Fatal(err)
+	}
+	showCalendar(r, schedule.Entry{ID: 7, Title: "春风", Weekday: time.Monday})
+	r.press("春风")
+	r.see("风吹过山谷。")
+	r.see("山谷")
+	r.desk.jobs.Wait()
+	r.rest()
+	if r.HasText("重试") || r.HasText("正在获取剧集…") {
+		t.Fatalf("trouble over what is on show: %q", r.Texts())
+	}
+}

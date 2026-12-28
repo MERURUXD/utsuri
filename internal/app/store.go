@@ -45,6 +45,11 @@ type Catalog interface {
 
 	LoadArtwork(ctx context.Context, id domain.SeriesID) (domain.ArtworkRecord, error)
 	SaveArtwork(ctx context.Context, id domain.SeriesID, record domain.ArtworkRecord, expected domain.Metadata) (bool, error)
+	// What is known of subjects that the user looked at outside the library.
+	SeenSubject(ctx context.Context, id int) (domain.Metadata, domain.ArtworkRecord, error)
+	SaveSeenSubject(ctx context.Context, sub domain.Subject, now time.Time) error
+	SaveSeenEpisodes(ctx context.Context, id int, eps []domain.SubjectEpisode, at time.Time) error
+	SaveSeenArtwork(ctx context.Context, id int, r domain.ArtworkRecord) error
 	RatingSeries(ctx context.Context, subject int) ([]domain.SeriesID, error)
 	LoadRating(ctx context.Context, subject int) (domain.Rating, error)
 	SaveRating(ctx context.Context, r domain.Rating) error

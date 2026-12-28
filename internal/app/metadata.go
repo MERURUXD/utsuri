@@ -38,7 +38,40 @@ func (a *App) SubjectInfo(ctx context.Context, id int) (domain.Subject, error) {
 	if id <= 0 {
 		return domain.Subject{}, domain.E(domain.CodeInvalidArgument, "subject id", nil)
 	}
-	return a.d.Bangumi.Subject(ctx, id)
+	sub, err := a.d.Bangumi.Subject(ctx, id)
+	if err == nil {
+		a.remember(ctx, id, a.d.Catalog.SaveSeenSubject(ctx, sub, a.d.Clock()))
+	}
+	return sub, err
+}
+
+// What could not be saved is only asked for again another time.
+func (a *App) remember(ctx context.Context, subject int, err error) {
+	if err != nil && ctx.Err() == nil {
+		a.d.Logger.Warn("save subject", "subject", subject, "code", domain.CodeOf(err))
+	}
+}
+
+// SeenSubject is what SubjectInfo, SubjectEpisodes and SubjectCover found
+// before, without asking anyone. It has no subject if they never did, and no
+// CheckedAt without the episodes.
+func (a *App) SeenSubject(ctx context.Context, id int) (m domain.Metadata, cover string, err error) {
+	m, _, err = a.d.Catalog.SeenSubject(ctx, id)
+	if err == nil && m.Subject.CoverURL != "" && a.d.CoverDir != "" {
+		if path := a.coverFile(m.Subject); isFile(path) {
+			cover = path
+		}
+	}
+	return m, cover, err
+}
+
+func (a *App) coverFile(sub domain.Subject) string {
+	return filepath.Join(a.d.CoverDir, fmt.Sprintf("%x", sha256.Sum256([]byte(sub.CoverURL))))
+}
+
+func isFile(path string) bool {
+	st, err := os.Lstat(path)
+	return err == nil && st.Mode().IsRegular() && st.Size() > 0
 }
 
 // SubjectEpisodes may take most of a minute.
@@ -48,7 +81,11 @@ func (a *App) SubjectEpisodes(ctx context.Context, id int) ([]domain.SubjectEpis
 	}
 	ctx, cancel := context.WithTimeout(ctx, patient)
 	defer cancel()
-	return a.d.Bangumi.Episodes(ctx, id)
+	eps, err := a.d.Bangumi.Episodes(ctx, id)
+	if err == nil {
+		a.remember(ctx, id, a.d.Catalog.SaveSeenEpisodes(ctx, id, eps, a.d.Clock()))
+	}
+	return eps, err
 }
 
 // Subject returns a zero CheckedAt when the episode list could not be had.
@@ -96,8 +133,8 @@ func (a *App) SubjectCover(ctx context.Context, sub domain.Subject) (string, err
 	case <-ctx.Done():
 		return "", domain.E(domain.CodeCanceled, "cover", ctx.Err())
 	}
-	path := filepath.Join(a.d.CoverDir, fmt.Sprintf("%x", sha256.Sum256([]byte(sub.CoverURL))))
-	if st, err := os.Lstat(path); err == nil && st.Mode().IsRegular() && st.Size() > 0 {
+	path := a.coverFile(sub)
+	if isFile(path) {
 		return path, nil
 	}
 	data, err := a.d.Bangumi.Image(ctx, sub.CoverURL)

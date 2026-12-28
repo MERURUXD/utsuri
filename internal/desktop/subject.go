@@ -65,8 +65,13 @@ func (d *desk) describe(v *detail, sub domain.Subject) {
 	v.seasons = d.calls.seasons(nil, v.meta)
 }
 
-// loadListed fills the page of a series that is not in the library. What comes
-// first shows first: the list of episodes can take most of a minute.
+// listAge is how old a list of episodes may be. Those of a season on air get
+// their titles from week to week.
+const listAge = 24 * time.Hour
+
+// loadListed fills the page of a series that is not in the library, first with
+// what was there the last time. What comes first shows first: the list of
+// episodes can take most of a minute.
 func (d *desk) loadListed(r route, view *ui.Signal[*detail], art *ui.Signal[*domain.Artwork], alive func() bool) {
 	e := r.entry
 	again := ui.NewSignal(1)
@@ -97,13 +102,15 @@ func (d *desk) loadListed(r route, view *ui.Signal[*detail], art *ui.Signal[*dom
 			v.failed, v.waiting = false, v.meta.CheckedAt.IsZero()
 			v.retry = func() { again.Set(again.Peek() + 1) }
 		})
-		complete := !view.Peek().meta.CheckedAt.IsZero()
 		trouble := func(what string, err error) {
 			if ctx.Err() == nil {
 				d.Logger.Warn(what, "subject", e.ID, "code", domain.CodeOf(err))
 			}
 		}
-		fail := func() { update(func(v *detail) { v.failed, v.waiting = true, false }) }
+		// With all of the last time on show, what is newer can wait for another.
+		fail := func() {
+			update(func(v *detail) { v.failed, v.waiting = v.meta.CheckedAt.IsZero(), false })
+		}
 		d.run(func(context.Context) func() {
 			ids, err := d.App.SeriesOfSubjects(ctx, []int{e.ID})
 			if id := ids[e.ID]; id != 0 {
@@ -116,6 +123,29 @@ func (d *desk) loadListed(r route, view *ui.Signal[*detail], art *ui.Signal[*dom
 			}
 			if err != nil {
 				trouble("find series", err)
+			}
+			seen, cover, err := d.App.SeenSubject(ctx, e.ID)
+			if err != nil {
+				trouble("read seen subject", err)
+			} else if seen.Subject.ID == e.ID {
+				pictures, err := d.calls.subjectArtwork(ctx, seen)
+				if err != nil {
+					trouble("read artwork", err)
+				}
+				d.c.Post(func() {
+					if ctx.Err() != nil || !alive() || !view.Peek().meta.CheckedAt.IsZero() {
+						return
+					}
+					if art.Peek().Backdrop == "" {
+						art.Set(&pictures)
+					}
+					update(func(v *detail) {
+						v.meta.Episodes, v.meta.CheckedAt = seen.Episodes, seen.CheckedAt
+						v.waiting = seen.CheckedAt.IsZero()
+						v.card.Series.CoverPath = cover
+						d.describe(v, seen.Subject)
+					})
+				})
 			}
 			sub, err := d.App.SubjectInfo(ctx, e.ID)
 			if err != nil {
@@ -131,11 +161,13 @@ func (d *desk) loadListed(r route, view *ui.Signal[*detail], art *ui.Signal[*dom
 					path, err := d.App.SubjectCover(ctx, sub)
 					if err != nil {
 						trouble("subject cover", err)
-						return func() { update(func(v *detail) { v.failed = true }) }
+						return func() {
+							update(func(v *detail) { v.failed = v.card.Series.CoverPath == "" })
+						}
 					}
 					return func() { update(func(v *detail) { v.card.Series.CoverPath = path }) }
 				})
-				if complete {
+				if time.Since(view.Peek().meta.CheckedAt) < listAge {
 					return
 				}
 				d.run(func(context.Context) func() {

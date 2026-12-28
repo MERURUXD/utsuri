@@ -23,7 +23,6 @@ type artworkState struct {
 	mu      sync.Mutex
 	flights map[string]*pictureFlight
 	swept   time.Time
-	records map[int]domain.ArtworkRecord // of subjects that are not in the library
 }
 
 type pictureFlight struct {
@@ -32,7 +31,7 @@ type pictureFlight struct {
 }
 
 func newArtworkState() artworkState {
-	return artworkState{gate: make(chan struct{}, 1), flights: map[string]*pictureFlight{}, records: map[int]domain.ArtworkRecord{}}
+	return artworkState{gate: make(chan struct{}, 1), flights: map[string]*pictureFlight{}}
 }
 
 func (a *App) ArtworkAvailable() bool { return a.d.Artwork != nil && a.d.ArtworkDir != "" }
@@ -50,28 +49,21 @@ func artLinks(m domain.Metadata) []int {
 	return ids
 }
 
-// A subject without a series is only looked at, so what is known of its
-// pictures lasts as long as the app runs. The files themselves stay cached.
+// artRecord is kept with the series, or by itself for a subject without one.
 func (a *App) artRecord(ctx context.Context, m domain.Metadata) (domain.ArtworkRecord, error) {
 	if m.SeriesID > 0 {
 		return a.LoadArtwork(ctx, m.SeriesID)
 	}
-	a.art.mu.Lock()
-	defer a.art.mu.Unlock()
-	r := a.art.records[m.Subject.ID]
-	r.Logos = slices.Clone(r.Logos)
-	return r, nil
+	_, r, err := a.d.Catalog.SeenSubject(ctx, m.Subject.ID)
+	return r, err
 }
 
 func (a *App) saveArtRecord(ctx context.Context, r domain.ArtworkRecord, m domain.Metadata) (bool, error) {
 	if m.SeriesID > 0 {
 		return a.SaveArtwork(ctx, m.SeriesID, r, m)
 	}
-	r.Logos = slices.Clone(r.Logos)
-	a.art.mu.Lock()
-	defer a.art.mu.Unlock()
-	a.art.records[m.Subject.ID] = r
-	return true, nil
+	err := a.d.Catalog.SaveSeenArtwork(ctx, m.Subject.ID, r)
+	return err == nil, err
 }
 
 const day = 24 * time.Hour
