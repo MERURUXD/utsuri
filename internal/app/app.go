@@ -34,6 +34,7 @@ type Deps struct {
 	Artwork            *artwork.Client
 	ArtworkDir         string
 	CoverDir           string // for downloaded covers
+	BrowseDir          string // for lists of a season, "" keeps none
 	OAuth              bangumi.OAuth
 	Vault              Vault
 	Danmaku            *danmaku.Client   // nil leaves out dandanplay

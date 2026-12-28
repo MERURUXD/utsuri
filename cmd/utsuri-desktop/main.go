@@ -101,6 +101,7 @@ func run() (err error) {
 	deps.ArtworkDir = filepath.Join(*data, "artwork")
 	deps.Bangumi = &bangumi.Client{}
 	deps.CoverDir = filepath.Join(*data, "covers")
+	deps.BrowseDir = filepath.Join(*data, "explore")
 	deps.Bilibili = &danmaku.Bilibili{Dir: filepath.Join(*data, "danmaku")}
 	if id, secret := dandanplayKeys(); id != "" && secret != "" {
 		deps.Danmaku = &danmaku.Client{AppID: id, Secret: secret, Dir: filepath.Join(*data, "danmaku")}
