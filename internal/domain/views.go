@@ -75,3 +75,23 @@ type HistoryItem struct {
 	Episode *Episode
 	Name    string // original file name
 }
+
+// FileState says whether what was played can be played again.
+type FileState string
+
+const (
+	FileReady   FileState = ""
+	FileMissing FileState = "missing"
+	FileOffline FileState = "offline" // on a disk that is not connected
+)
+
+// Play is a history row with what follows from the rows before it and from the
+// library as it is now.
+type Play struct {
+	HistoryItem
+	Length   time.Duration // of the file, 0 when unknown
+	Finished bool          // it stopped at the end
+	Again    bool          // an earlier play still in the history had finished
+	Seen     bool          // the episode is watched or begun, so its still tells nothing new
+	File     FileState     // of any version of the episode
+}

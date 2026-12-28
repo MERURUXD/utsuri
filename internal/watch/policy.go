@@ -45,6 +45,13 @@ func (p Policy) inEnd(pos, d time.Duration) bool {
 	return d > 0 && d-pos <= p.EndRemaining && float64(d-pos) <= p.EndFraction*float64(d)
 }
 
+// Finished reports whether a play of a file of the given length stopped at its
+// end. It says nothing about how much was watched: that is what counts for an
+// episode, and only the tracker decides it.
+func (p Policy) Finished(h domain.WatchHistory, length time.Duration) bool {
+	return h.Reason == domain.EndEOF || p.inEnd(h.EndPos, length)
+}
+
 func ResumePosition(progress *domain.PlaybackProgress, p Policy) time.Duration {
 	if progress == nil || progress.Completed || progress.Position < p.ResumeMin || p.inEnd(progress.Position, progress.Duration) {
 		return 0

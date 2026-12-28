@@ -122,10 +122,6 @@ func (s *Store) SetWatched(ctx context.Context, id domain.EpisodeID, watched boo
 	})
 }
 
-func (s *Store) DeleteHistory(ctx context.Context, id domain.HistoryID) error {
-	return change(ctx, s.db, "DELETE FROM history WHERE id=?", id)
-}
-
 func (s *Store) ClearHistory(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, "DELETE FROM history")
 	return fail(err)
@@ -142,38 +138,49 @@ func (s *Store) History(ctx context.Context, limit, offset int) ([]domain.Histor
 	defer tx.Rollback()
 	items, err := collect(ctx, tx, func(r row) (domain.HistoryItem, error) {
 		var item domain.HistoryItem
-		h := &item.History
-		var start, pos, end, played int64
-		var ended *int64
-		err := r.Scan(&h.ID, &h.AssetID, &h.EpisodeID, &start, &ended, &pos, &end, &played, &h.Reason, &item.Name)
-		h.StartedAt = instant(start)
-		h.EndedAt = optional(ended)
-		h.StartPos = duration(pos)
-		h.EndPos = duration(end)
-		h.Played = duration(played)
+		err := readHistory(r, &item.History, &item.Name)
 		return item, err
 	}, "SELECT h.*,a.original_name FROM history h JOIN assets a ON a.id=h.asset_id ORDER BY h.started_at DESC,h.id DESC LIMIT ? OFFSET ?", limit, offset)
 	if err != nil {
 		return nil, err
 	}
+	return items, nameHistory(ctx, tx, len(items), func(i int) *domain.HistoryItem { return &items[i] })
+}
+
+// readHistory reads h.*, and then what follows it.
+func readHistory(r row, h *domain.WatchHistory, more ...any) error {
+	var start, pos, end, played int64
+	var ended *int64
+	err := r.Scan(append([]any{&h.ID, &h.AssetID, &h.EpisodeID, &start, &ended, &pos, &end, &played, &h.Reason}, more...)...)
+	h.StartedAt = instant(start)
+	h.EndedAt = optional(ended)
+	h.StartPos = duration(pos)
+	h.EndPos = duration(end)
+	h.Played = duration(played)
+	return err
+}
+
+// nameHistory adds the series and the episode to n rows.
+func nameHistory(ctx context.Context, tx *sql.Tx, n int, at func(int) *domain.HistoryItem) error {
 	series := map[domain.SeriesID]*domain.Series{}
-	for i, item := range items {
+	for i := range n {
+		item := at(i)
 		if item.History.EpisodeID == nil {
 			continue
 		}
 		e, err := readEpisode(tx.QueryRowContext(ctx, "SELECT "+episodeCols+" FROM episodes e WHERE id=?", item.History.EpisodeID))
 		if err != nil {
-			return nil, fail(err)
+			return fail(err)
 		}
-		items[i].Episode = &e
+		item.Episode = &e
 		if series[e.SeriesID] == nil {
 			v, err := readSeries(tx.QueryRowContext(ctx, "SELECT "+seriesCols+" FROM series s WHERE s.id=?", e.SeriesID))
 			if err != nil {
-				return nil, fail(err)
+				return fail(err)
 			}
 			series[e.SeriesID] = &v
 		}
-		items[i].Series = series[e.SeriesID]
+		item.Series = series[e.SeriesID]
 	}
-	return items, nil
+	return nil
 }

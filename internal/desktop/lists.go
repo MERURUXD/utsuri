@@ -112,7 +112,10 @@ func (d *desk) historyRows() {
 			ui.Text(spent(h.History.Played)).Style(s.FontSize(13), s.TextColor(muted), s.NoShrink(true))
 			ui.Text(h.History.StartedAt.Local().Format("15:04")).Style(s.FontSize(13), s.TextColor(muted), s.Width(44), s.NoShrink(true), s.TextAlign(s.End))
 			iconButton("删除记录", iconTrash, 32, func() {
-				d.change("delete history", func(ctx context.Context) error { return d.App.DeleteHistory(ctx, r.id) })
+				d.change("delete history", func(ctx context.Context) error {
+					_, err := d.App.DeleteHistory(ctx, []domain.HistoryID{r.id})
+					return err
+				})
 			}).Style(s.TextColor(muted))
 		})
 	})

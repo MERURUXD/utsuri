@@ -26,8 +26,14 @@ type Catalog interface {
 
 	Continue(ctx context.Context, limit int) ([]domain.ContinueItem, error)
 	History(ctx context.Context, limit, offset int) ([]domain.HistoryItem, error)
-	DeleteHistory(ctx context.Context, id domain.HistoryID) error
-	ClearHistory(ctx context.Context) error // keeps watched state and progress
+	// Plays are the history rows that started from since until before, the newest
+	// first. A zero time leaves that side open.
+	Plays(ctx context.Context, since, before time.Time, limit int) ([]domain.Play, error)
+	// DeleteHistory returns what it deleted, for RestoreHistory. Like ClearHistory
+	// both keep watched state and progress.
+	DeleteHistory(ctx context.Context, ids []domain.HistoryID) ([]domain.WatchHistory, error)
+	RestoreHistory(ctx context.Context, rows []domain.WatchHistory) error
+	ClearHistory(ctx context.Context) error
 
 	SetFavorite(ctx context.Context, id domain.SeriesID, favorite bool) error
 	RenameSeries(ctx context.Context, id domain.SeriesID, title string) error // becomes manual, the old title an alias
