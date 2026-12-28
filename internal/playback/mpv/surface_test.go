@@ -83,6 +83,9 @@ func TestSurfaceUpscales(t *testing.T) {
 	}})
 	must(t, err)
 	defer b.Close()
+	if !b.Capabilities().Shaders {
+		t.Error("players refuse to upscale without this")
+	}
 	s := b.Surface()
 	s.Resize(1920, 1440)
 	must(t, b.Open(t.Context(), playback.OpenRequest{Generation: 1, Path: path}))

@@ -246,6 +246,7 @@ func (b *Backend) Capabilities() playback.Capabilities {
 	}
 	if b.options.Video == VideoSurface {
 		c.RenderSurfaceKinds = []string{"surface"}
+		c.Shaders = true
 	}
 	return c
 }
