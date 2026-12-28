@@ -470,6 +470,7 @@ func TestDetailRatingsInteractionSyncAndPull(t *testing.T) {
 	r.desk.openSeries(id, "")
 	r.see("还没打分")
 	r.see("1200 人，第 88 名")
+	drainDownloads(r) // a load that ends late rebuilds the page and takes the press with it
 	r.rest()
 
 	// Hover preview shows "7 分，推荐".
