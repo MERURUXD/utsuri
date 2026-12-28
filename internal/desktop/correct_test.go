@@ -185,6 +185,7 @@ func TestRenameSeriesAndCancel(t *testing.T) {
 	// Open series page -> 更多 -> 重命名… -> type replaces selection -> Enter saves.
 	r.press("海雾与口琴，未看")
 	r.see("播放第 1 集")
+	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.rest()
 	r.press("更多")
 	r.see("重命名…")
