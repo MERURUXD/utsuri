@@ -57,7 +57,7 @@ func TestMetadataConsent(t *testing.T) {
 	}
 	r.desk.openSeries(r.desk.shelf.Peek().cards[0].Series.ID, "")
 	r.see("第 3 集")
-	r.rest()
+	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.press("更多")
 	r.see("重命名…")
 	if r.HasText("选择对应条目…") || r.HasText("重新获取资料") || calls.Load() != 0 {
@@ -143,6 +143,7 @@ func TestMetadataPicker(t *testing.T) {
 		t.Fatal("missing accessible title")
 	}
 	change := func() {
+		drainDownloads(r)
 		r.rest()
 		r.press("更多")
 		r.see("更换对应条目…")

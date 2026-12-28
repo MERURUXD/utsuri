@@ -317,7 +317,9 @@ func TestPlayerAfterDoneAndSuggest(t *testing.T) {
 	// 重看 replays the final episode in place.
 	r.press("重看")
 	r.until("replayed episode 3", func() bool {
-		return len(m.State().Opens) == 2 && p.end.Peek() == endNone
+		opens := m.State().Opens
+		// An end that carries the first generation would be ignored as stale.
+		return len(opens) == 2 && p.snap.Peek().Generation == opens[1].Generation && p.end.Peek() == endNone
 	})
 
 	// Finish again and accept the suggested show.

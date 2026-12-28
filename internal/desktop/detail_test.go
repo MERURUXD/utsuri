@@ -362,6 +362,7 @@ func TestDetailSeasonsExtrasCardsAndFolding(t *testing.T) {
 	}
 
 	// Open versions popover.
+	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.rest()
 	r.press("2 个版本")
 	r.see("另一字幕组")

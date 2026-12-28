@@ -257,6 +257,7 @@ func TestDetailVersionsAndPlayFirst(t *testing.T) {
 	r.press("海雾与口琴，1 / 2")
 	r.see("播放第 2 集")
 	r.see("3 个版本")
+	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.rest()
 
 	// Pick the 720p version (without a release group, falls back to filename)
@@ -284,6 +285,7 @@ func TestDetailVersionsAndPlayFirst(t *testing.T) {
 	})
 	r.press("返回")
 	r.until("closed after version play", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
+	drainDownloads(r)
 	r.rest()
 
 	// Use More -> 从第 1 集重看 (playFirst) to restart from episode 1 at 0:00.

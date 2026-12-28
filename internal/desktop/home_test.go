@@ -116,6 +116,7 @@ func TestHomeContinueCardsAndPendingCard(t *testing.T) {
 	r.rest()
 
 	// Hero "更多" menu can start over from 0:00 or mark the episode watched.
+	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.press("更多")
 	r.Advance(menuTime)
 	r.press("从头播放")
@@ -127,6 +128,7 @@ func TestHomeContinueCardsAndPendingCard(t *testing.T) {
 	r.rest()
 	r.press("返回")
 	r.until("closed hero start over", func() bool { return mHero.State().Closed && r.desk.player.Peek() == nil })
+	drainDownloads(r)
 	r.rest()
 
 	r.press("更多")

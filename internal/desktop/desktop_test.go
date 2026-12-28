@@ -298,6 +298,7 @@ func TestMarkingAllCanBeUndone(t *testing.T) {
 		}
 		return cards[0].Watched
 	}
+	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.press("更多")
 	r.see("全部标记为看过")
 	r.press("全部标记为看过")
