@@ -972,7 +972,7 @@ func heroInfoLine(v *detail) string {
 	if c.Episodes > 0 {
 		parts = append(parts, seen(c.Watched, total))
 	}
-	if v.entry != nil {
+	if v.entry != nil && v.entry.Weekday != noWeekday {
 		parts = append(parts, weekdays[v.entry.Weekday]+"播出")
 	}
 	if sub.Score > 0 {

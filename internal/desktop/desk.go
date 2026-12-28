@@ -156,6 +156,8 @@ type desk struct {
 	details  map[domain.SeriesID]*detail
 	find     func() // moves the focus to the search field
 	drop     *ui.Signal[bool]
+
+	explore *explorer
 }
 
 func New(h Host) *Desk {
@@ -174,6 +176,7 @@ func New(h Host) *Desk {
 	d.follows.list = ui.NewSignal(&followList{})
 	d.history = newHistoryView()
 	d.gallery = newGallery(d.run)
+	d.explore = newExplorer()
 	return &Desk{d}
 }
 
@@ -265,6 +268,7 @@ func (d *desk) reload() {
 					}
 					d.shelf.Set(v)
 					d.matchWeek()
+					d.matchOpen()
 				})
 			}
 			if !d.loads.again() {
@@ -406,6 +410,7 @@ func (d *desk) open(r route) {
 		if r.page != pageLibrary {
 			d.query.Set("")
 		}
+		d.explore.seek("")
 	}
 	d.back.Set(len(d.trail))
 	d.at.Set(r)

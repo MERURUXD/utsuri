@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -314,40 +313,6 @@ func TestMarkingAllCanBeUndone(t *testing.T) {
 	if r.HasText("3 集标记为看过") {
 		t.Error("the message stays after its button")
 	}
-}
-
-func TestExploreReadsTheCalendar(t *testing.T) {
-	r := newRig(t, "海雾与口琴")
-	week := schedule.Week{FetchedAt: time.Now(), Format: 1 << 10}
-	week.Days[time.Monday] = []schedule.Entry{
-		{ID: 1, Title: "少人看的好番", Score: 8.8, Votes: 900, Doing: 1200},
-		{ID: 2, Title: "海雾与口琴", Score: 7.1, Votes: 800, Doing: 23456},
-		{ID: 3, Title: "两个人打分的番", Score: 10, Votes: 2, Doing: 40},
-	}
-	data, err := json.Marshal(week)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(r.dir, "schedule.json"), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r.see("最近添加")
-	r.press("探索")
-	r.see("探索未开启")
-	r.press("开启")
-	r.until("the order by viewers", func() bool { _, ok := r.AccessNamed("第 1，海雾与口琴，2.3 万人在看"); return ok })
-	r.rest()
-	r.press("评分")
-	r.until("the order by score", func() bool { _, ok := r.AccessNamed("第 1，少人看的好番，8.8 分"); return ok })
-	r.rest()
-	if r.HasText("两个人打分的番") {
-		t.Error("two votes make a score")
-	}
-	r.press("第 2，海雾与口琴，7.1 分") // in the library, so it opens there
-	r.see("第 3 集")
-	r.rest()
-	r.press("返回")
-	r.see("评分")
 }
 
 func TestPagesUnderTheLibraryLeadBack(t *testing.T) {

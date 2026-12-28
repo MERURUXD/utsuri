@@ -29,6 +29,11 @@ var (
 	// A page that rests this long is where the user wants it.
 	restTime = 200 * time.Millisecond
 
+	// The seasons to explore come in one after the other, then the covers.
+	cellStep = 30 * time.Millisecond
+	tileStep = 25 * time.Millisecond
+	tileWait = 160 * time.Millisecond
+
 	fadeColors = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverTime}})
 	// fadeOpacity is for what gets clearer under the pointer.
 	fadeOpacity = ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime}})

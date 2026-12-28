@@ -2,18 +2,22 @@ package desktop
 
 import (
 	"cmp"
+	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
+	"strings"
+	"time"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"utsuri/internal/domain"
 	"utsuri/internal/schedule"
 	"utsuri/internal/settings"
 )
 
-// ranking is an order of what is on air.
+// ranking is an order of what there is to explore.
 type ranking uint8
 
 const (
@@ -21,27 +25,15 @@ const (
 	byScore
 )
 
-const (
-	enoughVotes = 50 // a score of fewer says little
-	rankedMax   = 60
-)
+const enoughVotes = 50 // a score of fewer says little
 
-// ranked reports whether there is anything to put in order.
-func (d *desk) ranked() bool {
-	w := d.week.Get()
-	return d.prefs.Get().Schedule && w != nil && w.Complete() && len(rank(w.Week, byWatchers)) > 0
-}
-
+// rank puts a week in order. By score it leaves out what has too few votes.
 func rank(w schedule.Week, by ranking) []schedule.Entry {
 	var out []schedule.Entry
 	seen := map[int]bool{}
 	for _, day := range w.Days {
 		for _, e := range day {
-			ok := e.Doing > 0
-			if by == byScore {
-				ok = e.Score > 0 && e.Votes >= enoughVotes
-			}
-			if ok && !seen[e.ID] {
+			if !seen[e.ID] && (by == byWatchers || e.Score > 0 && e.Votes >= enoughVotes) {
 				seen[e.ID] = true
 				out = append(out, e)
 			}
@@ -51,139 +43,519 @@ func rank(w schedule.Week, by ranking) []schedule.Entry {
 		if by == byScore {
 			return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.Votes, a.Votes))
 		}
-		return cmp.Compare(b.Doing, a.Doing)
+		return cmp.Or(cmp.Compare(b.Doing, a.Doing), cmp.Compare(b.Votes, a.Votes))
 	})
-	return out[:min(len(out), rankedMax)]
+	return out
 }
 
-func (d *desk) rankChoice() {
-	chosen := ui.NewSignal(int(d.rank.Peek()))
-	segments(chosen, "排序", segment{name: "热度"}, segment{name: "评分"})
-	ui.Watch(chosen.Get, func(i, _ int) { d.rank.Set(ranking(i)) })
+// tagSet holds which of tagNames are chosen, one bit for each.
+type tagSet uint16
+
+// tagNames are tags people give on Bangumi. A series comes from one source, so
+// of those only one can be chosen.
+var tagNames = [...]string{"原创", "漫画改", "小说改", "游戏改", "日常", "奇幻", "科幻", "悬疑", "恋爱", "校园", "战斗", "搞笑", "美食", "音乐", "运动"}
+
+const (
+	sourceTags = 4
+	sources    = tagSet(1<<sourceTags - 1)
+)
+
+func (t tagSet) has(i int) bool { return t&(1<<i) != 0 }
+
+func (t tagSet) toggle(i int) tagSet {
+	if !t.has(i) && i < sourceTags {
+		t &^= sources
+	}
+	return t ^ 1<<i
 }
 
-// explorePage shows what is on air this season, by how many people follow it
-// or by its score. It reads the same download as the calendar.
-func (d *desk) explorePage() {
-	type state struct{ on, ready, busy, failed bool }
-	ui.DynamicOn(func() state {
-		w := d.week.Get()
-		return state{d.prefs.Get().Schedule, d.ranked(), w != nil && w.busy, w != nil && w.failed != nil}
-	}, func(st state) {
-		switch {
-		case !st.on:
-			d.blankPage(blank{duo(duoCompass, 48), "探索未开启", "从 Bangumi 获取放送数据，不会上传媒体库和观看记录", func() {
-				accentButton("开启", iconExplore, func() {
-					d.set(func(v *settings.Settings) { v.Schedule = true })
-					d.loadWeek(false)
-				})
-			}})
-		case st.ready:
-			d.rankedList()
-		case st.busy:
-			d.waiting(d.rankedShape)
-		case st.failed:
-			d.blankPage(blank{duo(duoAlert, 48), "加载失败", "请检查网络", func() {
-				plainButton("重试", iconRefresh, func() { d.loadWeek(true) })
-			}})
-		default:
-			d.blankPage(blank{duo(duoCompass, 48), "暂无榜单", "", nil})
+func (t tagSet) names() []string {
+	var out []string
+	for i, name := range tagNames {
+		if t.has(i) {
+			out = append(out, name)
 		}
-	})
+	}
+	return out
+}
+
+// ask is what the page shows. Words are looked for in every season, so with
+// them the season is zero.
+type ask struct {
+	season quarter
+	tags   tagSet
+	by     ranking
+	text   string
+}
+
+func (a ask) query() domain.SubjectQuery {
+	q := domain.SubjectQuery{Text: a.text, Tags: a.tags.names(), ByScore: a.by == byScore}
+	if a.season.known() {
+		q.From, q.Until = a.season.start().Format(time.DateOnly), a.season.add(1).start().Format(time.DateOnly)
+	}
+	if q.ByScore {
+		q.MinVotes = enoughVotes
+	}
+	return q
 }
 
 const (
-	rankedW   = 330
-	rankedH   = 84
-	rankedGap = 14
+	seasonsShown  = 5
+	firstYear     = 2000
+	currentStep   = 40 // how much of the current season comes in at a time
+	findWait      = 300 * time.Millisecond
+	scrollExplore = "explore"
 )
 
-// columns is how many cards fit beside each other, and their width.
-type columns struct {
-	n int
-	w float32
+// explorer is what the page remembers while others show.
+type explorer struct {
+	now         quarter
+	season      *ui.Signal[quarter]
+	first       *ui.Signal[quarter] // of those on offer, the newest
+	tags        *ui.Signal[tagSet]
+	text, asked *ui.Signal[string] // as typed, and as looked for
+	again       *ui.Signal[int]    // bumped to ask anew
+	handled     int                // the value of again that was seen to
+	busy        *ui.Signal[bool]
+	current     *ui.Signal[int]                     // how much of the current season shows
+	mine        *ui.Signal[map[int]domain.SeriesID] // what the library has of the lists
+	lists       map[ask]domain.SubjectList
+	entered     bool // it has come in once with all its motion
 }
 
-func (d *desk) columns() columns {
-	n := max(1, int((d.room()+rankedGap)/(rankedW+rankedGap)))
-	return columns{n, float32(int((d.room() - rankedGap*float32(n-1)) / float32(n)))}
+func newExplorer() *explorer {
+	now := quarterAt(time.Now())
+	return &explorer{
+		now: now, season: ui.NewSignal(now), first: ui.NewSignal(now), tags: ui.NewSignal(tagSet(0)), text: ui.NewSignal(""), asked: ui.NewSignal(""),
+		again: ui.NewSignal(0), busy: ui.NewSignal(false), current: ui.NewSignal(currentStep), lists: map[ask]domain.SubjectList{},
+		mine: ui.NewSignalFunc(map[int]domain.SeriesID{}, maps.Equal[map[int]domain.SeriesID, map[int]domain.SeriesID]),
+	}
 }
 
-func (d *desk) rankedList() {
-	way := float32(0)
-	ui.DynamicOn(d.rank.Get, func(by ranking) {
-		in := fade
-		if way != 0 {
-			in = from(way*(2*float32(by)-1), 0)
+// seek looks for text at once, "" for none.
+func (x *explorer) seek(text string) {
+	x.text.Set(text)
+	x.asked.Set(strings.TrimSpace(text))
+}
+
+// exploring says that the user agreed to what the page sends. The calendar
+// alone sends nothing, so agreeing to that is not enough.
+func (d *desk) exploring() bool { v := d.prefs.Get(); return v.Schedule && v.Explore }
+
+// explorePage finds series by season, by tag and by name.
+func (d *desk) explorePage() {
+	ui.DynamicOn(d.exploring, func(on bool) {
+		if on {
+			(&explorePage{desk: d, explorer: d.explore}).view()
+			return
 		}
-		way = 16
-		ui.ScrollView().TrackScroll(d.scroll("explore/"+strconv.Itoa(int(by)))).Style(cover, in).Children(func() {
-			type layout struct {
-				columns
-				v *week
-			}
-			ui.DynamicOn(func() layout { return layout{d.columns(), d.week.Get()} }, func(l layout) {
-				if l.v == nil {
-					return
+		d.blankPage(blank{duo(duoCompass, 48), "探索未开启", "从 Bangumi 获取番剧数据，只发送搜索的番名和筛选条件，不会上传媒体库和观看记录", func() {
+			accentButton("开启", iconExplore, func() {
+				d.set(func(v *settings.Settings) { v.Schedule, v.Explore = true, true })
+				if w := d.week.Peek(); w == nil || w.FetchedAt.IsZero() {
+					d.loadWeek(false)
 				}
-				ui.Row().Style(s.Wrap(true), s.Gap(rankedGap), s.Align(s.Start), s.PaddingTop(pageTop+choicesH+4), s.PaddingBottom(48), s.PaddingRight(edge-1), s.PaddingLeft(d.edge)).Children(func() {
-					for i, e := range rank(l.v.Week, by) {
-						d.rankedCard(l.v, e, i+1, l.w, by)
+			})
+		}})
+	})
+}
+
+type phase uint8
+
+const (
+	phaseWaiting phase = iota // nothing to show yet
+	phaseShape                // and that for long enough to say so
+	phaseFailed
+	phaseShown
+)
+
+// findings is what the page has for an ask. It is replaced, never changed.
+type findings struct {
+	ask     ask
+	current bool // the season on air, which the schedule tells
+	phase   phase
+	list    domain.SubjectList
+	turn    int     // another one comes in as a whole, else only what differs moves
+	way     float32 // from which side it does
+	cascade bool    // one series after the other
+	stuck   bool    // the next page failed
+}
+
+type explorePage struct {
+	*desk
+	*explorer
+	on    *ui.Signal[*findings]
+	items *ui.Memo[[]show]
+	tint  *tintOf
+	ctx   context.Context // of the answer on show; it ends when another is asked for
+	more  bool            // the next page is on its way
+}
+
+func (p *explorePage) ask() ask {
+	a := ask{season: p.season.Get(), tags: p.tags.Get(), by: p.rank.Get(), text: p.asked.Get()}
+	if a.text != "" {
+		a.season = quarter{}
+	}
+	return a
+}
+
+func (p *explorePage) view() {
+	if now := quarterAt(time.Now()); now != p.now {
+		p.now = now
+		p.season.Set(now)
+		p.first.Set(now)
+	}
+	p.on = ui.NewSignal[*findings](nil)
+	c := ui.Current()
+	type key struct {
+		ask
+		again int
+	}
+	ui.Watch(func() key { return key{p.ask(), p.again.Get()} }, func(k, _ key) {
+		force := k.again != p.handled
+		p.handled = k.again
+		p.load(c, k.ask, force)
+	})
+	ui.Watch(func() string { return strings.TrimSpace(p.text.Get()) }, func(text, _ string) {
+		if text == "" {
+			p.asked.Set("")
+		} else if text != p.asked.Peek() {
+			ui.OnCleanup(c.After(findWait, func() { p.asked.Set(text) }))
+		}
+	})
+	p.items = ui.NewMemoFunc(p.found, slices.Equal[[]show])
+	p.followOwned()
+	p.followCovers()
+	p.followEnd(c)
+	p.page()
+	p.entered = true
+}
+
+// load shows what is known for a, and asks when that is nothing, or old. The
+// page calls it for each ask, which ends the one before it.
+func (p *explorePage) load(c *ui.Context, a ask, force bool) {
+	ctx, cancel := context.WithCancel(p.desk.ctx)
+	p.ctx, p.more = ctx, false
+	ui.OnCleanup(func() {
+		cancel()
+		p.busy.Set(false)
+	})
+	old := p.on.Peek()
+	next := findings{ask: a, phase: phaseShown, cascade: old == nil && !p.entered}
+	stays := old != nil && old.ask.season == a.season && old.ask.text == a.text
+	if old != nil {
+		next.turn = old.turn
+		if !stays {
+			next.turn = old.turn + 1
+			if old.ask.season.known() && a.season.known() {
+				next.way = 16
+				if old.ask.season.before(a.season) {
+					next.way = -16
+				}
+			}
+		}
+		if old.ask != a {
+			p.scroll(scrollExplore).ScrollTo(0, 0)
+			p.current.Set(currentStep)
+		}
+	}
+	if a == (ask{season: p.now, by: a.by}) {
+		next.current = true
+		p.on.Set(&next)
+		if force {
+			p.loadWeek(true)
+		}
+		return
+	}
+	put := func(list domain.SubjectList) {
+		v := next
+		if now := p.on.Peek(); now != nil && now.phase == phaseShape && now.ask == a {
+			v.turn, v.way, v.cascade = now.turn+1, 0, true
+		}
+		v.list = list
+		p.lists[a] = list
+		p.on.Set(&v)
+	}
+	list, known := p.lists[a]
+	late := func() {}
+	if known {
+		put(list)
+	} else {
+		wait := next
+		wait.phase = phaseWaiting
+		if !stays && a.text == "" || old == nil || old.phase != phaseShown {
+			p.on.Set(&wait)
+		} // else what differs little stays until the answer is there
+		late = c.After(findWait, func() {
+			wait.phase = phaseShape
+			p.on.Set(&wait)
+		})
+		ui.OnCleanup(late)
+	}
+	q := a.query()
+	p.busy.Set(true)
+	p.run(func(context.Context) func() {
+		if !known {
+			if list, known = p.App.Browsed(q); known {
+				p.c.Post(func() {
+					if ctx.Err() == nil {
+						late()
+						put(list)
 					}
 				})
-			})
-		})
-	})
-}
-
-func (d *desk) rankedCard(v *week, e schedule.Entry, place int, w float32, by ranking) {
-	id := v.owned[e.ID]
-	facts := []string{weekdays[e.Weekday] + "播出"}
-	watchers, score := people(e.Doing)+"在看", fmt.Sprintf("%.1f 分", e.Score)
-	if by == byScore {
-		facts = append([]string{fmt.Sprintf("%s人评过", tenThousands(e.Votes))}, facts...)
-	} else if e.Score > 0 && e.Votes >= enoughVotes {
-		facts = append([]string{score}, facts...)
-	}
-	main := watchers
-	if by == byScore {
-		main = score
-	}
-	card := ui.ButtonBase().Label(fmt.Sprintf("第 %d，%s，%s", place, e.Title, main)).OnClick(func() { d.openEntry(v, e) })
-	over := hovering(card)
-	card.Style(s.Width(w), s.Height(rankedH), s.Radius(16), s.Padding(0, 16, 0, 0), s.NoShrink(true), s.Justify(s.Start), s.Background(surface), s.Shadow(rest),
-		raise, s.Hover(s.Shadow(lift), s.Y(-2)), s.Pressed(s.Y(0)), s.When(id != 0, s.Background(toneOf(id).color()))).Children(func() {
-		tint := muted
-		if place <= 3 {
-			tint = accent
+			}
 		}
-		ui.Text(strconv.Itoa(place)).Style(s.Width(58), s.NoShrink(true), s.TextAlign(s.Center), s.FontSize(24), s.FontWeight(s.Semibold), s.FontFeatures("tnum"), s.TextColor(tint))
-		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(2), s.Align(s.Start)).Children(func() {
-			ui.Text(e.Title).Style(strong, cut)
-			ui.Row().Style(s.Gap(10), s.FontSize(12), s.FixedLineHeight(18)).Children(func() {
-				ui.Text(main).Style(s.FontWeight(s.Semibold), s.TextColor(ink), s.NoShrink(true))
-				for _, f := range facts {
-					ui.Text(f).Style(s.TextColor(muted), cut)
+		done := func(then func()) func() {
+			return func() {
+				if ctx.Err() == nil {
+					late()
+					p.busy.Set(false)
+					then()
 				}
-			})
-		})
-		lead := iconExternal
-		if id != 0 {
-			lead = iconFollowed
+			}
 		}
-		glyph(lead, 15, over).Style(s.TextColor(muted), s.When(id != 0, s.TextColor(accent)))
+		if known && !force && !p.App.BrowseDue(q, list) {
+			return done(func() {})
+		}
+		fresh, err := p.App.Browse(ctx, q, len(list.Items))
+		if err == nil {
+			return done(func() { put(fresh) })
+		}
+		if ctx.Err() == nil {
+			p.Logger.Warn("explore", "code", domain.CodeOf(err))
+		}
+		return done(func() {
+			if known {
+				p.failAgain("刷新失败，请检查网络", func() { p.again.Set(p.again.Peek() + 1) })
+				return
+			}
+			next.phase = phaseFailed
+			p.on.Set(&next)
+		})
 	})
 }
 
-// rankedShape is the list before its entries are there.
-func (d *desk) rankedShape() {
-	ui.DynamicOn(d.columns, func(c columns) {
-		ui.Row().AccessHidden(true).Style(cover, s.Overflow(s.Clip), s.Wrap(true), s.Gap(rankedGap), s.AlignContent(s.Start), s.PaddingTop(pageTop+choicesH+4), s.PaddingRight(edge-1), s.PaddingLeft(d.edge), fade).Children(func() {
-			for range c.n * 5 {
-				ui.Box().Style(s.Width(c.w), s.Height(rankedH), s.Radius(16), s.NoShrink(true), s.Background(wash))
+// phase of the current season follows the schedule.
+func (p *explorePage) phase() phase {
+	v := p.on.Get()
+	if v == nil {
+		return phaseWaiting
+	}
+	if !v.current {
+		return v.phase
+	}
+	switch w := p.week.Get(); {
+	case w == nil || w.busy && w.FetchedAt.IsZero():
+		return phaseWaiting
+	case w.FetchedAt.IsZero():
+		return phaseFailed
+	}
+	return phaseShown
+}
+
+// found is what shows, next to what the library knows of it.
+func (p *explorePage) found() []show {
+	v, w := p.on.Get(), p.week.Get()
+	if v == nil {
+		return nil
+	}
+	var out []show
+	if v.current {
+		if w != nil {
+			list := rank(w.Week, v.ask.by)
+			for _, e := range list[:min(len(list), p.current.Get())] {
+				out = append(out, show{entry: e, id: w.owned[e.ID]})
+			}
+		}
+	} else {
+		owned := p.mine.Get()
+		for _, b := range v.list.Items {
+			out = append(out, show{entry: entryOf(b), id: owned[b.ID]})
+		}
+	}
+	covers := map[domain.SeriesID]string{}
+	if v := p.shelf.Get(); v != nil {
+		for _, c := range v.cards {
+			covers[c.Series.ID] = c.Series.CoverPath
+		}
+	}
+	for i := range out {
+		out[i].file = covers[out[i].id]
+	}
+	return out
+}
+
+// noWeekday marks an entry that is not from the schedule: the day a series
+// began does not tell when it is on.
+const noWeekday time.Weekday = -1
+
+func entryOf(v domain.SubjectBrief) schedule.Entry {
+	e := schedule.Entry{ID: v.ID, Title: v.Title, Original: v.Original, Weekday: noWeekday, URL: v.URL, Cover: v.CoverURL, Score: v.Score, Votes: v.Votes, Doing: v.Doing}
+	if t, err := time.Parse(time.DateOnly, v.AirDate); err == nil {
+		e.AirDate = t
+	}
+	return e
+}
+
+// followOwned finds what the library has of the list on show.
+func (p *explorePage) followOwned() {
+	type key struct {
+		on    *findings
+		shelf *shelf
+	}
+	ui.Watch(func() key { return key{p.on.Get(), p.shelf.Get()} }, func(k, _ key) {
+		if k.on == nil || len(k.on.list.Items) == 0 {
+			return
+		}
+		ctx, cancel := context.WithCancel(p.desk.ctx)
+		ui.OnCleanup(cancel)
+		var w schedule.Week
+		for _, v := range k.on.list.Items {
+			w.Days[0] = append(w.Days[0], entryOf(v))
+		}
+		p.run(func(context.Context) func() {
+			owned := p.desk.owned(ctx, w)
+			return func() {
+				if ctx.Err() == nil {
+					p.mine.Set(owned)
+				}
 			}
 		})
 	})
+}
+
+// followCovers fetches the pictures of what shows. A new answer is a new try.
+func (p *explorePage) followCovers() {
+	type need struct {
+		addresses []string
+		at        time.Time
+	}
+	ui.WatchFunc(func() need {
+		n := need{}
+		if v := p.on.Get(); v != nil {
+			n.at = v.list.FetchedAt
+			if w := p.week.Get(); v.current && w != nil {
+				n.at = w.FetchedAt
+			}
+		}
+		for _, v := range p.items.Get() {
+			if v.file == "" && v.entry.Cover != "" {
+				n.addresses = append(n.addresses, v.entry.Cover)
+			}
+		}
+		return n
+	}, func(n, old need) {
+		again := !old.at.IsZero() && !old.at.Equal(n.at)
+		list := slices.DeleteFunc(slices.Clone(n.addresses), func(address string) bool {
+			v := p.calendarCover(address)
+			if again && v.Peek().missing {
+				v.Set(calendarCover{})
+			}
+			return v.Peek() != calendarCover{}
+		})
+		ctx, cancel := context.WithCancel(p.desk.ctx)
+		ui.OnCleanup(cancel)
+		p.fetchCovers(ctx, list)
+	}, func(a, b need) bool { return a.at.Equal(b.at) && slices.Equal(a.addresses, b.addresses) })
+}
+
+// followEnd brings in more before the user gets to the end.
+func (p *explorePage) followEnd(c *ui.Context) {
+	type end struct {
+		near    bool
+		n, next int // a page can hold nothing new
+	}
+	ui.Watch(func() end {
+		v, n := p.on.Get(), len(p.items.Get())
+		if v == nil || p.phase() != phaseShown || p.busy.Get() || v.stuck {
+			return end{}
+		}
+		g := p.grid()
+		rows := float32((n + g.cols - 1) / g.cols)
+		high := c.Size().Get().Height
+		return end{rows*(g.h+g.gapY)-p.scroll(scrollExplore).Y() < 2*high, n, v.list.Next}
+	}, func(e, _ end) {
+		if e.near {
+			p.next()
+		}
+	})
+}
+
+// next adds what follows the list on show.
+func (p *explorePage) next() {
+	v, ctx := p.on.Peek(), p.ctx
+	if v.current {
+		if w := p.week.Peek(); w != nil && len(rank(w.Week, v.ask.by)) > p.current.Peek() {
+			p.current.Set(p.current.Peek() + currentStep)
+		}
+		return
+	}
+	if p.more || v.list.Next == 0 {
+		return
+	}
+	p.more = true
+	p.run(func(context.Context) func() {
+		list, err := p.App.BrowseMore(ctx, v.ask.query(), v.list)
+		return func() {
+			if ctx.Err() != nil {
+				return
+			}
+			p.more = false
+			now := *p.on.Peek()
+			now.list, now.stuck = list, err != nil
+			if err != nil {
+				p.Logger.Warn("explore further", "code", domain.CodeOf(err))
+			} else {
+				p.lists[v.ask] = list
+			}
+			p.on.Set(&now)
+		}
+	})
+}
+
+func (p *explorePage) nextAgain() {
+	v := *p.on.Peek()
+	v.stuck = false
+	p.on.Set(&v)
+}
+
+// matchOpen turns the open page of a series that is not on the schedule into
+// the one of the library once that has it. matchWeek does it for the others.
+func (d *desk) matchOpen() {
+	r := d.at.Peek()
+	if r.page != pageSeries || r.series >= 0 || r.entry.Weekday != noWeekday {
+		return
+	}
+	d.run(func(ctx context.Context) func() {
+		id := d.owned(ctx, schedule.Week{Days: [7][]schedule.Entry{{r.entry}}})[r.entry.ID]
+		return func() {
+			if id != 0 && d.at.Peek() == r {
+				d.at.Set(route{page: pageSeries, series: id})
+			}
+		}
+	})
+}
+
+// exploreFacts say what people make of a series.
+func exploreFacts(e schedule.Entry, a ask, current bool) string {
+	var out []string
+	if e.Score > 0 && e.Votes >= enoughVotes {
+		out = append(out, fmt.Sprintf("%.1f 分", e.Score))
+	}
+	switch {
+	case a.text != "":
+		if !e.AirDate.IsZero() {
+			q := quarterAt(e.AirDate)
+			out = append(out, fmt.Sprintf("%d 年%s", q.year, q.season()))
+		}
+	case current:
+		if e.Doing > 0 {
+			out = append(out, people(e.Doing)+"在看")
+		}
+	case e.Votes > 0:
+		out = append(out, people(e.Votes)+"评过")
+	}
+	return strings.Join(out, "　")
 }
 
 func people(n int) string { return tenThousands(n) + "人" }

@@ -20,6 +20,7 @@ type Settings struct {
 	Accent           string  `json:"accent"`            // AccentDefault or a color as #rrggbb
 	AccentFromCover  bool    `json:"accent_from_cover"` // the cover in view decides, Accent stands in
 	Schedule         bool    `json:"schedule"`
+	Explore          bool    `json:"explore"` // may send what the user looks for
 	ScanOnLaunch     bool    `json:"scan_on_launch"`
 	AutoNext         bool    `json:"auto_next"`
 	NextDelay        int     `json:"next_delay"`

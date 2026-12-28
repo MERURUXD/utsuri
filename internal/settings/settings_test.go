@@ -301,6 +301,7 @@ func TestUpdateWritesAtomicallyAndSkipsNoOp(t *testing.T) {
 		"accent",
 		"accent_from_cover",
 		"schedule",
+		"explore",
 		"scan_on_launch",
 		"auto_next",
 		"next_delay",
