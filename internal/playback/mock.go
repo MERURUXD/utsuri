@@ -120,7 +120,14 @@ func (m *Mock) Emit(ctx context.Context, e Event) error {
 	if m.state.Closed {
 		return domain.E(domain.CodeClosed, "mock", nil)
 	}
-	return m.send(ctx, e)
+	if err := m.send(ctx, e); err != nil {
+		return err
+	}
+	// An injected pause models a change made at the engine itself.
+	if e.Kind == EventPaused && e.Generation == m.gen() {
+		m.state.Paused = e.Flag
+	}
+	return nil
 }
 
 func (m *Mock) gen() Generation {
@@ -159,6 +166,11 @@ func (m *Mock) Seek(ctx context.Context, v time.Duration, _ SeekMode) error {
 		}
 		return m.send(ctx, Event{Kind: EventSeeked, Generation: m.gen(), Position: v})
 	})
+}
+
+func (m *Mock) Paused(ctx context.Context) (v bool, err error) {
+	err = m.do(ctx, func() error { v = m.state.Paused; return nil })
+	return
 }
 
 func (m *Mock) SetPaused(ctx context.Context, v bool) error {

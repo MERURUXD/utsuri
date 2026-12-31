@@ -49,6 +49,7 @@ type session struct {
 	list          []Item
 	subs          map[*subscription]bool
 	dead, paused  bool
+	pauseRevision uint64
 	ownerSet      bool
 	timer         *time.Timer
 	lastPosition  time.Time
@@ -414,8 +415,9 @@ func (s *session) event(e Event) {
 			s.seek()
 		}
 	case EventPaused:
+		s.pauseRevision++
 		if s.loaded() && s.paused != e.Flag {
-			s.setPauseState(e.Flag)
+			s.checkPause()
 		}
 	case EventBuffering:
 		s.Buffering = e.Flag
@@ -468,7 +470,29 @@ func (s *session) flush() {
 	}
 }
 
+// A conflicting report can be an old command's echo or a change made in
+// the engine window. Read behind queued writes, unless newer input wins.
+func (s *session) checkPause() {
+	ctx, revision := s.itemCtx, s.pauseRevision
+	var paused bool
+	s.queue = append(s.queue, job{ctx, func(ctx context.Context) error {
+		var err error
+		paused, err = s.backend.Paused(ctx)
+		return err
+	}, func(err error) {
+		if ctx.Err() != nil || revision != s.pauseRevision {
+			return
+		}
+		if err != nil {
+			s.warn(err)
+		} else if paused != s.paused {
+			s.setPauseState(paused)
+		}
+	}})
+}
+
 func (s *session) setPauseState(v bool) {
+	s.pauseRevision++
 	s.flush()
 	s.load.reset()
 	s.paused = v

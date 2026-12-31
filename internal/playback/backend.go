@@ -89,6 +89,7 @@ type Backend interface {
 	Open(ctx context.Context, req OpenRequest) error
 	Stop(ctx context.Context) error
 	SetPaused(ctx context.Context, paused bool) error
+	Paused(ctx context.Context) (bool, error)
 	Seek(ctx context.Context, to time.Duration, mode SeekMode) error
 	SetVolume(ctx context.Context, percent float64) error
 	SetMuted(ctx context.Context, muted bool) error

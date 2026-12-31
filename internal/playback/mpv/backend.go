@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"utsuri/internal/domain"
 	"utsuri/internal/playback"
@@ -364,6 +365,14 @@ func (b *Backend) Seek(ctx context.Context, v time.Duration, m playback.SeekMode
 
 func (b *Backend) set(ctx context.Context, key, value string) error {
 	return b.with(ctx, func() error { return b.check(b.a.set(b.h, key, value), key) })
+}
+
+func (b *Backend) Paused(ctx context.Context) (bool, error) {
+	var flag int32
+	err := b.with(ctx, func() error {
+		return b.check(b.a.get(b.h, "pause", formatFlag, unsafe.Pointer(&flag)), "pause")
+	})
+	return flag != 0, err
 }
 
 func (b *Backend) SetPaused(ctx context.Context, v bool) error { return b.set(ctx, "pause", yes(v)) }
