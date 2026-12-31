@@ -41,8 +41,9 @@ func (d *desk) wall(list *ui.Signal[*collected], filter *ui.Signal[domain.Series
 	scroll := d.scroll("library")
 	p := &wallPage{desk: d, scroll: scroll, dlg: dlg, cells: map[domain.SeriesID]ui.Element{}, goal: ui.NewSignal[*yearGoal](nil)}
 	p.layout = ui.NewMemoFunc(func() wallLayout {
-		look := wallLookOf(d.room(), d.prefs.Get().PosterWidth)
-		return layWall(list.Get().in(filter.Get(), d.showHidden.Get()), d.captionOf, look, quarterAt(time.Now()), filter.Get())
+		titles := list.Get().in(filter.Get(), d.showHidden.Get())
+		look := wallLookOf(d.room(), d.prefs.Get().PosterWidth, titles)
+		return layWall(titles, d.captionOf, look, quarterAt(time.Now()), filter.Get())
 	}, func(_, _ wallLayout) bool { return false })
 	away := func() bool { v := d.shelf.Get(); return v != nil && len(v.offline()) > 0 }
 	top := func() float32 {
@@ -60,7 +61,34 @@ func (d *desk) wall(list *ui.Signal[*collected], filter *ui.Signal[domain.Series
 		})
 	})
 	ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Top(func() s.Length { return s.Px(top()) })).Children(func() {
-		ui.ScrollView().TrackScroll(scroll).Style(cover).Children(func() {
+		// In a single season the heading has its own row. Keep it above
+		// the viewport so keyboard focus can always scroll fully into view.
+		single := func() bool { return p.layout.Get().oneSeason }
+		const header = 44
+		ui.Show(single, func() {
+			ui.Row().Style(s.Height(header), s.PaddingTop(8), s.MarginLeft(d.left), s.X(d.drift), s.Gap(12)).Children(func() {
+				first := func() wallSection {
+					if sections := p.layout.Get().sections; len(sections) > 0 {
+						return sections[0]
+					}
+					return wallSection{}
+				}
+				ui.Text(func() string {
+					q := first().quarter
+					if !q.known() {
+						return "日期不明"
+					}
+					return seasonHeading(q)
+				}).Role(ui.RoleHeading).Style(h3, s.FontFeatures("tnum"))
+				ui.Text(func() string { return first().summary }).Style(small, s.FontFeatures("tnum"))
+			})
+		})
+		ui.ScrollView().TrackScroll(scroll).Style(cover, s.Top(func() float32 {
+			if single() {
+				return header
+			}
+			return 0
+		})).Children(func() {
 			ui.Box().Label("番剧").Style(s.NoShrink(true), s.MarginLeft(d.left), s.MarginRight(edge), s.X(d.drift), s.Height(func() s.Length { return s.Px(p.layout.Get().height + wallBottom) })).Children(func() {
 				ui.ForStore(func() []wallSection { return p.layout.Get().sections }, func(v wallSection) quarter { return v.quarter }, p.section)
 			})
@@ -69,6 +97,8 @@ func (d *desk) wall(list *ui.Signal[*collected], filter *ui.Signal[domain.Series
 	})
 }
 
+func seasonHeading(q quarter) string { return strconv.Itoa(q.year) + " 年" + q.season() + "季" }
+
 // section is one season. Its name holds to the top until the next one pushes
 // it away.
 func (p *wallPage) section(row *ui.Store[wallSection]) {
@@ -76,7 +106,7 @@ func (p *wallPage) section(row *ui.Store[wallSection]) {
 	label, year, name := "没有首播日期", "日期不明", "其他"
 	if q.known() {
 		name, year = q.season(), strconv.Itoa(q.year)+" 年"
-		label = year[:len(year)-len(" 年")] + " 年" + name + "季"
+		label = seasonHeading(q)
 	}
 	compact := func() bool { return p.layout.Get().compact }
 	color := func() s.Color {
@@ -90,15 +120,17 @@ func (p *wallPage) section(row *ui.Store[wallSection]) {
 		ui.Show(func() bool { return row.Get().top > 0 }, func() {
 			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(1), s.Background(hairline))
 		})
-		ui.Column().Style(s.Position(s.Sticky), s.Top(0), s.Width(func() s.Length { return s.Px(p.layout.Get().gutter - 8) }), s.PaddingTop(func() float32 { return p.layout.Get().above - 4 }), s.Align(s.Start)).Children(func() {
-			ui.DynamicOn(compact, func(tight bool) {
-				large, high, mid, line, gap := float32(34), float32(42), float32(14), float32(20), float32(8)
-				if tight {
-					large, high, mid, line, gap = 24, 30, 12, 17, 3
-				}
-				ui.Text(name).Role(ui.RoleHeading).Style(s.FontSize(large), s.FixedLineHeight(high), s.FontWeight(s.Medium), s.TextColor(color))
-				ui.Text(year).Style(s.FontSize(mid), s.FixedLineHeight(line), s.TextColor(color), s.FontFeatures("tnum"))
-				ui.Text(func() string { return row.Get().summary }).Style(small, s.MarginTop(gap), s.FontFeatures("tnum"))
+		ui.Show(func() bool { return !p.layout.Get().oneSeason }, func() {
+			ui.Column().Style(s.Position(s.Sticky), s.Top(0), s.Width(func() s.Length { return s.Px(p.layout.Get().gutter - 8) }), s.PaddingTop(func() float32 { return p.layout.Get().above - 4 }), s.Align(s.Start)).Children(func() {
+				ui.DynamicOn(compact, func(tight bool) {
+					large, high, mid, line, gap := float32(30), float32(40), float32(14), float32(20), float32(6)
+					if tight {
+						large, high, mid, line, gap = 22, 32, 13, 18, 4
+					}
+					ui.Text(name).Role(ui.RoleHeading).Style(s.FontSize(large), s.FixedLineHeight(high), s.FontWeight(s.Semibold), s.TextColor(color))
+					ui.Text(year).Style(s.FontSize(mid), s.FixedLineHeight(line), s.TextColor(color), s.FontFeatures("tnum"))
+					ui.Text(func() string { return row.Get().summary }).Style(small, s.MarginTop(gap), s.FontFeatures("tnum"))
+				})
 			})
 		})
 		// Covers far from the view are not there. The steps keep a scroll from
@@ -140,27 +172,23 @@ func (p *wallPage) cell(it *ui.Store[wallItem]) {
 	px := func(of func(wallItem) float32) func() s.Length { return func() s.Length { return s.Px(of(it.Get())) } }
 	b.Style(s.Position(s.Absolute), s.Left(px(func(v wallItem) float32 { return v.x })), s.Top(px(func(v wallItem) float32 { return v.y })),
 		s.Width(px(func(v wallItem) float32 { return v.size.w })), s.Height(px(func(v wallItem) float32 { return v.size.h + wallText })),
-		s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Radius(10), settle)
+		s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Radius(tileRadius), settle)
 	b.ContextMenu(func(m *ui.Menu) { d.titleMenu(it.Peek().title, p.dlg)(m) }).Children(func() {
-		ui.Box().Style(s.Height(px(func(v wallItem) float32 { return v.size.h })), s.NoShrink(true), s.Radius(10), s.Shadow(rest), raise, s.GroupHover(s.Shadow(lift), s.Y(-3))).Children(func() {
+		ui.Box().Style(s.Height(px(func(v wallItem) float32 { return v.size.h })), s.NoShrink(true), s.Radius(tileRadius), s.Shadow(rest), raise, s.GroupHover(s.Shadow(lift), s.Y(-3))).Children(func() {
 			p.picture(it, key, missing)
 			ui.Show(func() bool { return say.Get().play != "" && !missing() }, func() { p.play(it, key, say) })
 		})
-		ui.Row().Style(s.MarginTop(9), s.Gap(6), s.NoShrink(true)).Children(func() {
-			ui.Text(func() string { return card().Series.Title }).TooltipTruncated().Style(cut, s.Shrink(1), s.MinWidth(0), s.FontWeight(s.Semibold), s.TextColor(ink), s.FixedLineHeight(18), s.TextAlign(s.Start),
+		ui.Row().Style(s.MarginTop(8), s.Gap(4), s.NoShrink(true)).Children(func() {
+			ui.Text(func() string { return card().Series.Title }).TooltipTruncated().Style(strong, cut, s.Shrink(1), s.MinWidth(0), s.TextAlign(s.Start),
 				s.FontSize(func() float32 {
-					size := float32(14)
-					if !it.Get().current {
-						size--
+					if it.Get().size.w < 112 {
+						return 13
 					}
-					if p.layout.Get().compact {
-						size--
-					}
-					return size
+					return 14
 				}))
 			ui.Show(func() bool { return card().Series.Favorite }, func() { glyph(iconHeartFull, 12).Style(s.TextColor(muted), s.NoShrink(true)) })
 		})
-		ui.Text(func() string { return say.Get().text }).ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: enterTime, Ease: arrive}}).Style(
+		ui.Text(func() string { return say.Get().text }).TooltipTruncated().ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: enterTime, Ease: arrive}}).Style(
 			cut, s.MarginTop(2), s.FontSize(12), s.FixedLineHeight(17), s.TextAlign(s.Start), s.FontFeatures("tnum"),
 			s.TextColor(func() s.Color {
 				switch say.Get().tone {
@@ -198,11 +226,10 @@ func (p *wallPage) picture(it *ui.Store[wallItem], key coverKey, missing func() 
 		// the time.
 		return look{file, float32(math.Ceil(float64(v.size.h)/24) * 24), float32(math.Round(float64(v.size.w)/8) * 8)}
 	}, func(v look) {
-		p.artAt(toneOf(key.series), v.file, v.size, v.size*1.5, v.side).Style(cover, s.Radius(10), carry(key, true))
+		p.artAt(toneOf(key.series), v.file, v.size, v.size*1.5, v.side).Style(cover, s.Radius(tileRadius), carry(key, true))
 	})
-	ui.Box().PassThrough(true).Style(cover, s.Radius(10), s.BorderWidth(1), s.BorderColor(hairline))
 	ui.Show(missing, func() {
-		ui.Box().PassThrough(true).Style(cover, s.Radius(10), s.Background(s.RGBA(12, 12, 12, 0.62)))
+		ui.Box().PassThrough(true).Style(cover, s.Radius(tileRadius), s.Background(s.RGBA(12, 12, 12, 0.55)))
 		ui.Row().Style(s.Position(s.Absolute), s.Left(8), s.Top(8), s.Width(24), s.Height(24), s.Radius(6), center, s.Background(s.RGBA(10, 10, 10, 0.9)), s.TextColor(white)).Children(func() {
 			glyph(iconUnplugged, 14)
 		})
@@ -219,7 +246,7 @@ func (p *wallPage) play(it *ui.Store[wallItem], key coverKey, say *ui.Memo[capti
 		return what + "，" + it.Get().title.Card.Series.Title
 	}).OnClick(func() { p.desk.play(app.PlayRequest{SeriesID: key.series}, key) })
 	b.Style(s.Position(s.Absolute), s.Left(func() s.Length { return s.Px((it.Get().size.w - wide()) / 2) }), s.Top(func() s.Length { return s.Px(it.Get().size.h*0.42 - 20) }),
-		s.Width(func() s.Length { return s.Px(wide()) }), s.Height(40), s.Gap(6), s.Radius(12), s.Background(white), s.TextColor(onWhite), s.FontSize(13), s.FontWeight(s.Semibold), s.Shadow(lift),
+		s.Width(func() s.Length { return s.Px(wide()) }), s.Height(40), s.Gap(6), s.Radius(20), s.Background(white), s.TextColor(onWhite), s.FontSize(13), s.FontWeight(s.Semibold), s.Shadow(lift),
 		s.Opacity(0), s.GroupHover(s.Opacity(1)), s.Hover(s.Background(s.Hex("#E6E6E6"))), ui.Animate(&ui.Transition{Opacity: true, Colors: true, Animation: ui.Animation{Duration: hoverTime}}))
 	b.Children(func() {
 		glyph(iconPlay, 15)

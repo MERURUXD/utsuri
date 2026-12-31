@@ -238,12 +238,41 @@ func TestLibraryYearsLeadAndFollow(t *testing.T) {
 	}
 }
 
+func TestLibraryReclaimsEmptyRails(t *testing.T) {
+	for _, w := range []float32{636, 1016, 1176} {
+		for _, size := range []int{160, usualPoster, 280} {
+			titles := []app.Title{{AirDate: "2026-08-01"}, {AirDate: "2026-07-10"}}
+			for _, known := range []bool{true, false} {
+				if !known {
+					titles = []app.Title{{}, {}}
+				}
+				l := wallLookOf(w, size, titles)
+				if !l.oneSeason || l.strip != 0 || l.gutter != 0 || l.covers != w || l.now != l.then {
+					t.Fatalf("a single group did not use its full width: %+v", l)
+				}
+				if size == usualPoster && l.then.w < 136 {
+					t.Fatalf("default poster too small at width %v: %+v", w, l)
+				}
+			}
+			titles = []app.Title{{AirDate: "2026-08-01"}, {AirDate: "2026-05-01"}}
+			l := wallLookOf(w, size, titles)
+			if l.oneSeason || l.strip != 0 || l.gutter == 0 || l.covers+l.gutter != w {
+				t.Fatalf("two seasons in the same year: %+v", l)
+			}
+			titles = append(titles, app.Title{})
+			if l := wallLookOf(w, size, titles); l.strip == 0 || l.gutter == 0 || l.oneSeason {
+				t.Fatalf("lost the jump to undated titles: %+v", l)
+			}
+		}
+	}
+}
+
 func TestLibraryArrowKeys(t *testing.T) {
-	look := wallLookOf(1174, usualPoster)
+	look := wallLookOf(1174, usualPoster, nil)
 	if look.now.n != 6 || look.then.n != 8 {
 		t.Fatalf("columns: %+v", look)
 	}
-	if small := wallLookOf(770, usualPoster); small.now.n != 5 || small.then.n != 6 || !small.compact {
+	if small := wallLookOf(770, usualPoster, nil); small.now.n != 5 || small.then.n != 6 || !small.compact {
 		t.Fatalf("columns of a small window: %+v", small)
 	}
 	var titles []app.Title

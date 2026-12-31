@@ -14,6 +14,7 @@ import (
 // are larger than the others.
 type wallLook struct {
 	compact       bool
+	oneSeason     bool
 	gutter        float32 // for the name of a season, before its covers
 	strip         float32 // for the years, behind them
 	covers        float32 // what is left
@@ -37,12 +38,25 @@ const (
 	wallOverscan = 700 // covers this far outside of the view are ready
 )
 
-func wallLookOf(room float32, poster int) wallLook {
-	l := wallLook{gutter: 132, strip: 64, gap: 18, row: 18, above: 20, below: 26, least: 96, pitch: 36, button: 32}
-	now, then := float32(148), float32(106.5)
+// The titles are ordered by air date, including the undated group at the
+// end. Only set aside space for navigation that is actually on screen.
+func wallLookOf(room float32, poster int, titles []app.Title) wallLook {
+	l := wallLook{gutter: 128, strip: 64, gap: 16, row: 20, above: 20, below: 28, least: 96, pitch: 36, button: 32}
+	now, then := float32(152), float32(112)
 	if room < compactRoom {
-		l = wallLook{compact: true, gutter: 78, strip: 52, gap: 12, row: 18, above: 14, below: 18, least: 78, pitch: 32, button: 28}
-		now, then = 118.4, 96.67
+		l = wallLook{compact: true, gutter: 80, strip: 52, gap: 12, row: 16, above: 16, below: 20, least: 80, pitch: 32, button: 28}
+		now, then = 120, 100
+	}
+	if n := len(titles); n > 0 {
+		first, last := quarterOf(titles[0].AirDate), quarterOf(titles[n-1].AirDate)
+		if first.year == last.year {
+			l.strip = 0
+		}
+		if first == last {
+			l.oneSeason = true
+			l.gutter, l.above = 0, 8
+			now, then = 152, 152
+		}
 	}
 	l.covers = max(room-l.gutter-l.strip, 120)
 	k := float32(poster) / usualPoster
