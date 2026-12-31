@@ -197,18 +197,19 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 				}
 				d.run(func(ctx context.Context) func() {
 					ctx = app.ForAccount(ctx, k.owner)
-					changed, err := d.calls.pullRating(ctx, k.subID)
-					if err != nil {
+					if _, err := d.calls.pullRating(ctx, k.subID); err != nil {
 						if ctx.Err() == nil {
 							d.Logger.Warn("pull rating", "subject", k.subID, "error", err)
 						}
 						return nil
 					}
-					if !changed {
-						return nil
-					}
+					// An earlier view's pull can commit between our local read
+					// and this pull, so even an unchanged result needs a reread.
 					fresh, err := d.calls.rating(ctx, k.subID)
 					if err != nil {
+						if ctx.Err() == nil {
+							d.Logger.Warn("read rating after pull", "subject", k.subID, "error", err)
+						}
 						return nil
 					}
 					return func() {

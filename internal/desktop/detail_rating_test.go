@@ -13,6 +13,51 @@ import (
 	"utsuri/internal/domain"
 )
 
+func TestDetailRatingRebuildDuringPull(t *testing.T) {
+	r, _ := signedInLibrary(t, "纸船")
+	d := r.desk
+	d.calls.seasons = func([]domain.EpisodeView, domain.Metadata) []app.Season {
+		return []app.Season{{Number: 1, Subjects: []domain.Subject{{ID: 43}}}}
+	}
+	// The first view commits the remote score after its replacement has
+	// read the old value. Only that first pull reports a change.
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	var first sync.Once
+	var started atomic.Bool
+	d.calls.pullRating = func(ctx context.Context, subject int) (bool, error) {
+		var changed bool
+		var err error
+		first.Do(func() {
+			started.Store(true)
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-gate:
+				err = r.app.EditSync(ctx, 42, []int{subject}, 0, func(rec *domain.SyncRecord) {
+					rec.Score = domain.SyncValue{Value: 9, Base: 9, Known: true}
+				})
+				changed = err == nil
+			}
+		})
+		return changed, err
+	}
+	id := d.shelf.Peek().cards[0].Series.ID
+	d.openSeries(id, "")
+	r.until("first pull", started.Load)
+	before := d.details[id]
+	d.reload()
+	r.until("rebuilt rating before commit", func() bool {
+		return d.details[id] != before && r.HasExactText("还没打分")
+	})
+	release()
+	drainDownloads(r)
+	if !r.HasExactText("我的评分 9，神作") || !r.Checked("打 9 分，神作") {
+		t.Fatalf("rebuilt detail missed the stored rating: %v", r.Texts())
+	}
+}
+
 func ratingRig(t *testing.T) *rig {
 	t.Helper()
 	r := newRig(t, "纸船")
