@@ -38,16 +38,20 @@ type entry struct {
 
 // Map places the episodes of one series among its subjects.
 type Map struct {
-	entries []entry
-	counts  map[int]float64 // episodes of the subjects of a season
-	sure    map[int]bool    // and whether that is all of them
-	onward  map[int]bool    // seasons whose files number on from the first
+	targets        map[domain.EpisodeID]syncEntry
+	byID           map[target]int // entry index, -1 for a repeated ID
+	locals, wholes map[slot][]int
+	entries        []entry
+	counts         map[int]float64 // episodes of the subjects of a season
+	sure           map[int]bool    // and whether that is all of them
+	onward         map[int]bool    // seasons whose files number on from the first
 }
 
 type part struct {
-	season   int
-	subject  domain.Subject
-	episodes []domain.SubjectEpisode
+	season    int
+	subject   domain.Subject
+	episodes  []domain.SubjectEpisode
+	unordered bool
 }
 
 func (p part) number(e domain.SubjectEpisode) float64 {
@@ -56,14 +60,19 @@ func (p part) number(e domain.SubjectEpisode) float64 {
 
 // count is sure only when the subject and its list agree.
 func (p part) count() (n float64, sure bool) {
-	rows := 0
+	seen := map[float64]bool{}
+	first, last := math.Inf(1), 0.0
 	for _, e := range p.episodes {
 		if v := p.number(e); v > 0 && v == math.Trunc(v) {
-			rows++
+			if seen[v] {
+				return float64(p.subject.Episodes), false
+			}
+			seen[v] = true
+			first, last = min(first, v), max(last, v)
 		}
 	}
-	n = float64(cmp.Or(p.subject.Episodes, rows))
-	return n, n > 0 && (rows == 0 || float64(rows) == n)
+	n = float64(cmp.Or(p.subject.Episodes, len(seen)))
+	return n, n > 0 && (len(p.episodes) == 0 || float64(len(seen)) == n && last-first+1 == n)
 }
 
 func (p part) first() float64 {
@@ -86,12 +95,31 @@ func (p part) firstSort() float64 {
 	return first
 }
 
-// order is 0 when the parts of one season cannot be told in order.
-func order(a, b part) int {
-	if d := cmp.Compare(a.subject.AirDate, b.subject.AirDate); d != 0 && a.subject.AirDate != "" && b.subject.AirDate != "" {
-		return d
+// Use one ordering for the whole season. Comparing dates for some pairs
+// and sort numbers for others can give a cycle.
+func orderParts(list []part) {
+	if len(list) < 2 {
+		return
 	}
-	return cmp.Compare(a.firstSort(), b.firstSort())
+	dates, sorts := map[string]bool{}, map[float64]bool{}
+	for _, p := range list {
+		if date := p.subject.AirDate; date != "" {
+			dates[date] = true
+		}
+		if n := p.firstSort(); !math.IsInf(n, 1) {
+			sorts[n] = true
+		}
+	}
+	switch len(list) {
+	case len(dates):
+		slices.SortFunc(list, func(a, b part) int { return cmp.Compare(a.subject.AirDate, b.subject.AirDate) })
+	case len(sorts):
+		slices.SortFunc(list, func(a, b part) int { return cmp.Compare(a.firstSort(), b.firstSort()) })
+	default:
+		for i := range list {
+			list[i].unordered = true
+		}
+	}
 }
 
 func parts(m domain.Metadata, eps []domain.EpisodeView) []part {
@@ -101,54 +129,58 @@ func parts(m domain.Metadata, eps []domain.EpisodeView) []part {
 			return
 		}
 		eps = slices.DeleteFunc(slices.Clone(eps), func(e domain.SubjectEpisode) bool { return e.Kind != domain.EpisodeRegular })
-		out = append(out, part{max(1, season), sub, eps})
+		out = append(out, part{season: max(1, season), subject: sub, episodes: eps})
 	}
 	add(Season(m, eps), m.Subject, m.Episodes)
 	for _, l := range m.More {
-		add(l.Season, l.Subject, l.Episodes)
+		if l.Season > 0 && l.Subject.ID > 0 {
+			add(l.Season, l.Subject, l.Episodes)
+		}
 	}
-	slices.SortStableFunc(out, func(a, b part) int {
-		return cmp.Or(cmp.Compare(a.season, b.season), order(a, b))
-	})
+	slices.SortStableFunc(out, func(a, b part) int { return cmp.Compare(a.season, b.season) })
+	for i := 0; i < len(out); {
+		j := i + 1
+		for j < len(out) && out[i].season == out[j].season {
+			j++
+		}
+		orderParts(out[i:j])
+		i = j
+	}
 	return out
 }
 
 func New(m domain.Metadata, eps []domain.EpisodeView) Map {
 	out := Map{counts: map[int]float64{}, sure: map[int]bool{}, onward: map[int]bool{}}
 	list := parts(m, eps)
-	unordered := map[int]bool{}
-	for i, p := range list {
-		n, sure := p.count()
-		if i > 0 && list[i-1].season == p.season {
-			unordered[p.season] = unordered[p.season] || order(list[i-1], p) == 0
-			sure = sure && out.sure[p.season]
-		}
-		out.counts[p.season] += n
-		out.sure[p.season] = sure
-	}
-	offset, inOrder := 0.0, true // before this part, within its season
+	offset, inOrder := 0.0, true
 	for i, p := range list {
 		if i == 0 || list[i-1].season != p.season {
-			offset, inOrder = 0, !unordered[p.season]
+			offset, inOrder = 0, !p.unordered
+			out.sure[p.season] = true
 		}
-		out.add(p, offset, inOrder)
-		n, sure := p.count()
+		n, sure, consistent := out.add(p, offset, inOrder)
 		offset += n
 		inOrder = inOrder && sure
+		out.counts[p.season] = offset
+		out.sure[p.season] = out.sure[p.season] && sure && consistent
 	}
+	out.index()
 	out.settle(eps)
+	out.targets = out.syncTargets(m, eps)
 	return out
 }
 
 // add numbers the episodes of p, which follow offset others of the season if
-// that is known.
-func (m *Map) add(p part, offset float64, known bool) {
+// that is known. A reliable part count need not give a reliable whole
+// series count when the subject's own numbering reveals a gap.
+func (m *Map) add(p part, offset float64, known bool) (n float64, sure, consistent bool) {
+	n, sure = p.count()
 	base, complete := m.before(p.season)
-	n, sure := p.count()
+	consistent = true
 	first := p.first()
 	for _, e := range p.episodes {
 		v := p.number(e)
-		if v <= 0 {
+		if v <= 0 || math.IsInf(v, 0) || math.IsNaN(v) {
 			continue
 		}
 		var season, whole float64
@@ -164,8 +196,10 @@ func (m *Map) add(p part, offset float64, known bool) {
 				season = v
 			case known && sure && p.subject.Episodes > 0:
 				season, whole = offset+v-first+1, cmp.Or(whole, v)
+			case known && offset == 0 && e.Number > 0 && v <= n:
+				season = v // a partial list can start inside this season
 			default:
-				season, whole = v, cmp.Or(whole, v)
+				season, whole = 0, cmp.Or(whole, v)
 			}
 		}
 		// Sort may also start over with each season and only span its parts.
@@ -175,8 +209,14 @@ func (m *Map) add(p part, offset float64, known bool) {
 				whole = base + season
 			}
 		}
+		// An explicit gap may stand for an unlinked part. Do not count
+		// past it to guess the start of a later season.
+		if season == 0 || complete && whole > 0 && whole != base+season {
+			consistent = false
+		}
 		m.entries = append(m.entries, entry{Place{Season: p.season, Subject: p.subject.ID, Episode: e, Number: v, Whole: whole, count: n}, season})
 	}
+	return n, sure, consistent
 }
 
 // before counts the episodes of all seasons before n.
@@ -206,15 +246,15 @@ func (m Map) end() (int, float64) {
 func (m Map) settle(eps []domain.EpisodeView) {
 	beyond, against := map[int]bool{}, map[int]bool{}
 	for _, v := range regular(eps) {
-		n, _ := numbers(v.Episode)
+		n, absolute := numbers(v.Episode)
 		if n <= 0 {
 			continue
 		}
 		s := SeasonOf(v)
 		local, whole := m.local(s, n), m.whole(s, n)
-		if len(whole) == 0 && len(local) > 0 {
+		if absolute > 0 && absolute != n || len(whole) == 0 && len(local) > 0 {
 			against[s] = true
-		} else if len(whole) > 0 && len(local) == 0 && n > m.counts[max(1, s)] {
+		} else if len(whole) == 1 && len(local) == 0 && m.sure[max(1, s)] && n > m.counts[max(1, s)] {
 			beyond[s] = true
 		}
 	}
@@ -223,32 +263,50 @@ func (m Map) settle(eps []domain.EpisodeView) {
 	}
 }
 
-func (m Map) where(fits func(entry) bool) []int {
-	var out []int
+type slot struct {
+	season int
+	number float64
+}
+
+// All local episodes are checked against both readings, including when
+// collecting competing claims. Index the lists once per snapshot.
+func (m *Map) index() {
+	m.locals, m.wholes = map[slot][]int{}, map[slot][]int{}
+	m.byID = make(map[target]int, len(m.entries))
 	for i, e := range m.entries {
-		if fits(e) {
-			out = append(out, i)
+		k := target{e.place.Subject, e.place.Episode.ID}
+		if _, seen := m.byID[k]; seen {
+			m.byID[k] = -1
+		} else {
+			m.byID[k] = i
+		}
+		if e.season > 0 {
+			k := slot{e.place.Season, e.season}
+			m.locals[k] = append(m.locals[k], i)
+		}
+		if e.place.Whole > 0 {
+			for _, season := range []int{0, e.place.Season} {
+				k := slot{season, e.place.Whole}
+				m.wholes[k] = append(m.wholes[k], i)
+			}
 		}
 	}
-	return out
 }
 
 func (m Map) local(season int, n float64) []int {
-	return m.where(func(e entry) bool { return n > 0 && e.place.Season == max(1, season) && e.season == n })
+	return m.locals[slot{max(1, season), n}]
 }
 
 // An unknown season may be any.
 func (m Map) whole(season int, n float64) []int {
-	return m.where(func(e entry) bool {
-		return n > 0 && (season <= 0 || e.place.Season == season) && e.place.Whole == n
-	})
+	return m.wholes[slot{max(0, season), n}]
 }
 
 func (m Map) find(season int, number, absolute float64) (index int, continued, doubt, ok bool) {
 	local, whole := m.local(season, number), m.whole(season, number)
 	hits := local
 	switch {
-	case m.onward[season], len(local) == 0 && number > m.counts[max(1, season)]:
+	case m.onward[season] && absolute == 0, len(local) == 0 && number > m.counts[max(1, season)]:
 		hits, continued = whole, !slices.Equal(local, whole)
 	case len(whole) > 0 && !slices.Equal(local, whole):
 		doubt = true
@@ -258,20 +316,22 @@ func (m Map) find(season int, number, absolute float64) (index int, continued, d
 		if _, known := m.counts[season]; !known {
 			scope = 0 // one subject may run through several local seasons
 		}
-		if other := m.whole(scope, absolute); len(hits) == 0 {
+		other := m.whole(scope, absolute)
+		switch {
+		case number == 0 || season > 0 && scope == 0:
 			hits, continued = other, true
-		} else if len(hits) == 1 && len(other) == 1 {
-			if hits[0] != other[0] {
-				return 0, false, false, false
-			}
-			doubt = false
+		case len(other) == 1 && slices.Contains(local, other[0]):
+			hits, continued, doubt = other, false, false
+		case len(other) == 1 && slices.Contains(whole, other[0]):
+			hits, continued, doubt = other, true, false
+		case len(other) > 0:
+			return 0, false, false, false
+		default:
+			doubt = true
 		}
 	}
 	if len(hits) != 1 {
 		return 0, false, false, false
-	}
-	if w := m.entries[hits[0]].place.Whole; absolute > 0 && w > 0 && w != absolute {
-		doubt = true
 	}
 	return hits[0], continued, doubt, true
 }
@@ -323,7 +383,9 @@ func (m Map) Episodes(eps []domain.EpisodeView) map[domain.EpisodeID]Place {
 			continue
 		}
 		if prior, taken := used[claim{i, continued}]; taken {
-			delete(out, prior)
+			if prior != v.Episode.ID {
+				delete(out, prior)
+			}
 			continue
 		}
 		used[claim{i, continued}] = v.Episode.ID
@@ -356,10 +418,8 @@ func Ordered(m domain.Metadata, eps []domain.EpisodeView) []domain.SeasonSubject
 
 // SeasonNumber is zero if the order of the parts is unknown.
 func (m Map) SeasonNumber(subject, episode int) float64 {
-	for _, e := range m.entries {
-		if e.place.Subject == subject && e.place.Episode.ID == episode {
-			return e.season
-		}
+	if i, ok := m.byID[target{subject, episode}]; ok && i >= 0 {
+		return m.entries[i].season
 	}
 	return 0
 }
