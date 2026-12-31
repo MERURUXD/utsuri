@@ -25,6 +25,7 @@ type wallPage struct {
 	*desk
 	layout *ui.Memo[wallLayout]
 	view   ui.Reader[ui.Size]
+	want   *ui.Signal[domain.SeriesID] // destination of a jump beyond the mounted rows
 	scroll *ui.ScrollState
 	dlg    *editDialog
 	cells  map[domain.SeriesID]ui.Element
@@ -40,7 +41,10 @@ type yearGoal struct {
 
 func (d *desk) wall(list *ui.Signal[*collected], filter *ui.Signal[domain.SeriesFilter], dlg *editDialog) {
 	scroll := d.scroll("library")
-	p := &wallPage{desk: d, scroll: scroll, dlg: dlg, cells: map[domain.SeriesID]ui.Element{}, goal: ui.NewSignal[*yearGoal](nil)}
+	p := &wallPage{
+		desk: d, scroll: scroll, dlg: dlg, cells: map[domain.SeriesID]ui.Element{},
+		goal: ui.NewSignal[*yearGoal](nil), want: ui.NewSignal(domain.SeriesID(0)),
+	}
 	p.layout = ui.NewMemoFunc(func() wallLayout {
 		titles := list.Get().in(filter.Get(), d.showHidden.Get())
 		look := wallLookOf(d.room(), d.prefs.Get().PosterWidth, titles)
@@ -144,10 +148,10 @@ func (p *wallPage) section(row *ui.Store[wallSection]) {
 			return [2]int{int(math.Floor(float64(y-wallOverscan) / step)), int(math.Ceil(float64(y+p.c.Size().Get().Height+wallOverscan) / step))}
 		})
 		ui.ForStore(func() []wallItem {
-			at := seen.Get()
+			at, want := seen.Get(), p.want.Get()
 			lo, hi := float32(at[0]*200), float32(at[1]*200)
 			return slices.DeleteFunc(slices.Clone(row.Get().items), func(v wallItem) bool {
-				if v.y+v.size.h+wallText >= lo && v.y <= hi {
+				if v.id == want || v.y+v.size.h+wallText >= lo && v.y <= hi {
 					return false
 				}
 				b, ok := p.cells[v.id]
@@ -253,9 +257,9 @@ func (p *wallPage) picture(it *ui.Store[wallItem], key coverKey, missing func() 
 func (p *wallPage) play(it *ui.Store[wallItem], key coverKey, say *ui.Memo[caption], over func() bool) {
 	// A direct click on the cover opens its details. The play target
 	// only takes a click once it can be seen.
-	alpha := ui.AnimateTo(func() float32 { return float32(number01(over())) }, ui.Animation{Duration: hoverTime})
+	opacity, hidden := revealAction(over)
 	wide := func() float32 { return min(100, it.Get().size.w-14) }
-	b := ui.ButtonBase().TabStop(false).IgnoreInput(func() bool { return !over() || alpha.Get() < .5 }).Label(func() string {
+	b := ui.ButtonBase().TabStop(false).IgnoreInput(hidden).Label(func() string {
 		what := say.Get().play
 		if what != "重看" {
 			what = "播放" + what
@@ -264,30 +268,56 @@ func (p *wallPage) play(it *ui.Store[wallItem], key coverKey, say *ui.Memo[capti
 	}).OnClick(func() { p.desk.play(app.PlayRequest{SeriesID: key.series}, key) })
 	b.Style(s.Position(s.Absolute), s.Left(func() s.Length { return s.Px((it.Get().size.w - wide()) / 2) }), s.Top(func() s.Length { return s.Px(it.Get().size.h*0.42 - 20) }),
 		s.Width(func() s.Length { return s.Px(wide()) }), s.Height(40), s.Gap(6), s.Radius(20), s.Background(white), s.TextColor(onWhite), s.FontSize(13), s.FontWeight(s.Semibold), s.Shadow(lift),
-		s.Opacity(alpha.Get), fadeColors, s.Hover(s.Background(s.Hex("#E6E6E6"))))
+		opacity, fadeColors, s.Hover(s.Background(s.Hex("#E6E6E6"))))
 	b.Children(func() {
 		glyph(iconPlay, 15)
 		ui.Text(func() string { return say.Get().play }).Style(cut)
 	})
 }
 
-// move takes the focus to the cover beside or above.
+// move takes keyboard focus through the entire wall, even when a mouse
+// scroll has carried the current selection out of the mounted rows.
 func (p *wallPage) move(id domain.SeriesID, e ui.KeyEvent) bool {
-	dx, dy := 0, 0
-	switch e.Key {
-	case ui.KeyLeft:
-		dx = -1
-	case ui.KeyRight:
-		dx = 1
-	case ui.KeyUp:
-		dy = -1
-	case ui.KeyDown:
-		dy = 1
+	current := p.cells[id]
+	layout := p.layout.Peek()
+	if len(layout.sections) == 0 {
+		return false
+	}
+	var to domain.SeriesID
+	switch {
+	case e.Key == ui.KeyHome || e.Mods == ui.Cmd && e.Key == ui.KeyUp:
+		to = layout.sections[0].items[0].id
+	case e.Key == ui.KeyEnd || e.Mods == ui.Cmd && e.Key == ui.KeyDown:
+		last := layout.sections[len(layout.sections)-1].items
+		to = last[len(last)-1].id
+	case e.Key == ui.KeyLeft:
+		to = layout.beside(id, -1, 0)
+	case e.Key == ui.KeyRight:
+		to = layout.beside(id, 1, 0)
+	case e.Key == ui.KeyUp:
+		to = layout.beside(id, 0, -1)
+	case e.Key == ui.KeyDown:
+		to = layout.beside(id, 0, 1)
 	default:
 		return false
 	}
-	if next, ok := p.cells[p.layout.Peek().beside(id, dx, dy)]; ok {
+	if to == 0 || to == id {
+		current.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+	} else if next, ok := p.cells[to]; ok {
 		next.Focus()
+	} else {
+		// Mount just the destination, then let its focus reveal it. Never
+		// take focus back from a control the user has moved to meanwhile.
+		p.want.Set(to)
+		p.c.Post(func() {
+			if p.want.Peek() != to {
+				return
+			}
+			if next, ok := p.cells[to]; ok && current.Focused() {
+				next.Focus()
+			}
+			p.want.Set(0)
+		})
 	}
 	return true
 }

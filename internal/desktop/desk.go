@@ -463,22 +463,44 @@ func (d *desk) scroll(name string) *ui.ScrollState {
 // beyond the sidebar counts as visible. Scrolling alone never moves focus.
 func keepCardVisible(card ui.Element, scroll *ui.ScrollState, axis ui.Orientation, measure func() (start, length, room float32)) {
 	type span struct{ start, length, room float32 }
-	ui.Watch(func() span {
-		if !card.FocusVisible() {
-			return span{}
-		}
+	bounds := func() span {
 		start, length, room := measure()
 		return span{start, length, room}
-	}, func(v, _ span) {
+	}
+	offset := scroll.X
+	if axis == ui.Vertical {
+		offset = scroll.Y
+	}
+	reveal := func(v span) {
 		if v.room <= 0 || v.start < 0 {
 			return
 		}
-		reveal := func(at float32) float32 { return min(v.start, max(at, v.start+v.length-v.room)) }
+		to := min(v.start, max(offset(), v.start+v.length-v.room))
 		if axis == ui.Horizontal {
-			scroll.ScrollTo(reveal(scroll.X()), 0)
+			scroll.ScrollTo(to, 0)
 		} else {
-			scroll.ScrollTo(0, reveal(scroll.Y()))
+			scroll.ScrollTo(0, to)
 		}
+	}
+	ui.Watch(func() span {
+		if card.FocusVisible() {
+			return bounds()
+		}
+		return span{}
+	}, func(v, _ span) { reveal(v) })
+	// A trackpad scroll can leave a focused card out of sight. Let the
+	// first press show it, and the next one actually open or play it.
+	card.OnKey(func(e ui.KeyEvent) bool {
+		if e.Key != ui.KeyEnter && e.Key != ui.KeySpace {
+			return false
+		}
+		v := ui.Untrack(bounds)
+		mid := v.start + v.length/2 - offset()
+		if mid >= 0 && mid <= v.room {
+			return false
+		}
+		reveal(v)
+		return true
 	})
 }
 

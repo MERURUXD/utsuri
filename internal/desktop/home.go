@@ -307,6 +307,18 @@ func (d *desk) leadRow(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *ui.
 		ui.Row().TrackScroll(rs).ScrollbarAxes(false, false).Style(
 			s.Overflow(s.ScrollX), s.Align(s.Start), s.Width(s.Fill), s.NoShrink(true), s.PaddingTop(above), s.PaddingBottom(12), s.PaddingRight(edge), s.PaddingLeft(d.edge), place,
 		).Children(func() {
+			follow := func(card ui.Element, index func() int) {
+				keepCardVisible(card, rs, ui.Horizontal, func() (float32, float32, float32) {
+					return float32(index()) * (w + gap), w, d.room()
+				})
+				keepCardVisible(card, d.scroll("home"), ui.Vertical, func() (float32, float32, float32) {
+					top := sizes.Get().row
+					if len(leads.Get()) == 0 {
+						top = pageTop
+					}
+					return top + above, h + 48, d.c.Size().Get().Height
+				})
+			}
 			// One chosen while it stands half outside comes in whole.
 			ui.Watch(func() int { return max(0, indexOf(leads.Get(), chosen.Get().key)) }, func(at, _ int) {
 				x := float32(at) * (w + gap)
@@ -317,13 +329,12 @@ func (d *desk) leadRow(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *ui.
 			ui.Row().Style(s.Gap(gap), s.Align(s.Start), s.NoShrink(true)).Children(func() {
 				ui.Row().Role(ui.RoleRadioGroup).Label(label).FocusGroup(ui.Horizontal).Style(s.Gap(gap), s.Align(s.Start), s.NoShrink(true)).Children(func() {
 					ui.For(leads, func(v lead) leadKey { return v.key }, func(v lead) {
-						card := d.leadCard(v, chosen, w, h)
-						keepCardVisible(card, rs, ui.Horizontal, func() (float32, float32, float32) {
-							return float32(indexOf(leads.Get(), v.key)) * (w + gap), w, d.room()
-						})
+						follow(d.leadCard(v, chosen, w, h), func() int { return indexOf(leads.Get(), v.key) })
 					})
 				})
-				ui.Show(func() bool { return len(d.shelf.Get().pending) > 0 }, func() { d.pendingCard(w, h) })
+				ui.Show(func() bool { return len(d.shelf.Get().pending) > 0 }, func() {
+					follow(d.pendingCard(w, h), func() int { return len(leads.Get()) })
+				})
 				ui.Show(func() bool { return len(leads.Get()) > 0 }, func() {
 					at := ui.AnimateTo(func() float32 { return float32(max(0, indexOf(leads.Get(), chosen.Get().key))) * (w + gap) }, slide)
 					ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Left(-5), s.Top(-5), s.Width(w+10), s.Height(h+10), s.X(at.Get)).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -434,9 +445,9 @@ func (d *desk) leadPicture(v lead, w, h float32) {
 	})
 }
 
-func (d *desk) pendingCard(w, h float32) {
+func (d *desk) pendingCard(w, h float32) ui.Element {
 	text := func() string { return plural(len(d.shelf.Get().pending), "个文件待确认") }
-	ui.ButtonBase().Label(text).OnClick(func() { d.open(route{page: pagePending}) }).Style(
+	return ui.ButtonBase().Label(text).OnClick(func() { d.open(route{page: pagePending}) }).Style(
 		s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.SpaceBetween), s.Width(w), s.Height(h), s.Radius(12), s.Padding(14), s.NoShrink(true),
 		s.Background(raised), raise, settle, s.Hover(s.Shadow(lift), s.Y(-3)),
 	).Children(func() {

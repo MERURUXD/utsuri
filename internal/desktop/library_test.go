@@ -501,23 +501,81 @@ func TestLibraryKeepsKeyboardSelectionOnReflow(t *testing.T) {
 }
 
 func TestLibraryPlayRequiresVisibleButton(t *testing.T) {
-	r := newRig(t, "初夏列车", "蓝色星群")
-	r.see("新添加")
-	r.press("追番")
-	r.see("初夏列车")
-	r.MoveTo(ui.Point{X: 1, Y: 1})
-	r.rest()
-	cover := r.at("初夏列车，未看")
-	play := ui.Point{X: cover.Center().X, Y: cover.Y + (cover.H-wallText)*.42}
-	r.ClickAt(play)
-	r.rest()
-	if r.desk.player.Peek() != nil || r.desk.at.Peek().page != pageSeries {
-		t.Fatal("a hidden play button took a click on the poster")
+	for _, reduced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reduced=%t", reduced), func(t *testing.T) {
+			r := newRig(t, "初夏列车", "蓝色星群")
+			r.SetPreferences(ui.Preferences{ReduceMotion: reduced})
+			r.see("新添加")
+			r.press("追番")
+			r.see("初夏列车")
+			r.MoveTo(ui.Point{X: 1, Y: 1})
+			r.rest()
+			cover := r.at("初夏列车，未看")
+			play := ui.Point{X: cover.Center().X, Y: cover.Y + (cover.H-wallText)*.42}
+			r.ClickAt(play)
+			r.rest()
+			if r.desk.player.Peek() != nil || r.desk.at.Peek().page != pageSeries {
+				t.Fatal("a hidden play button took a click on the poster")
+			}
+			r.press("返回")
+			r.see("初夏列车")
+			r.MoveTo(play)
+			r.rest()
+			r.ClickAt(play)
+			r.until("play from the cover", func() bool { return r.desk.player.Peek() != nil })
+
+		})
 	}
-	r.press("返回")
-	r.see("初夏列车")
-	r.MoveTo(play)
+}
+
+func TestLibraryFocusBeyondMountedRows(t *testing.T) {
+	var names []string
+	for i := range 44 {
+		names = append(names, fmt.Sprintf("月球列车%02d", i))
+	}
+	r := newRig(t, names...)
+	r.see("新添加")
+	r.Resize(900, 600)
+	r.press("追番")
+	r.see(names[0])
 	r.rest()
-	r.ClickAt(play)
-	r.until("play from the cover", func() bool { return r.desk.player.Peek() != nil })
+	first := names[0] + "，未看"
+	if err := r.Focus(first); err != nil {
+		t.Fatal(err)
+	}
+	visible := func(name string) {
+		t.Helper()
+		r.rest()
+		r.Frame()
+		r.rest()
+		a, ok := r.AccessNamed(name)
+		if !ok || !a.Focused || a.Offscreen || a.Bounds.H+1 < a.UnclippedBounds.H {
+			t.Fatalf("expected %q to be visible and focused, got %v of %v, focused %v", name, a.Bounds, a.UnclippedBounds, a.Focused)
+		}
+	}
+	r.Key(0, ui.KeyEnd)
+	visible(names[43] + "，未看")
+	r.Key(0, ui.KeyLeft)
+	visible(names[42] + "，未看")
+	r.Key(0, ui.KeyHome)
+	visible(first)
+	// Scrolling independently can move keyboard focus outside overscan.
+	bottom := func() {
+		s := r.desk.scroll("library")
+		s.ScrollTo(0, s.MaxY())
+		r.rest()
+		r.Frame()
+		if a, ok := r.AccessNamed(first); !ok || !a.Focused || a.Bounds.H > 0 {
+			t.Fatal("expected the selected title to be off screen")
+		}
+	}
+	bottom()
+	r.Key(0, ui.KeyEnter)
+	visible(first)
+	if r.desk.at.Peek().page != pageLibrary {
+		t.Fatal("Enter opened an unseen title")
+	}
+	bottom()
+	r.Key(0, ui.KeyRight)
+	visible(names[1] + "，未看")
 }

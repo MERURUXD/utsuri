@@ -767,3 +767,45 @@ func TestHomePictureStaysOnTheSeriesPage(t *testing.T) {
 		t.Error("the home page comes back without its picture")
 	}
 }
+
+func TestHomeFocusSurvivesHeightAndWidthChanges(t *testing.T) {
+	r, _ := twoStarted(t)
+	r.rest()
+	for _, card := range []string{r.chosen(), "2 个文件待确认"} {
+		r.Resize(1440, 900)
+		r.rest()
+		if err := r.Focus(card); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range []float32{1440, 900, 1280} {
+			r.Resize(w, 600)
+			r.rest()
+			a, ok := r.AccessNamed(card)
+			if !ok || !a.Focused || a.Bounds.H+1 < a.UnclippedBounds.H || a.Bounds.W+1 < a.UnclippedBounds.W || a.Bounds.X < sideWidth {
+				t.Errorf("at width %v focused %q got %v of %v", w, card, a.Bounds, a.UnclippedBounds)
+			}
+		}
+	}
+}
+
+func TestHomeRevealsScrolledAwayChoice(t *testing.T) {
+	r := newRig(t, "海雾与口琴", "铁皮花园", "初夏列车", "浮岛来信", "蓝色星群", "白昼与海", "风之声", "夜航笔记")
+	r.Resize(900, 600)
+	r.see("新添加")
+	r.rest()
+	name := r.chosen()
+	if err := r.Focus(name); err != nil {
+		t.Fatal(err)
+	}
+	s := r.desk.scroll("home/leads")
+	s.ScrollTo(s.MaxX(), 0)
+	r.rest()
+	if !r.Focused(name) || r.at(name).W > 0 {
+		t.Fatal("scroll did not move the focus off screen")
+	}
+	r.Key(0, ui.KeyEnter)
+	r.rest()
+	if r.desk.player.Peek() != nil || r.at(name).X < sideWidth || r.at(name).W == 0 {
+		t.Fatal("Enter should reveal the focused card before playing it")
+	}
+}
