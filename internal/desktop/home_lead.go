@@ -47,6 +47,7 @@ type lead struct {
 	away     bool    // its file cannot be reached
 	progress float64 // from 0 to 1
 
+	canResume bool
 	name, sub string // the episode and its title, large
 	note      string // below its picture in the row
 }
@@ -65,13 +66,13 @@ func (v lead) plays() bool { return v.kind <= leadAdded && !v.away }
 
 // The preference changes where playback starts. The card still represents
 // the same viewing, with its saved progress, episode and file.
-func (v lead) resumes(enabled bool) bool { return v.kind == leadStarted && enabled }
+func (v lead) resumes(enabled bool) bool { return v.canResume && enabled }
 
 func (v lead) playLabel(resume bool) string {
 	switch {
 	case v.resumes(resume):
 		return "继续播放"
-	case v.kind == leadStarted:
+	case v.canResume:
 		return "从头播放"
 	case v.kind == leadNext || v.kind == leadNew:
 		return "播放下一集"
@@ -221,7 +222,7 @@ func (d *desk) leads() []lead {
 	now := time.Now()
 	var out []lead
 	for _, it := range v.next {
-		out = append(out, leadOf(now, it))
+		out = append(out, d.leadOf(now, it))
 	}
 	if len(out) > 0 {
 		return out
@@ -287,7 +288,7 @@ func (d *desk) leads() []lead {
 	return out
 }
 
-func leadOf(now time.Time, it domain.ContinueItem) lead {
+func (d *desk) leadOf(now time.Time, it domain.ContinueItem) lead {
 	v := lead{asset: it.Asset.Asset.ID, path: it.Asset.Path, away: it.Away(), title: it.Asset.Asset.OriginalName, name: "待确认"}
 	if it.Series != nil {
 		v.key.series, v.title, v.cover = it.Series.ID, it.Series.Title, it.Series.CoverPath
@@ -297,6 +298,9 @@ func leadOf(now time.Time, it domain.ContinueItem) lead {
 	if it.Episode != nil {
 		v.episode, v.name, v.sub = it.Episode.ID, episodeName(*it.Episode), it.Episode.Title
 	}
+	// A next-up episode is unwatched, but its file can have a checkpoint
+	// older than the last completed episode. Keep the catalog's grouping.
+	v.canResume = it.Resume > 0 || d.App.ResumePosition(it.Asset.Progress, domain.EpisodeWatch{}) > 0
 	total := duration(it.Asset)
 	switch {
 	case it.Resume > 0:
