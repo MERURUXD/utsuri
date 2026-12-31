@@ -2,13 +2,17 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"utsuri/internal/app"
 	"utsuri/internal/domain"
+	"utsuri/internal/playback"
 )
 
 func invoke(t *testing.T, db string, want int, args ...string) string {
@@ -28,6 +32,71 @@ func readJSON[T any](t *testing.T, db string, args ...string) T {
 	}
 	return v
 }
+
+// End the test file as soon as playback starts, recording the actual
+// engine settings at that instant rather than the requested values.
+type firstFrame struct {
+	*playback.Mock
+	state playback.MockState
+}
+
+func (m *firstFrame) SetPaused(ctx context.Context, paused bool) error {
+	if paused {
+		return m.Mock.SetPaused(ctx, true)
+	}
+	m.state = m.State()
+	return m.Emit(ctx, playback.Event{
+		Kind: playback.EventEnded, Generation: m.state.Opens[0].Generation, Outcome: playback.OutcomeEOF,
+	})
+}
+
+func TestMuteBeforeFirstFrame(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	db, err := openDB(ctx, filepath.Join(dir, "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m := &firstFrame{Mock: playback.NewMock()}
+	c := cli{app: app.New(app.Deps{
+		Catalog: db, Store: db, Engine: func() (playback.Backend, error) { return m, nil },
+	})}
+	if !c.parse([]string{"play", "--mute", "--volume=15", "--speed=1.5", filepath.Join(dir, "sample.mkv")}, func(string) string { return "" }) {
+		t.Fatal("missing play request")
+	}
+	if err := c.play(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := m.state; !s.Paused || !s.Muted || s.Volume != 15 || s.Speed != 1.5 {
+		t.Fatalf("first frame: %+v", s)
+	}
+}
+
+func TestInitialPlaybackFlags(t *testing.T) {
+	env := func(string) string { return "" }
+	for _, args := range [][]string{
+		{"play", "--mute", "--volume=0", "--speed=1.5", "--upscale=light", "file"},
+		{"continue", "--mute", "--volume=0", "--speed=1.5", "--upscale=light"},
+	} {
+		var c cli
+		if !c.parse(args, env) {
+			t.Fatal(args)
+		}
+		if s := c.req.Initial; s == nil || !s.Muted || s.Volume != 0 || s.Speed != 1.5 || s.Upscale != playback.UpscaleLight {
+			t.Fatalf("%s initial settings = %+v", args[0], s)
+		}
+	}
+	var c cli
+	if !c.parse([]string{"play", "--null", "--upscale=light", "file"}, env) {
+		t.Fatal("missing play request")
+	}
+	if err := c.play(t.Context()); domain.CodeOf(err) != domain.CodeUnsupported {
+		t.Fatalf("upscale without video: %v", err)
+	}
+}
+
 func TestCommands(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "nested", "library.db")
 	root := t.TempDir()

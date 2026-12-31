@@ -199,6 +199,9 @@ func (c *cli) parse(args []string, env func(string) string) bool {
 		if c.req.Validate() != nil || !playback.Upscale(c.upscale).Valid() || !(c.volume >= 0 && c.volume <= 100) || !(c.speed > 0) || math.IsInf(c.speed, 0) {
 			return false
 		}
+		c.req.Initial = &app.PlaybackSettings{
+			Volume: c.volume, Speed: c.speed, Muted: c.mute, Upscale: playback.Upscale(c.upscale),
+		}
 	default:
 		return false
 	}
@@ -357,6 +360,11 @@ func terminal(w io.Writer) bool {
 }
 
 func (c *cli) play(ctx context.Context) (err error) {
+	upscale := c.req.Initial.Upscale
+	// An explicit --upscale must not silently fall back on a null output.
+	if c.null && upscale != playback.UpscaleOff {
+		return domain.E(domain.CodeUnsupported, "upscale", nil)
+	}
 	p, err := c.app.OpenPlayer(ctx, c.req)
 	if err != nil {
 		return err
@@ -366,12 +374,6 @@ func (c *cli) play(ctx context.Context) (err error) {
 	if tty {
 		defer fmt.Fprintln(c.err)
 	}
-	for _, e := range []error{p.SetVolume(ctx, c.volume), p.SetMuted(ctx, c.mute), p.SetSpeed(ctx, c.speed), p.SetUpscale(ctx, playback.Upscale(c.upscale))} {
-		if e != nil && domain.CodeOf(e) != domain.CodeBackendUnavailable {
-			return e
-		}
-	}
-	upscale := playback.Upscale(c.upscale)
 	for {
 		select {
 		case <-ctx.Done():
@@ -386,8 +388,7 @@ func (c *cli) play(ctx context.Context) (err error) {
 				if s.Err != nil {
 					c.failure(s.Err)
 				}
-				// Ignore updates from before the choice was made.
-				if s.Upscale == playback.Upscale(c.upscale) && s.UpscaleActive != upscale {
+				if s.UpscaleActive != upscale {
 					upscale = s.UpscaleActive
 					fmt.Fprintf(c.err, "\n%s: %s\n", c.msg("upscaleLowered"), upscale)
 				}
