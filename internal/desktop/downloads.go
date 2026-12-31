@@ -25,7 +25,8 @@ func (d *desk) downloadsPage() {
 				return
 			}
 			d.column("downloads", func() {
-				ui.Row().Style(s.Justify(s.End)).Children(func() { button("添加磁力链接…", dressing{dress: ghost, icon: iconPlus}, d.addMagnet) })
+				// The add action shares the first heading, whichever groups are present.
+				plainButton("添加磁力链接…", iconPlus, d.addMagnet).Style(s.Position(s.Absolute), s.Right(0), s.Top(0), s.ZIndex(1))
 				d.followsSection()
 				for i, name := range []string{"正在下载", "已完成"} {
 					rows := func() []domain.Download {
@@ -37,8 +38,7 @@ func (d *desk) downloadsPage() {
 						}
 						return out
 					}
-					ui.Show(func() bool { return len(rows()) > 0 }, func() {
-						ui.Text(name).Role(ui.RoleHeading).Style(h3, s.Margin(16, 0, 8, 0))
+					downloadSection(name, func() int { return len(rows()) }, func() {
 						ui.ForStore(rows, func(dl domain.Download) string { return dl.Hash }, d.downloadRow)
 					})
 				}
@@ -63,6 +63,21 @@ func (d *desk) downloadsPage() {
 				plainButton("管理文件夹", iconFolders, func() { d.open(route{page: pageFolders}) })
 			}})
 		}
+	})
+}
+
+func downloadSection(name string, count func() int, rows func()) {
+	n := ui.NewMemo(count)
+	ui.Show(func() bool { return n.Get() > 0 }, func() {
+		ui.Column().Style(s.Gap(8), s.MarginBottom(24)).Children(func() {
+			ui.Row().Style(s.Height(barHeight), s.AlignSelf(s.Start), s.Gap(8)).Children(func() {
+				ui.Text(name).Role(ui.RoleHeading).Style(h2)
+				ui.Textf("%d", n).Style(body, s.FontFeatures("tnum"), s.TextColor(muted))
+			})
+			ui.Column().Style(s.Background(surface), s.Radius(16), s.Padding(0, 16)).Children(func() {
+				ui.Column().Style(s.Gap(1)).Dividers(s.Rule{Width: 1, Color: hairline}).Children(rows)
+			})
+		})
 	})
 }
 
@@ -121,7 +136,7 @@ func downloadFailure(code domain.Code) string {
 	return "下载失败，请重试"
 }
 
-func downloadStats(dl domain.Download) string {
+func downloadAmount(dl domain.Download) string {
 	if dl.State == domain.DownloadDone {
 		return dataSize(dl.Size)
 	}
@@ -129,16 +144,18 @@ func downloadStats(dl domain.Download) string {
 	if dl.Size > 0 {
 		text += " / " + dataSize(dl.Size)
 	}
-	if dl.State == domain.DownloadRunning {
-		text += "　" + dataSize(dl.Down) + "/s"
-		if dl.Down > 0 && dl.Size > dl.Done {
-			seconds := 1 + (dl.Size-dl.Done-1)/dl.Down
-			if seconds <= math.MaxInt64/int64(time.Second) {
-				text += "　剩余 " + clock(time.Duration(seconds)*time.Second)
-			}
-		}
-	}
 	return text
+}
+
+func downloadRemaining(dl domain.Download) string {
+	if dl.State != domain.DownloadRunning || dl.Down <= 0 || dl.Size <= dl.Done {
+		return ""
+	}
+	seconds := 1 + (dl.Size-dl.Done-1)/dl.Down
+	if seconds > math.MaxInt64/int64(time.Second) {
+		return ""
+	}
+	return "剩余 " + clock(time.Duration(seconds)*time.Second)
 }
 
 func (d *desk) downloadSeries(dl domain.Download) domain.SeriesID {
@@ -181,69 +198,124 @@ func (d *desk) openDownload(v domain.Download) {
 }
 
 func (d *desk) downloadRow(row *ui.Store[domain.Download]) {
-	dl := row.Peek()
-	ui.Column().Style(s.Background(surface), s.Radius(14), s.Padding(12, 14), s.MarginBottom(8), s.Gap(8)).Children(func() {
-		var head ui.Element
-		if dl.State == domain.DownloadDone {
-			head = ui.ButtonBase().Label(cmp.Or(dl.Title, dl.Series, dl.Hash)).Disabled(func() bool { return row.Get().Subject == 0 && d.downloadSeries(row.Get()) == 0 }).OnClick(func() {
-				d.openDownload(row.Peek())
-			}).Style(s.Direction(s.Vertical), s.Align(s.Start), s.TextAlign(s.Start), s.Radius(8), s.Hover(s.Background(wash)), s.Disabled(s.Opacity(1)))
-		} else {
-			head = ui.Column()
-		}
-		head.Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			ui.Text(func() string { v := row.Get(); return cmp.Or(v.Title, v.Series, v.Hash) }).Style(strong, s.Width(s.Fill), s.MaxLines(2), s.TextAlign(s.Start)).TooltipTruncated()
-			ui.Show(func() bool { v := row.Get(); return v.Series != "" && v.Title != "" && v.Title != v.Series }, func() {
-				ui.Text(func() string { return row.Get().Series }).Style(small, cut, s.Width(s.Fill), s.TextAlign(s.Start)).TooltipTruncated()
-			})
-			ui.Show(func() bool { return row.Get().State != domain.DownloadDone }, func() {
-				progress(func() float64 {
+	// Finished downloads live in their own keyed list.
+	finished := row.Peek().State == domain.DownloadDone
+	title := func() string { v := row.Get(); return cmp.Or(v.Title, v.Series, v.Hash) }
+	ui.Column().Style(s.Padding(12, 0), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(16)).Children(func() {
+			details := func() {
+				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4), s.TextAlign(s.Start)).Children(func() {
+					ui.Text(title).Style(strong, s.Width(s.Fill), s.MaxLines(2), s.TextAlign(s.Start)).TooltipTruncated()
+					ui.Show(func() bool {
+						v := row.Get()
+						return v.Series != "" && v.Title != "" && v.Title != v.Series
+					}, func() {
+						ui.Text(func() string { return row.Get().Series }).Style(small, cut, s.Width(s.Fill), s.TextAlign(s.Start)).TooltipTruncated()
+					})
+				})
+				if finished {
+					ui.Text(func() string { return downloadAmount(row.Get()) }).Style(small, s.FontFeatures("tnum"), s.NoShrink(true))
+				}
+			}
+			if finished {
+				ui.ButtonBase().Label(title).Description(func() string { return downloadAmount(row.Get()) }).Disabled(func() bool {
 					v := row.Get()
-					if v.Size <= 0 {
-						return 0
-					}
-					return min(1, float64(v.Done)/float64(v.Size))
-				}, 5, washDown).Style(s.Width(s.Fill))
-			})
-			ui.Text(func() string { return downloadStats(row.Get()) }).Style(small, s.FontFeatures("tnum"))
+					return v.Subject == 0 && d.downloadSeries(v) == 0
+				}).OnClick(func() { d.openDownload(row.Peek()) }).Style(
+					s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(16), s.Padding(4, 8), s.Margin(-4, -8), s.Radius(8),
+					s.Hover(s.Background(wash)), s.Disabled(s.Opacity(1)),
+				).Children(details)
+			} else {
+				details()
+			}
+			d.downloadActions(row, title)
 		})
-		ui.Row().Style(s.Gap(4)).Children(func() {
-			ui.Text(func() string {
-				if v := row.Get(); v.State != domain.DownloadDone { // the heading says it
-					return downloadState(v)
-				}
-				return ""
-			}).Style(small, s.Grow(1), s.MinWidth(0), s.TextColor(func() s.Color {
-				if row.Get().State == domain.DownloadFailed {
-					return danger
-				}
-				return muted
-			}))
-			ui.DynamicOn(func() domain.DownloadState { return row.Get().State }, func(st domain.DownloadState) {
-				if st == domain.DownloadDone {
-					return
-				}
-				label, act := "暂停", d.App.PauseDownload
-				if st == domain.DownloadPaused {
-					label, act = "继续", d.App.ResumeDownload
-				}
-				if st == domain.DownloadFailed {
-					label, act = "重试", d.App.ResumeDownload
-				}
-				button(label, dressing{dress: secondary}, func() { d.try("change download", func(ctx context.Context) error { return act(ctx, dl.Hash) }, nil) })
-			})
-			button("在访达中显示", dressing{dress: ghost}, func() {
-				v := row.Peek()
-				path := v.Folder
-				// Until then the files have other names.
-				if v.State == domain.DownloadDone && len(v.Files) > 0 && filepath.IsLocal(v.Files[0]) {
-					path = filepath.Join(path, v.Files[0])
-				}
-				d.Reveal(path)
-			})
-			button("删除", dressing{dress: ghost}, func() { d.removeDownload(row.Peek()) })
-		})
+		if !finished {
+			downloadProgress(row)
+		}
 	})
+}
+
+func downloadProgress(row *ui.Store[domain.Download]) {
+	ratio := func() float64 {
+		v := row.Get()
+		if v.Size <= 0 {
+			return 0
+		}
+		return min(1, max(0, float64(v.Done)/float64(v.Size)))
+	}
+	known := func() bool { return row.Get().Size > 0 }
+	ui.Show(known, func() { progress(ratio, 4, washDown).Style(s.Width(s.Fill)) })
+	ui.Row().Style(s.Gap(16), s.Height(20), s.FontFeatures("tnum")).Children(func() {
+		ui.Show(known, func() {
+			ui.Text(func() string {
+				v := row.Get()
+				if v.Size <= 0 {
+					return ""
+				}
+				// Do not round up to completion while a file is still arriving.
+				if v.Done >= v.Size {
+					return "100%"
+				}
+				return fmt.Sprintf("%d%%", min(99, int(100*float64(v.Done)/float64(v.Size))))
+			}).Style(strong, s.MinWidth(40), s.NoShrink(true))
+		})
+		ui.Text(func() string { return downloadAmount(row.Get()) }).Style(small, s.MinWidth(128), s.NoShrink(true))
+		ui.Show(func() bool { return row.Get().State == domain.DownloadRunning }, func() {
+			ui.Text(func() string { return dataSize(row.Get().Down) + "/s" }).Style(small, s.MinWidth(84), s.NoShrink(true))
+			ui.Text(func() string { return downloadRemaining(row.Get()) }).Style(small, s.NoShrink(true))
+		})
+		ui.Spacer()
+		ui.Text(func() string { return downloadState(row.Get()) }).Style(small, s.FontWeight(s.Medium), s.NoShrink(true), s.TextColor(func() s.Color {
+			if row.Get().State == domain.DownloadFailed {
+				return danger
+			}
+			return muted
+		}))
+	})
+}
+
+func (d *desk) downloadActions(row *ui.Store[domain.Download], title func() string) {
+	ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+		ui.DynamicOn(func() domain.DownloadState { return row.Get().State }, func(st domain.DownloadState) {
+			if st == domain.DownloadDone {
+				return
+			}
+			label, act := "暂停", d.App.PauseDownload
+			if st == domain.DownloadPaused {
+				label, act = "继续", d.App.ResumeDownload
+			}
+			if st == domain.DownloadFailed {
+				label, act = "重试", d.App.ResumeDownload
+			}
+			button(label, dressing{dress: secondary}, func() {
+				hash := row.Peek().Hash
+				d.try("change download", func(ctx context.Context) error { return act(ctx, hash) }, nil)
+			}).Description(title)
+		})
+		iconButton("在访达中显示", iconFolder, 32, func() {
+			v := row.Peek()
+			path := v.Folder
+			// Until then the files have other names.
+			if v.State == domain.DownloadDone && len(v.Files) > 0 && filepath.IsLocal(v.Files[0]) {
+				path = filepath.Join(path, v.Files[0])
+			}
+			d.Reveal(path)
+		}).Description(title)
+		iconButton("删除", iconTrash, 32, func() { d.removeDownload(row.Peek()) }).Description(title).Style(s.Hover(s.TextColor(danger)))
+	})
+}
+
+// Only the choice list should shrink when the dialog meets the window edges.
+func (d *desk) downloadDialog(p ui.Element, label string, width float32) {
+	p.Label(label).Style(s.Width(width), s.Padding(20, 24), s.MaxHeight(func() s.Length {
+		return s.Px(d.c.Size().Get().Height - 48)
+	}))
+}
+
+// Errors share the space beside the buttons, so a failed submit doesn't move them.
+func downloadFeedback(msg *ui.Signal[string]) {
+	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() { dialogError(msg) })
 }
 
 func (d *desk) removeDownload(dl domain.Download) {
@@ -253,10 +325,12 @@ func (d *desk) removeDownload(dl domain.Download) {
 		if finished {
 			title, note = "移除下载记录？", "同时删除的视频无法恢复"
 		}
-		p.Label(title).Style(s.Width(460))
-		ui.Text(title).Role(ui.RoleHeading).Style(h3)
-		ui.Text(cmp.Or(dl.Title, dl.Series, dl.Hash)).Style(s.MaxLines(2)).TooltipTruncated()
-		ui.Text(note).Style(small)
+		d.downloadDialog(p, title, 460)
+		ui.Text(title).Role(ui.RoleHeading).Style(h2)
+		ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Text(cmp.Or(dl.Title, dl.Series, dl.Hash)).Style(body, s.MaxLines(2)).TooltipTruncated()
+			ui.Text(note).Style(small)
+		})
 		remove := func(files bool) {
 			if m.busy.Peek() {
 				return
@@ -300,8 +374,8 @@ func (d *desk) removeDownload(dl domain.Download) {
 
 func (d *desk) addMagnet() {
 	d.downloads.body = func(m *editDialog, p ui.Element) {
-		p.Label("添加磁力链接").Style(s.Width(500))
-		ui.Text("添加磁力链接").Role(ui.RoleHeading).Style(h3)
+		d.downloadDialog(p, "添加磁力链接", 500)
+		ui.Text("添加磁力链接").Role(ui.RoleHeading).Style(h2)
 		link, msg := ui.NewSignal(""), ui.NewSignal("")
 		send := func() {
 			text := strings.TrimSpace(link.Peek())
@@ -316,8 +390,8 @@ func (d *desk) addMagnet() {
 		in := ui.TextInput(link).OnSubmit(send)
 		look(in.Element).Label("磁力链接").Disabled(m.busy.Get).Style(s.Width(s.Fill), s.Focused(s.BorderColor(accent)))
 		in.Focus()
-		dialogError(msg)
-		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			downloadFeedback(msg)
 			plainButton("取消", nil, m.close).Disabled(m.busy.Get)
 			accentButton("添加", nil, send).Disabled(m.busy.Get)
 		})

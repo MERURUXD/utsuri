@@ -256,7 +256,7 @@ func (d *desk) showFollow(sub domain.Subject) {
 		sub = existing.Subject
 	}
 	d.follows.body = func(m *editDialog, p ui.Element) {
-		p.Label("追更").Style(s.Width(520))
+		d.downloadDialog(p, "追更", 520)
 		loaded := ui.NewSignal[*followOptionsState](nil)
 		group := ui.NewSignal("")
 		resolution := ui.NewSignal("")
@@ -425,7 +425,7 @@ func (d *desk) showFollow(sub domain.Subject) {
 			})
 		}
 
-		ui.Text(sub.Title).Role(ui.RoleHeading).Style(h3, cut).TooltipTruncated()
+		ui.Text(sub.Title).Role(ui.RoleHeading).Style(h2, cut, s.NoShrink(true)).TooltipTruncated()
 		ui.DynamicOn(loaded.Get, func(st *followOptionsState) {
 			switch {
 			case st == nil:
@@ -447,14 +447,9 @@ func (d *desk) showFollow(sub domain.Subject) {
 						lang.Set("")
 					}
 				}
-				ui.Column().Style(s.Gap(6)).Children(func() {
-					ui.Text("字幕组").Style(small)
-					// Leave room for both switches and a save error. Three 36-point
-					// rows plus two gaps fit at the minimum window height of 600.
-					groupHeight := func() s.Length {
-						return s.Px(min(180, max(74, d.c.Size().Get().Height-488)))
-					}
-					ui.Column().Role(ui.RoleRadioGroup).Label("字幕组").Style(s.Gap(2), s.MaxHeight(groupHeight), s.Overflow(s.Scroll)).Children(func() {
+				ui.Column().Style(s.Gap(8), s.MinHeight(0), s.Shrink(1)).Children(func() {
+					ui.Text("字幕组").Style(small, s.FontWeight(s.Medium), s.NoShrink(true))
+					ui.Column().Role(ui.RoleRadioGroup).Label("字幕组").Style(s.Gap(4), s.MaxHeight(5*36+4*4), s.MinHeight(0), s.Shrink(1), s.Overflow(s.Scroll)).Children(func() {
 						for _, g := range st.opts.Groups {
 							meta := followGroupMeta(g)
 							var more func()
@@ -469,62 +464,58 @@ func (d *desk) showFollow(sub domain.Subject) {
 					return followResolutionOptions(findFollowGroup(st.opts.Groups, group.Peek()).Resolutions)
 				}
 				langOpts := func() []string { return followLangOptions(findFollowGroup(st.opts.Groups, group.Peek()).Languages) }
-				selectStyle := s.Of(s.Height(32), s.Padding(0, 12), s.Radius(8), s.Background(raised), s.BorderWidth(0), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(ink))
-				ui.Row().Style(s.Gap(20), s.Wrap(true)).Children(func() {
-					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.Text("清晰度").Style(small)
+				selectStyle := s.Of(s.Height(32), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(0, 12), s.Radius(8), s.Background(raised), s.BorderWidth(0), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(ink))
+				fieldStyle := s.Of(s.Gap(12), s.Grow(1), s.Basis(0), s.MinWidth(0))
+				ui.Row().Style(s.Gap(24), s.NoShrink(true)).Children(func() {
+					ui.Row().Style(fieldStyle).Children(func() {
+						ui.Text("清晰度").Style(small, s.NoShrink(true))
 						ui.SelectNamed(resolution, resOpts, followResolutionName).Label("清晰度").Style(selectStyle).Disabled(m.busy.Get)
 					})
-					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.Text("字幕").Style(small)
+					ui.Row().Style(fieldStyle).Children(func() {
+						ui.Text("字幕").Style(small, s.NoShrink(true))
 						ui.SelectNamed(lang, langOpts, followLangName).Label("字幕").Style(selectStyle).Disabled(m.busy.Get)
 					})
 				})
-				ui.Column().Style(s.Gap(4)).Children(func() {
-					ui.Column().Role(ui.RoleRadioGroup).Label("开始集数").Style(s.Gap(2)).Children(func() {
-						var nextMore func()
-						if st.opts.Next > 0 {
-							nextMore = func() { ui.Text("第 "+number(st.opts.Next)+" 集").Style(small, s.NoShrink(true)) }
+				ui.Column().Role(ui.RoleRadioGroup).Label("开始集数").Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+					var nextMore func()
+					if st.opts.Next > 0 {
+						nextMore = func() {
+							ui.Text("第 "+number(st.opts.Next)+" 集").Style(small, s.NoShrink(true), s.FontFeatures("tnum"))
 						}
-						option("从下一集开始", func() bool { return !startAll.Get() }, func() {
-							startTouched = true
-							startAll.Set(false)
-						}, nextMore).Label("从下一集开始").Disabled(func() bool { return m.busy.Get() || !canFollowNext(st.opts) })
-						option("补齐已播出的", startAll.Get, func() {
-							startTouched = true
-							startAll.Set(true)
-						}, nil).Label("补齐已播出的").Disabled(m.busy.Get)
-					})
+					}
+					option("从下一集开始", func() bool { return !startAll.Get() }, func() {
+						startTouched = true
+						startAll.Set(false)
+					}, nextMore).Label("从下一集开始").Disabled(func() bool { return m.busy.Get() || !canFollowNext(st.opts) })
+					option("补齐已播出的", startAll.Get, func() {
+						startTouched = true
+						startAll.Set(true)
+					}, nil).Label("补齐已播出的").Disabled(m.busy.Get)
 				})
-				ui.Column().Style(s.Gap(2)).Children(func() {
-					row := s.Of(s.Align(s.Center), s.Gap(12), s.Padding(6, 0))
-					ui.Row().Style(row).Children(func() {
-						ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-							ui.Text("自动下载").Style(s.FontWeight(s.Medium))
-							ui.Show(func() bool { return !auto.Get() }, func() {
-								ui.Text("只提醒").Style(small)
-							})
-						})
-						toggle(auto, "自动下载").Disabled(m.busy.Get)
-					})
+				ui.Column().Style(s.NoShrink(true)).Children(func() {
+					row := s.Of(s.Height(40), s.Gap(12))
 					off := func() bool { return !auto.Get() }
 					ui.Row().Style(row).Children(func() {
-						ui.Text("补齐已看缺集").Style(s.Grow(1), s.FontWeight(s.Medium), s.When(off, s.Opacity(0.5)))
+						ui.Text("自动下载").Style(body, s.Grow(1))
+						ui.Show(off, func() { ui.Text("只提醒").Style(small) })
+						toggle(auto, "自动下载").Disabled(m.busy.Get)
+					})
+					ui.Row().Style(row).Children(func() {
+						ui.Text("补齐已看缺集").Style(body, s.Grow(1), s.When(off, s.Opacity(0.5)))
 						toggle(collect, "补齐已看缺集").Disabled(func() bool { return m.busy.Get() || off() })
 					})
 				})
 			}
 		})
-		dialogError(msg)
 		submitLabel := "开始追更"
 		if editing {
 			submitLabel = "保存"
 		}
-		ui.Row().Style(s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
 			if editing {
 				button("取消追更", dressing{dress: ghost}, remove).Style(s.TextColor(danger)).Disabled(m.busy.Get)
 			}
-			ui.Spacer()
+			downloadFeedback(msg)
 			plainButton("取消", nil, m.close).Disabled(m.busy.Get)
 			accentButton(submitLabel, nil, save).Disabled(func() bool { return m.busy.Get() || group.Get() == "" })
 		})
@@ -624,43 +615,39 @@ func (d *desk) followsSection() {
 	if !d.App.FollowsAvailable() {
 		return
 	}
-	ui.Show(func() bool { return len(d.follows.list.Get().items) > 0 }, func() {
-		ui.Text("追更").Role(ui.RoleHeading).Style(h3, s.Margin(16, 0, 8, 0))
+	downloadSection("追更", func() int { return len(d.follows.list.Get().items) }, func() {
 		ui.ForStore(func() []domain.Follow { return d.follows.list.Get().items }, func(f domain.Follow) int { return f.Subject.ID }, d.followRow)
 	})
 }
 
 func (d *desk) followRow(row *ui.Store[domain.Follow]) {
-	ui.Row().Style(s.Background(surface), s.Radius(14), s.Padding(12, 14), s.MarginBottom(8), s.Gap(12), s.Align(s.Center)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4), s.Align(s.Start)).Children(func() {
-			ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
-				ui.Text(func() string { return row.Get().Subject.Title }).Style(strong, cut, s.Shrink(1), s.MinWidth(0)).TooltipTruncated()
-				ui.Text(func() string { return row.Get().Rule.Group }).Style(small, cut, s.NoShrink(true))
-			})
-			type statusKey struct {
-				text    string
-				problem bool
-				offer   bool
+	ui.Row().Style(s.Padding(12, 0), s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4)).Children(func() {
+			ui.Text(func() string { return row.Get().Subject.Title }).Style(strong, cut).TooltipTruncated()
+			ui.Text(func() string { return row.Get().Rule.Group }).Style(small, cut).TooltipTruncated()
+		})
+		type statusKey struct {
+			text           string
+			problem, offer bool
+		}
+		ui.DynamicOn(func() statusKey {
+			st := d.followStatus(row.Get(), d.shelf.Get())
+			return statusKey{st.text, st.problem, st.offer != nil}
+		}, func(st statusKey) {
+			if st.offer {
+				button(st.text, dressing{dress: link, trail: iconChevronRight}, func() {
+					f := row.Peek()
+					if cur := d.followStatus(f, d.shelf.Peek()); cur.offer != nil {
+						d.showFollowOffer(f, *cur.offer)
+					}
+				}).Label(func() string { return row.Get().Subject.Title + "，" + st.text }).Style(s.FontFeatures("tnum"), s.MarginRight(-8))
+				return
 			}
-			ui.DynamicOn(func() statusKey {
-				st := d.followStatus(row.Get(), d.shelf.Get())
-				return statusKey{st.text, st.problem, st.offer != nil}
-			}, func(st statusKey) {
-				if st.offer {
-					button(st.text, dressing{dress: link}, func() {
-						f := row.Peek()
-						if cur := d.followStatus(f, d.shelf.Peek()); cur.offer != nil {
-							d.showFollowOffer(f, *cur.offer)
-						}
-					}).Label(row.Peek().Subject.Title + "，" + st.text).Style(s.MarginLeft(-10))
-					return
-				}
-				color := muted
-				if st.problem {
-					color = danger
-				}
-				ui.Text(st.text).Style(small, cut, s.TextColor(color))
-			})
+			color := muted
+			if st.problem {
+				color = danger
+			}
+			ui.Text(st.text).Style(s.FontSize(13), s.FontFeatures("tnum"), s.TextColor(color), s.NoShrink(true))
 		})
 		iconButton(func() string { return row.Get().Subject.Title + " 更多" }, iconMore, 32, nil).PopoverMenuButton(func(m *ui.Menu) {
 			f := row.Peek()
@@ -702,13 +689,12 @@ func candidateInfo(r domain.TorrentRelease) string {
 
 func (d *desk) showFollowOffer(f domain.Follow, offer followOffer) {
 	d.follows.body = func(m *editDialog, p ui.Element) {
-		p.Label("选择资源").Style(s.Width(640))
-		headingText := f.Subject.Title
+		d.downloadDialog(p, "选择资源", 640)
+		suffix := ""
 		if offer.episode > 0 {
+			suffix = " · 第 " + number(offer.episode) + " 集"
 			if offer.corrected {
-				headingText = fmt.Sprintf("%s · 第 %s 集有修正版", f.Subject.Title, number(offer.episode))
-			} else {
-				headingText = fmt.Sprintf("%s · 第 %s 集", f.Subject.Title, number(offer.episode))
+				suffix += "有修正版"
 			}
 		}
 		initial := ""
@@ -761,8 +747,14 @@ func (d *desk) showFollowOffer(f domain.Follow, offer followOffer) {
 			})
 		}
 
-		ui.Text(headingText).Role(ui.RoleHeading).Style(h3, cut).TooltipTruncated()
-		ui.Column().Role(ui.RoleRadioGroup).Label("候选资源").Style(s.Gap(4), s.MaxHeight(340), s.Overflow(s.Scroll)).Children(func() {
+		// The episode and correction flag distinguish offers even for very long titles.
+		ui.Row().Role(ui.RoleHeading).Label(f.Subject.Title+suffix).Style(s.NoShrink(true), s.Align(s.Baseline)).Children(func() {
+			ui.Text(f.Subject.Title).Style(h2, cut, s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
+			if suffix != "" {
+				ui.Text(suffix).Style(h3, s.NoShrink(true), s.TextColor(muted), s.FontFeatures("tnum"))
+			}
+		})
+		ui.Column().Role(ui.RoleRadioGroup).Label("候选资源").Style(s.Gap(4), s.MaxHeight(6*64+5*4), s.MinHeight(0), s.Shrink(1), s.Overflow(s.Scroll)).Children(func() {
 			for _, r := range offer.candidates {
 				info := candidateInfo(r)
 				on := func() bool { return chosen.Get() == r.Hash }
@@ -771,25 +763,18 @@ func (d *desk) showFollowOffer(f domain.Follow, offer followOffer) {
 					label += "，" + strings.ReplaceAll(info, "　", "，")
 				}
 				ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(label).Disabled(m.busy.Get).OnClick(func() { chosen.Set(r.Hash) }).Style(
-					s.Width(s.Fill), s.Padding(10, 12), s.Gap(12), s.Radius(10), s.Justify(s.Start), s.NoShrink(true), fadeColors,
-					s.Hover(s.Background(wash)), s.Checked(s.Background(picked)),
+					releaseChoice, s.MinHeight(64), s.TextColor(ink),
 				).Children(func() {
 					ring(on)
-					ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4), s.TextAlign(s.Start)).Children(func() {
-						ui.Text(r.Title).Style(strong, s.MaxLines(2), s.FixedLineHeight(19), s.TextAlign(s.Start)).TooltipTruncated()
-						if info != "" {
-							ui.Text(info).Style(small, cut, s.TextAlign(s.Start), s.FontFeatures("tnum"))
-						}
-					})
+					releaseDetails(r, nil)
 				})
 			}
 		})
-		dialogError(msg)
-		ui.Row().Style(s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
 			if offer.episode > 0 && !offer.corrected {
 				button("跳过这一集", dressing{dress: ghost}, skip).Disabled(m.busy.Get)
 			}
-			ui.Spacer()
+			downloadFeedback(msg)
 			plainButton("取消", nil, m.close).Disabled(m.busy.Get)
 			accentButton("下载", nil, take).Disabled(func() bool { return m.busy.Get() || chosen.Get() == "" })
 		})

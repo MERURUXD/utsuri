@@ -292,25 +292,26 @@ type diarySizes struct {
 
 var (
 	wideDiary = diarySizes{
-		top: pageTop, month: 18, label: 124, number: 44, line: 48, name: 14,
-		card: 182, picture: 102, gap: 18, title: 15, below: 36, strip: 56, tick: 8, step: 5, max: 50,
+		top: pageTop, month: 20, label: 104, number: 44, line: 48, name: 14,
+		card: 184, picture: 104, gap: gridGap, title: 16, below: 40, strip: 56, tick: 8, step: 5, max: 48,
 	}
 	smallDiary = diarySizes{
-		top: pageTop - 6, month: 14, label: 66, number: 30, line: 34, name: 12,
-		card: 156, picture: 88, gap: 12, title: 14, below: 26, strip: 36, tick: 5, step: 3, max: 30,
+		top: pageTop, month: 16, label: 68, number: 32, line: 36, name: 13,
+		card: 164, picture: 92, gap: 12, title: 15, below: 32, strip: 40, tick: 8, step: 4, max: 36,
 	}
 )
 
 const (
 	diaryNameH  = 20 // below the number of a day
 	diaryMonthH = 28
-	diaryMonths = 14 // more room above a month that is not the first
-	diaryTitleH = 22 + 8
-	diaryTextH  = 8 + 19 + 17 // below a picture
-	diaryRow    = 16          // between rows of the same series
-	diaryRun    = 22          // between rows of several
-	diaryStrip  = 8           // beside the strip of days
-	diaryFew    = 3           // days that need no strip
+	diaryMonths = 16 // more room above a month that is not the first
+	diaryTitleH = 24 + 8
+	diaryTextH  = 8 + 20 + 20 // below a picture
+	diaryRadius = 12
+	diaryRow    = 16 // between rows of the same series
+	diaryRun    = 24 // between rows of several
+	diaryStrip  = 8  // beside the strip of days
+	diaryFew    = 3  // days that need no strip
 )
 
 func (g diarySizes) cardHeight() float32 { return g.picture + diaryTextH }
@@ -500,10 +501,15 @@ func diaryPlanOf(list []diaryDay, g diarySizes, width float32, now time.Time) *d
 			if x > 0 && x+w > wide(per)+0.5 {
 				x, top = 0, bottom+diaryRun
 			}
+			// A name can run over unused columns until another title joins the row.
+			if x > 0 {
+				prev := &d.titles[len(d.titles)-1]
+				prev.w = x - g.gap - prev.x
+			}
 			key := k
 			key.nth = nth[k]
 			nth[k]++
-			d.titles = append(d.titles, diaryTitle{key, first.title, first.series, x, top, w})
+			d.titles = append(d.titles, diaryTitle{key, first.title, first.series, x, top, area - x})
 			for j := range n {
 				c := &d.cards[from+j]
 				c.x = x + float32(j%per)*(g.card+g.gap)
@@ -640,7 +646,10 @@ func (d *diary) view() {
 			ui.LiveOpacity(d.turned), ui.LivePose(func() s.Transform { return s.Transform{Y: d.way * (1 - d.turned.Get())} }),
 		).Children(func() {
 			ui.ForStore(func() []diaryMonth { return d.plan.Get().months }, func(m diaryMonth) int { return m.key }, func(m *ui.Store[diaryMonth]) {
-				ui.Text(func() string { return m.Get().text }).Role(ui.RoleHeading).Style(h2, s.Position(s.Absolute), s.Left(0), s.Top(func() float32 { return m.Get().y }), settle)
+				ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(func() float32 { return m.Get().y }), s.Height(diaryMonthH), s.Gap(16), settle).Children(func() {
+					ui.Text(func() string { return m.Get().text }).Role(ui.RoleHeading).Style(h2, s.FontFeatures("tnum"))
+					ui.Box().AccessHidden(true).Style(s.Grow(1), s.Height(1), s.Background(hairline))
+				})
 			})
 			ui.ForStore(func() []diaryDay { return d.plan.Get().days }, func(v diaryDay) int { return v.day }, d.dayRow)
 		})
@@ -773,7 +782,7 @@ func (d *diary) dayRow(v *ui.Store[diaryDay]) {
 					}
 				}
 				ui.Text(func() string { return strconv.Itoa(v.Get().date.Day()) }).Style(s.Position(s.Absolute), s.Left(0), s.Top(0),
-					s.FontSize(size(func(g diarySizes) float32 { return g.number })), s.FixedLineHeight(size(func(g diarySizes) float32 { return g.line })), s.FontWeight(s.Medium), s.FontFeatures("tnum"), s.LetterSpacing(-0.5), s.TextColor(color(ink)))
+					s.FontSize(size(func(g diarySizes) float32 { return g.number })), s.FixedLineHeight(size(func(g diarySizes) float32 { return g.line })), s.FontWeight(s.Medium), s.FontFeatures("tnum"), s.LetterSpacing(-1), s.TextColor(color(ink)))
 				ui.Text(func() string { return v.Get().name }).Style(s.Position(s.Absolute), s.Left(0), s.Top(size(func(g diarySizes) float32 { return g.line })),
 					s.FontSize(size(func(g diarySizes) float32 { return g.name })), s.FixedLineHeight(diaryNameH), s.FontWeight(func() s.Weight {
 						if v.Get().today {
@@ -793,9 +802,9 @@ func (d *diary) dayRow(v *ui.Store[diaryDay]) {
 }
 
 func (d *diary) runTitle(t *ui.Store[diaryTitle]) {
-	place := s.Of(s.Position(s.Absolute), s.Left(func() float32 { return t.Get().x }), s.Top(func() float32 { return t.Get().y }), s.MaxWidth(func() s.Length { return s.Px(t.Get().w) }), s.Height(22), settle)
+	place := s.Of(s.Position(s.Absolute), s.Left(func() float32 { return t.Get().x }), s.Top(func() float32 { return t.Get().y }), s.MaxWidth(func() s.Length { return s.Px(t.Get().w) }), s.Height(24), settle)
 	text := func() ui.Element {
-		return ui.Text(func() string { return t.Get().text }).Style(s.FontSize(func() float32 { return d.diarySizes().title }), s.FixedLineHeight(22), s.FontWeight(s.Bold), cut).TooltipTruncated()
+		return ui.Text(func() string { return t.Get().text }).Style(s.FontSize(func() float32 { return d.diarySizes().title }), s.FixedLineHeight(24), s.FontWeight(s.Semibold), cut, s.MinWidth(0)).TooltipTruncated()
 	}
 	if id := t.Peek().series; id != 0 {
 		ui.ButtonBase().Label(func() string { return t.Get().text }).OnClick(func() { d.openSeries(id, "") }).Style(place, s.Radius(4), s.TextColor(ink), s.Hover(s.TextColor(accent))).Children(func() { text() })
@@ -809,13 +818,13 @@ func (d *diary) card(v *ui.Store[diaryCard], forget func()) {
 	wide := func() s.Length { return s.Px(d.diarySizes().card) }
 	ui.Column().Style(s.Position(s.Absolute), s.Left(place(func(c diaryCard) float32 { return c.x })), s.Top(place(func(c diaryCard) float32 { return c.y })), s.Width(wide), settle).Children(func() {
 		d.cardPicture(v, wide, forget)
-		ui.Row().Style(s.Gap(8), s.MarginTop(8), s.Height(19)).Children(func() {
-			ui.Text(func() string { return v.Get().name }).Style(s.FontSize(13), s.FixedLineHeight(19), s.FontWeight(s.Semibold), s.TextColor(ink), cut, s.MinWidth(0))
+		ui.Row().Style(s.Gap(8), s.MarginTop(8), s.Height(20), s.FontFeatures("tnum")).Children(func() {
+			ui.Text(func() string { return v.Get().name }).Style(strong, cut, s.MinWidth(0)).TooltipTruncated()
 			ui.Show(func() bool { return v.Get().again }, func() {
-				ui.Text("重看").Style(s.FontSize(13), s.FixedLineHeight(19), s.FontWeight(s.Medium), s.TextColor(accent), s.NoShrink(true))
+				ui.Text("重看").Style(small, s.FontWeight(s.Semibold), s.TextColor(accent), s.NoShrink(true))
 			})
 			ui.Spacer()
-			ui.Text(func() string { return v.Get().at }).Style(small, s.FontFeatures("tnum"), s.NoShrink(true))
+			ui.Text(func() string { return v.Get().at }).Style(small, s.NoShrink(true))
 		})
 		ui.Text(func() string {
 			switch c := v.Get(); {
@@ -828,7 +837,8 @@ func (d *diary) card(v *ui.Store[diaryCard], forget func()) {
 			default:
 				return c.about
 			}
-		}).Style(small, s.Height(17), cut).TooltipTruncated()
+		}).Style(small, s.Height(20), s.FixedLineHeight(20), s.FontFeatures("tnum"), cut,
+			s.When(func() bool { return v.Get().file != domain.FileReady }, s.TextColor(danger))).TooltipTruncated()
 	})
 }
 
@@ -836,7 +846,7 @@ func (d *diary) cardPicture(v *ui.Store[diaryCard], wide func() s.Length, forget
 	// The key is of the day, so it stays while the card does.
 	key := v.Peek().picture()
 	ready := func() bool { return v.Get().file == domain.FileReady }
-	box := ui.Box().Group().Style(s.Width(wide), s.Height(func() s.Length { return s.Px(d.diarySizes().picture) }), s.Radius(10), s.Overflow(s.Clip), s.NoShrink(true), carry(key, false))
+	box := ui.Box().Group().Style(s.Width(wide), s.Height(func() s.Length { return s.Px(d.diarySizes().picture) }), s.Radius(diaryRadius), s.Overflow(s.Clip), s.NoShrink(true), carry(key, false))
 	box.Children(func() {
 		type look struct {
 			sizes    diarySizes
@@ -855,15 +865,24 @@ func (d *diary) cardPicture(v *ui.Store[diaryCard], wide func() s.Length, forget
 			}
 			return l
 		}, func(l look) {
-			d.picture(key.tone, l.sizes, l.still, l.cover, l.number, l.unknown, l.veil, l.disabled)
+			ui.Box().Style(cover, s.When(l.disabled, s.Opacity(0.5))).Children(func() {
+				d.picture(key.tone, l.sizes, l.still, l.cover, l.number, l.unknown, l.veil)
+			})
 		})
-		ui.Box().PassThrough(true).AccessHidden(true).Style(cover, s.Radius(10), s.BorderWidth(1), s.BorderColor(hairline))
+		ui.Box().PassThrough(true).AccessHidden(true).Style(cover, s.Radius(diaryRadius), s.BorderWidth(1), s.BorderColor(hairline))
 		ui.Show(func() bool { return v.Get().part > 0 }, func() {
 			part := ui.AnimateTo(func() float32 { return v.Get().part }, ui.Animation{Duration: enterTime, Ease: arrive})
-			live(ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(4)), func() { part.Get() }, func(p *ui.Painter, r ui.Rect) {
-				front, _ := onArt.Lookup(p.Theme())
-				p.Fill(r, s.RGBA(0, 0, 0, 0.45), 0)
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * part.Peek(), H: r.H}, front, 0)
+			pictured := ui.NewMemo(func() bool {
+				c := v.Get()
+				return c.series != 0 && (c.cover != "" || d.artOf(c.series).Stills[c.key.episode].File != "")
+			})
+			live(ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Left(8), s.Right(8), s.Bottom(8), s.Height(4)), func() { part.Get(); pictured.Get() }, func(p *ui.Painter, r ui.Rect) {
+				front, back := accent, washDown
+				if pictured.Peek() {
+					front, _ = onArt.Lookup(p.Theme())
+					back = onWhite.Alpha(0.45)
+				}
+				fillTo(p, r, float64(part.Peek()), 4, back, front)
 			})
 		})
 		hint := s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1)), fadeOpacity)
@@ -875,21 +894,22 @@ func (d *diary) cardPicture(v *ui.Store[diaryCard], wide func() s.Length, forget
 				} else {
 					d.playAsset(c.asset, key)
 				}
-			}).Style(cover, center, s.Radius(10), s.Background(s.RGBA(4, 8, 24, 0.28)), hint).Children(func() {
-				ui.Row().Style(center, s.Size(s.Px(34)), s.Radius(10), s.Background(white), s.TextColor(onWhite)).Children(func() { glyph(iconPlay, 16) })
+			}).Style(cover, center, s.Radius(diaryRadius), s.Background(onWhite.Alpha(0.32)), hint).Children(func() {
+				ui.Row().Style(center, s.Size(s.Px(36)), s.Radius(18), s.Background(white), s.TextColor(onWhite)).Children(func() { glyph(iconPlay, 16).Style(s.X(1)) })
 			})
 		})
-		trash := ui.ButtonBase().Label("删除记录").Tooltip("删除记录").OnClick(forget)
+		trash := ui.ButtonBase().Label("删除记录").Tooltip("删除记录").Description(func() string { c := v.Get(); return c.title + " " + c.name }).OnClick(forget)
 		over := hovering(trash)
-		trash.Style(s.Position(s.Absolute), s.Right(6), s.Top(6), s.Size(s.Px(30)), center, s.Radius(8), s.Background(s.RGBA(0, 0, 0, 0.6)), s.TextColor(white), hint).Children(func() { glyph(iconTrash, 15, over) })
+		trash.Style(s.Position(s.Absolute), s.Right(8), s.Top(8), s.Size(s.Px(32)), center, s.Radius(16),
+			s.Background(onWhite.Alpha(0.68)), s.TextColor(white), s.Hover(s.Background(onWhite)), hint,
+		).Children(func() { glyph(iconTrash, 16, over) })
 	})
 }
 
 // picture is the still, else the cover beside the number, else the number, else
 // the icon of a film.
-func (d *diary) picture(t tone, g diarySizes, still domain.Still, file, number string, unknown, veil, disabled bool) {
+func (d *diary) picture(t tone, g diarySizes, still domain.Still, file, number string, unknown, veil bool) {
 	c := ui.Current()
-	dim := s.When(disabled, s.Opacity(0.4))
 	digits := func(size, left float32) {
 		ui.Row().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Left(left), s.Right(0), s.Top(0), s.Bottom(0), center).Children(func() {
 			ui.Text(number).Style(s.FontSize(size), s.FontWeight(s.Semibold), s.TextColor(soft), s.FontFeatures("tnum"))
@@ -917,12 +937,10 @@ func (d *diary) picture(t tone, g diarySizes, still domain.Still, file, number s
 					}
 				})
 			}
-			ui.Box().Style(cover, dim).Children(func() {
-				show(still.File, func() bool { return true })
-				if veil && still.Veiled != "" {
-					show(still.Veiled, func() bool { return d.prefs.Get().BlurStills })
-				}
-			})
+			show(still.File, func() bool { return true })
+			if veil && still.Veiled != "" {
+				show(still.Veiled, func() bool { return d.prefs.Get().BlurStills })
+			}
 		})
 	case file != "":
 		tint := d.coverTint(file, t)
@@ -935,7 +953,7 @@ func (d *diary) picture(t tone, g diarySizes, still domain.Still, file, number s
 			return s.LightDark(hsl(v.hue, sat, 0.89), hsl(v.hue, sat, 0.23))
 		})
 		w := float32(math.Round(float64(g.picture * 2 / 3)))
-		d.art(t, file, w, g.picture).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(w), s.Height(g.picture), dim)
+		d.art(t, file, w, g.picture).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(w), s.Height(g.picture))
 		digits(24, w)
 	case unknown || number == "":
 		color := t.color()
@@ -946,7 +964,7 @@ func (d *diary) picture(t tone, g diarySizes, still domain.Still, file, number s
 		ui.Row().PassThrough(true).AccessHidden(true).Style(cover, center).Children(func() { glyph(iconFilm, 28).Style(s.TextColor(muted)) })
 	default:
 		back(t.color())
-		digits(26, 0)
+		digits(28, 0)
 	}
 }
 
@@ -1012,15 +1030,13 @@ func (d *diary) strip() {
 						case over():
 							return ink
 						}
-						return dayLine
+						return muted.Alpha(0.52)
 					}))
 				})
 			})
 		})
 	})
 }
-
-var dayLine = s.LightDark(s.Hex("#A9B6CF"), s.Hex("#5A5A5A"))
 
 func (d *diary) stripMonth(b ui.Element, m *ui.Store[diaryMark]) {
 	b.Label(func() string { v := m.Get(); return cmp.Or(v.label, v.text) }).Style(s.Align(s.End), s.Padding(0, 0, 4, 0)).Children(func() {
@@ -1059,7 +1075,7 @@ func (d *diary) shape() {
 				for i := range min(n, per) {
 					x := g.label + float32(i)*(g.card+g.gap)
 					bar(x, y+4, 96, 14, 7)
-					bar(x, y+diaryTitleH, g.card, g.picture, 10)
+					bar(x, y+diaryTitleH, g.card, g.picture, diaryRadius)
 					bar(x, y+diaryTitleH+g.picture+12, 48, 12, 6)
 					bar(x, y+diaryTitleH+g.picture+33, 92, 10, 5)
 				}

@@ -18,7 +18,7 @@ import (
 
 type releaseRow struct {
 	domain.TorrentRelease
-	resolution, info string
+	resolution, tags, info string
 }
 
 type releaseResults struct {
@@ -72,13 +72,8 @@ func describeReleases(items []domain.TorrentRelease) *releaseResults {
 		if langs != "" {
 			tags = append(tags, langs)
 		}
-		if r.Size > 0 {
-			tags = append(tags, dataSize(r.Size))
-		}
-		if !r.Published.IsZero() {
-			tags = append(tags, r.Published.Local().Format(time.DateOnly))
-		}
-		row.info = strings.Join(tags, "　")
+		row.tags = strings.Join(tags, "　")
+		row.info = strings.TrimSpace(row.tags + "　" + candidateInfo(r))
 		result.rows = append(result.rows, row)
 		if counts[r.Group] == 0 {
 			result.groups = append(result.groups, r.Group)
@@ -103,7 +98,7 @@ func describeReleases(items []domain.TorrentRelease) *releaseResults {
 
 func (d *desk) showReleases(sub domain.Subject) {
 	d.downloads.body = func(m *editDialog, p ui.Element) {
-		p.Label("下载资源").Style(s.Width(760))
+		d.downloadDialog(p, "下载资源", 760)
 		msg := ui.NewSignal("")
 		query := ui.NewSignal(sub.Title)
 		manual := ui.NewSignal(false)
@@ -152,38 +147,32 @@ func (d *desk) showReleases(sub domain.Subject) {
 				find(text)
 			}
 		}
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.Text(sub.Title).Role(ui.RoleHeading).Style(h3, cut, s.Grow(1), s.MinWidth(0)).TooltipTruncated()
+		ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
+			ui.Text(sub.Title).Role(ui.RoleHeading).Style(h2, cut, s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 			ui.Show(func() bool { return !manual.Get() }, func() {
 				button("手动搜索", dressing{dress: link}, func() { manual.Set(true) }).Disabled(m.busy.Get)
 			})
 		})
 		ui.Show(manual.Get, func() {
-			ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
 				in := ui.TextInput(query).OnSubmit(search)
 				look(in.Element).Label("番名").Style(s.Grow(1), s.MinWidth(0), s.Focused(s.BorderColor(accent))).Disabled(m.busy.Get)
 				in.Focus()
-				plainButton("搜索", nil, search).Disabled(func() bool { return m.busy.Get() || strings.TrimSpace(query.Get()) == "" })
+				plainButton("搜索", iconSearch, search).Disabled(func() bool { return m.busy.Get() || strings.TrimSpace(query.Get()) == "" })
 			})
 		})
 		ui.DynamicOn(result.Get, func(found *releaseResults) {
 			switch {
 			case found == nil:
-				ui.Text("搜索中…").Style(small)
+				releaseMessage("搜索中…", nil)
 			case found.err != nil:
-				ui.Row().Style(s.Gap(8)).Children(func() {
-					ui.Text("查找资源失败").Style(small)
-					button("重试", dressing{dress: link}, func() {
-						find(found.query)
-					})
-				})
+				releaseMessage("查找资源失败", func() { find(found.query) })
 			case len(found.rows) == 0:
-				ui.Text("未找到资源").Style(small)
+				releaseMessage("未找到资源", nil)
 			default:
 				d.releaseList(found, selected, m)
 			}
 		})
-		dialogError(msg)
 		chosen := func() []domain.TorrentRelease {
 			var items []domain.TorrentRelease
 			if found := result.Get(); found != nil {
@@ -211,36 +200,95 @@ func (d *desk) showReleases(sub domain.Subject) {
 			}
 			return text + " · " + dataSize(total)
 		}
-		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
+			downloadFeedback(msg)
 			plainButton("取消", nil, m.close).Disabled(m.busy.Get)
-			accentButton(label, nil, func() { d.startDownloads(m, msg, sub, chosen(), "") }).Disabled(func() bool { return m.busy.Get() || len(chosen()) == 0 })
+			accentButton(label, nil, func() { d.startDownloads(m, msg, sub, chosen(), "") }).Style(s.FontFeatures("tnum")).Disabled(func() bool { return m.busy.Get() || len(chosen()) == 0 })
 		})
 		find("")
 	}
 	d.downloads.modal.open.Set(true)
 }
 
-func releaseFilter(values []string) *ui.Signal[int] {
-	active := ui.NewSignal(0)
-	ui.Row().ScrollbarAxes(false, false).Style(s.Width(s.Fill), s.Gap(4), s.Overflow(s.ScrollX), s.NoShrink(true)).Children(func() {
-		for i, value := range append([]string{"全部"}, values...) {
-			label := cmp.Or(value, "其他")
-			on := func() bool { return active.Get() == i }
-			ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(label).OnClick(func() { active.Set(i) }).Style(s.NoShrink(true), s.MaxWidth(200), s.Height(32), s.Padding(0, 13), s.Radius(16), s.Hover(s.Background(wash)), s.Checked(s.Background(picked), s.TextColor(accent))).Children(func() {
-				ui.Text(label).Style(cut).TooltipTruncated()
-			})
+func releaseMessage(text string, retry func()) {
+	ui.Row().Style(center, s.Height(96), s.Gap(8)).Children(func() {
+		ui.Text(text).Style(body, s.TextColor(muted))
+		if retry != nil {
+			button("重试", dressing{dress: link}, retry)
 		}
+	})
+}
+
+// Soften just the edges with more content behind them.
+func releaseEdge(more func() bool, edge s.Attr, angle float32) {
+	ui.Show(more, func() {
+		ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), edge,
+			ui.GradientFill(ui.LinearGradient{Angle: angle, From: surface.Alpha(0), To: surface}))
+	})
+}
+
+func releaseFilter(name string, values []string) *ui.Signal[int] {
+	active := ui.NewSignal(0)
+	ui.Row().Role(ui.RoleRadioGroup).Label(name).Style(s.Gap(12), s.NoShrink(true)).Children(func() {
+		ui.Text(name).Style(small, s.NoShrink(true))
+		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(32)).Children(func() {
+			scroll := ui.NewScrollState()
+			ui.Row().TrackScroll(scroll).ScrollbarAxes(false, false).Style(cover, s.Gap(4), s.Overflow(s.ScrollX)).Children(func() {
+				for i, value := range append([]string{"全部"}, values...) {
+					label := cmp.Or(value, "其他")
+					on := func() bool { return active.Get() == i }
+					item := ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(label)
+					item.OnClick(func() {
+						active.Set(i)
+						item.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+					}).Style(
+						s.NoShrink(true), s.MaxWidth(192), s.Height(32), s.Padding(0, 12), s.Radius(16), s.FontWeight(s.Medium),
+						s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown)), s.Checked(s.Background(picked), s.TextColor(accent)),
+					).Children(func() { ui.Text(label).Style(cut, s.MinWidth(0)).TooltipTruncated() })
+				}
+			})
+			releaseEdge(func() bool { return scroll.X() > 1 }, s.Of(s.Left(0), s.Top(0), s.Bottom(0), s.Width(20)), 270)
+			releaseEdge(func() bool { return scroll.X() < scroll.MaxX()-1 }, s.Of(s.Right(0), s.Top(0), s.Bottom(0), s.Width(20)), 90)
+		})
 	})
 	return active
 }
 
-func (d *desk) releaseList(found *releaseResults, selected *ui.Set[string], m *editDialog) {
-	group := releaseFilter(found.groups)
-	resolution := ui.NewSignal(0)
-	if len(found.resolutions) > 1 {
-		resolution = releaseFilter(found.resolutions)
+var releaseChoice = s.Of(s.Width(s.Fill), s.Padding(8, 12), s.Gap(12), s.Radius(12), s.Justify(s.Start), s.NoShrink(true), fadeColors,
+	s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown)), s.Checked(s.Background(picked)))
+
+// Keep sizes and publish dates aligned even when release names wrap.
+func releaseDetails(r domain.TorrentRelease, subtitle func() string) {
+	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4), s.TextAlign(s.Start)).Children(func() {
+		ui.Text(r.Title).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.MaxLines(2), s.FixedLineHeight(20), s.TextAlign(s.Start)).TooltipTruncated()
+		if subtitle != nil {
+			ui.Show(func() bool { return subtitle() != "" }, func() {
+				ui.Text(subtitle).Style(small, cut, s.TextAlign(s.Start), s.FontFeatures("tnum")).TooltipTruncated()
+			})
+		}
+	})
+	if r.Size > 0 || !r.Published.IsZero() {
+		ui.Column().Style(s.Align(s.End), s.NoShrink(true), s.Gap(4), s.FontFeatures("tnum")).Children(func() {
+			if r.Size > 0 {
+				ui.Text(dataSize(r.Size)).Style(s.FontSize(13), s.FontWeight(s.Medium), s.FixedLineHeight(20))
+			}
+			if !r.Published.IsZero() {
+				ui.Text(r.Published.Local().Format(time.DateOnly)).Style(small)
+			}
+		})
 	}
-	rows := func() []releaseRow {
+}
+
+func (d *desk) releaseList(found *releaseResults, selected *ui.Set[string], m *editDialog) {
+	var group *ui.Signal[int]
+	resolution := ui.NewSignal(0)
+	ui.Column().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+		group = releaseFilter("字幕组", found.groups)
+		if len(found.resolutions) > 1 {
+			resolution = releaseFilter("清晰度", found.resolutions)
+		}
+	})
+	rows := ui.NewMemoFunc(func() []releaseRow {
 		g, z := group.Get(), resolution.Get()
 		var rows []releaseRow
 		for _, r := range found.rows {
@@ -249,27 +297,40 @@ func (d *desk) releaseList(found *releaseResults, selected *ui.Set[string], m *e
 			}
 		}
 		return rows
-	}
-	ui.Show(func() bool { return len(rows()) == 0 }, func() { ui.Text("未找到资源").Style(small) })
-	list := ui.List(rows, func(r releaseRow) string { return r.Hash }, func(r releaseRow, _ ui.ListRow) {
-		state := func() domain.DownloadState { return d.downloads.list.Get().states[r.Hash] }
-		on := func() bool { return state() == "" && selected.Has(r.Hash) }
-		ui.ButtonBase().Role(ui.RoleCheckBox).Checked(on).Label(r.Title).Disabled(func() bool { return m.busy.Get() || state() != "" }).OnClick(func() { selected.Toggle(r.Hash) }).Style(s.Width(s.Fill), s.Height(80), s.Padding(0, 10), s.Gap(12), s.Radius(10), s.Hover(s.Background(wash)), s.Checked(s.Background(picked)), s.Disabled(s.Opacity(1), s.TextColor(muted))).Children(func() {
-			ui.DynamicOn(on, func(checked bool) {
-				if checked {
-					glyph(iconChecked, 18).Style(s.TextColor(accent))
-				} else {
-					glyph(iconCircle, 18).Style(s.TextColor(muted))
-				}
-			})
-			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4), s.TextAlign(s.Start)).Children(func() {
-				ui.Text(r.Title).Style(strong, s.MaxLines(2), s.FixedLineHeight(19), s.TextAlign(s.Start)).TooltipTruncated()
-				ui.Text(r.info).Style(small, cut, s.TextAlign(s.Start), s.FontFeatures("tnum"))
-			})
-			ui.Show(func() bool { return state() != "" }, func() {
-				ui.Text(func() string { return downloadState(domain.Download{State: state()}) }).Style(small, s.NoShrink(true))
-			})
+	}, slices.Equal[[]releaseRow])
+	const rowHeight = 76
+	ui.Column().Style(s.Height(min(len(found.rows), 6)*rowHeight), s.MinHeight(0), s.Shrink(1)).Children(func() {
+		ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
+			ui.Row().Style(cover, center).Children(func() { ui.Text("未找到资源").Style(body, s.TextColor(muted)) })
 		})
-	}).RowHeight(80).Label("资源")
-	list.Style(s.Width(s.Fill), s.Height(func() s.Length { return s.Px(max(140, min(400, d.c.Size().Get().Height-342))) }))
+		list := ui.List(rows.Get, func(r releaseRow) string { return r.Hash }, func(r releaseRow, _ ui.ListRow) {
+			state := func() domain.DownloadState { return d.downloads.list.Get().states[r.Hash] }
+			on := func() bool { return state() == "" && selected.Has(r.Hash) }
+			describe := func(info string) string {
+				if st := state(); st != "" {
+					return strings.TrimSpace(downloadState(domain.Download{State: st}) + "　" + info)
+				}
+				return info
+			}
+			ui.ButtonBase().Role(ui.RoleCheckBox).Checked(on).Label(r.Title).
+				Description(func() string { return describe(r.info) }).
+				Disabled(func() bool { return m.busy.Get() || state() != "" }).
+				OnClick(func() { selected.Toggle(r.Hash) }).Style(
+				releaseChoice, s.Height(rowHeight-4), s.TextColor(ink), s.Disabled(s.Opacity(1), s.TextColor(muted)),
+			).Children(func() {
+				ui.DynamicOn(on, func(checked bool) {
+					if checked {
+						glyph(iconChecked, 20).Style(s.TextColor(accent))
+					} else {
+						glyph(iconCircle, 20).Style(s.TextColor(muted))
+					}
+				})
+				releaseDetails(r.TorrentRelease, func() string { return describe(r.tags) })
+			})
+		}).RowHeight(rowHeight).Label("资源")
+		scroll := ui.NewScrollState()
+		list.Style(s.Width(s.Fill), s.Height(s.Fill)).TrackScroll(scroll)
+		releaseEdge(func() bool { return scroll.Y() > 1 }, s.Of(s.Left(0), s.Right(0), s.Top(0), s.Height(12)), 0)
+		releaseEdge(func() bool { return scroll.Y() < scroll.MaxY()-1 }, s.Of(s.Left(0), s.Right(0), s.Bottom(0), s.Height(16)), 180)
+	})
 }
