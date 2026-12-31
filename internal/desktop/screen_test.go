@@ -76,8 +76,12 @@ func TestPlayerOpeningNextKeepsPreviousSurfaceOutOfControls(t *testing.T) {
 	if !r.shows("返回") || !r.HasText("正在打开") || p.showTransport() || r.shows("播放位置") {
 		t.Errorf("old picture presented as a loaded file: %v", r.Texts())
 	}
+	// Session shortcuts remain available while the controls are hidden.
+	r.Key(0, ui.KeyM)
+	r.until("mute while opening", func() bool { return p.snap.Peek().Muted })
 	emitPlayerEvent(t, m, playback.EventLoaded, playback.OutcomeNone)
 	r.until("second file controls", func() bool { return p.showTransport() && r.shows("播放位置") })
+	r.until("second file muted", func() bool { return m.State().Muted })
 }
 
 func TestPlayerOpeningRecommendationUsesRequestedSeries(t *testing.T) {

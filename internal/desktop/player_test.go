@@ -306,6 +306,8 @@ func TestPlayerDoubleClickOverHiddenControls(t *testing.T) {
 
 func TestPlayerSecondNextPressDoesNotPauseTheNewFile(t *testing.T) {
 	r, p, m := heldPlayer(t)
+	full := 0
+	r.desk.ToggleFullScreen = func() { full++ }
 	p.started.Set(true)
 	r.Advance(time.Second)
 	at := r.middle("下一集")
@@ -315,12 +317,14 @@ func TestPlayerSecondNextPressDoesNotPauseTheNewFile(t *testing.T) {
 	})
 	// The second press now hits the picture as the controls fade out.
 	r.ClickCount(at, 2)
-	r.Key(0, ui.KeyM)
-	r.until("both presses processed", func() bool { return p.snap.Peek().Muted })
+	// Let any command from that press run while the file is still opening.
+	drained := make(chan struct{})
+	p.work <- func(context.Context) { close(drained) }
+	waitChan(r, drained)
 	emitPlayerEvent(t, m, playback.EventLoaded, playback.OutcomeNone)
 	r.until("second file loaded", func() bool { return p.snap.Peek().State != playback.StateOpening })
-	if !p.playing() || p.snap.Peek().Index != 1 {
-		t.Fatalf("second press changed playback: index %d, state %v", p.snap.Peek().Index, p.snap.Peek().State)
+	if full != 0 || !p.playing() || p.snap.Peek().Index != 1 {
+		t.Fatalf("second press changed playback: fullscreen toggles %d, index %d, state %v", full, p.snap.Peek().Index, p.snap.Peek().State)
 	}
 }
 
