@@ -316,13 +316,7 @@ func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 		if v.kind >= leadWaiting {
 			button("番剧页", dressing{dress: secondary, size: z, icon: iconList}, page).Style(s.Background(washDown), s.Hover(s.Background(wash)))
 		} else {
-			label := "继续播放"
-			switch v.kind {
-			case leadNext, leadNew:
-				label = "播放下一集"
-			case leadAdded:
-				label = "开始播放"
-			}
+			label := func() string { return v.playLabel(d.prefs.Get().Resume) }
 			heroButton(label, iconPlay, !small, func() { d.play(v.request(), v.origin()) }).Disabled(!v.plays())
 			if id != 0 {
 				roundButton("番剧页", iconList, icon, dressing{dress: glassy}, page)
@@ -336,23 +330,26 @@ func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 
 func (d *desk) leadMenu(m *ui.Menu, v lead) {
 	d.collectionMenu(m, d.seriesSubject(v.key.series))
-	switch v.kind {
-	case leadStarted:
+	resumes := v.resumes(d.prefs.Peek().Resume)
+	switch {
+	case resumes:
 		m.Item("从头播放").Disabled(v.away).OnClick(func() {
 			r := v.request()
 			r.StartOver = true
 			d.play(r, v.origin())
 		})
-	case leadWaiting, leadSeen:
+	case v.kind == leadWaiting || v.kind == leadSeen:
 		m.Item("重看").Disabled(v.away).OnClick(func() { d.play(app.PlayRequest{SeriesID: v.key.series, StartOver: true}, v.origin()) })
-	case leadAdded:
+	case v.kind == leadAdded:
 		m.Item("全部标记为看过").OnClick(func() { d.watchAll(v.key.series, true) })
 	}
 	if v.episode != 0 {
 		m.Item("标记为看过").OnClick(func() { d.watched(true, v.episode) })
 	}
 	if v.path != "" {
-		m.Separator()
+		if resumes || v.episode != 0 {
+			m.Separator()
+		}
 		m.Item("在访达中显示").OnClick(func() { d.Reveal(v.path) })
 	}
 }

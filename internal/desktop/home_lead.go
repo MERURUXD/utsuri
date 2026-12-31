@@ -63,6 +63,23 @@ func (v lead) origin() any {
 
 func (v lead) plays() bool { return v.kind <= leadAdded && !v.away }
 
+// The preference changes where playback starts. The card still represents
+// the same viewing, with its saved progress, episode and file.
+func (v lead) resumes(enabled bool) bool { return v.kind == leadStarted && enabled }
+
+func (v lead) playLabel(resume bool) string {
+	switch {
+	case v.resumes(resume):
+		return "继续播放"
+	case v.kind == leadStarted:
+		return "从头播放"
+	case v.kind == leadNext || v.kind == leadNew:
+		return "播放下一集"
+	default:
+		return "开始播放"
+	}
+}
+
 func (v lead) request() app.PlayRequest {
 	switch {
 	case v.episode != 0:
