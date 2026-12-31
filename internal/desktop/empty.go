@@ -177,7 +177,7 @@ func (d *desk) noMatch(text string, elsewhere bool) {
 		if elsewhere {
 			accentButton("查看全部", iconGrid, func() { d.open(route{page: pageLibrary}) })
 		}
-		plainButton("清除搜索", iconClose, func() { d.query.Set("") })
+		plainButton("清除搜索", iconClose, d.clearSearch)
 	}})
 }
 

@@ -76,3 +76,23 @@ func TestLongSearchKeepsRecoveryVisible(t *testing.T) {
 	r.Key(0, ui.KeyEscape)
 	r.see("星间邮递员")
 }
+
+func TestClearSearchRestoresTyping(t *testing.T) {
+	r := newRig(t, "海雾与口琴")
+	r.see("新添加")
+	r.desk.Find()
+	r.Type("别的番")
+	r.see("没有找到“别的番”")
+	r.rest()
+	r.Key(0, ui.KeyTab)
+	r.Key(0, ui.KeyEnter)
+	r.rest()
+	r.Type("海")
+	r.see("海雾与口琴")
+	r.rest()
+	r.press("清除搜索")
+	r.Type("琴")
+	if got := r.desk.query.Peek(); got != "琴" || !r.Focused("搜索") {
+		t.Fatalf("lost search focus after clearing: %q", got)
+	}
+}

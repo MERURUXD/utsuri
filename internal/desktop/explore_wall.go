@@ -231,7 +231,14 @@ func (p *explorePage) wall(g exploreSizes) {
 				case v.none && on.ask.text != "":
 					title := "没有找到“" + on.ask.text + "”"
 					p.c.Announce(title)
-					p.notice(blank{duo(duoSearch, 48), title, "", func() { plainButton("清除搜索", nil, func() { p.seek("") }) }})
+					p.notice(blank{duo(duoSearch, 48), title, "", func() {
+						plainButton("清除搜索", iconClose, func() {
+							p.seek("")
+							if p.find != nil {
+								p.find()
+							}
+						})
+					}})
 				case v.none:
 					p.notice(blank{duo(duoCompass, 48), "没有符合条件的番剧", "", func() {
 						// Filtering can take an empty list to another empty list

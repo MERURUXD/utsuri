@@ -90,8 +90,15 @@ func (d *Desk) View() {
 				})
 				d.bar()
 				d.sidebar()
-				iconButton("切换侧栏", iconSidebar, barHeight, d.toggleSide).Style(
-					s.Position(s.Absolute), s.Top(barTop), s.Left(func() s.Length { return s.Px(d.toggleLeft()) }))
+				ui.Themed(func() *ui.Theme {
+					if d.toggleLeft()+barHeight/2 > d.side.Get() {
+						return d.barTheme()
+					}
+					return d.c.Theme()
+				}).Style(s.Background(s.Transparent), s.Position(s.Absolute), s.Top(barTop),
+					s.Left(func() s.Length { return s.Px(d.toggleLeft()) })).Children(func() {
+					iconButton("切换侧栏", iconSidebar, barHeight, d.toggleSide)
+				})
 				ui.Show(d.drop.Get, d.dropHint)
 			})
 		})
@@ -353,28 +360,37 @@ func (d *desk) toggleLeft() float32 {
 	return max(d.side.Get()-sidePad-barHeight, max(railWidth, d.c.TitleBar().Get().ControlsLeft)+8)
 }
 
-// bar floats over the page: the title fades with what scrolls under it, the
-// controls stand on glass.
-func (d *desk) bar() {
-	c := d.c
-	at := func() float32 { return max(d.edge(), d.toggleLeft()+barHeight+8) }
-	// Artwork reaches the top of a page, text must not run into the controls:
-	// so the ground comes in as the artwork scrolls away.
-	veil := func() float32 {
-		over := func(name string, art float32) float32 { return max(0, min((d.scroll(name).Y()-art)/80, 1)) }
-		switch r := d.at.Get(); r.page {
-		case pageHome:
-			return over("home", 180)
-		case pageSchedule:
-			return over("schedule", 8)
-		case pageExplore:
-			return 0 // only what is below the seasons scrolls
-		case pageSeries:
-			return over(seriesScroll(r.series), 90)
-		}
-		return 1
+// The ground comes in as artwork scrolls away from the controls.
+func (d *desk) veil() float32 {
+	over := func(name string, art float32) float32 { return max(0, min((d.scroll(name).Y()-art)/80, 1)) }
+	switch r := d.at.Get(); r.page {
+	case pageHome:
+		return over("home", 180)
+	case pageSchedule:
+		return over("schedule", 8)
+	case pageExplore:
+		return 0 // only what is below the seasons scrolls
+	case pageSeries:
+		return over(seriesScroll(r.series), 90)
 	}
-	ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(func() s.Length { return s.Px(d.top()) }), s.Opacity(veil),
+	return 1
+}
+
+// A night picture can reach both the back button and the sidebar
+// toggle, but only while the picture is still behind the title bar.
+func (d *desk) barTheme() *ui.Theme {
+	r := d.at.Get()
+	night := r.page == pageHome && d.front.night.Get() || r.page == pageSeries && d.darkHero.Get() == r.series
+	if !d.c.Theme().Dark && night && d.veil() < .5 {
+		return themeOf(true, d.shades.Get())
+	}
+	return d.c.Theme()
+}
+
+// bar floats over the page. Its controls stand on glass.
+func (d *desk) bar() {
+	at := func() float32 { return max(d.edge(), d.toggleLeft()+barHeight+8) }
+	ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(func() s.Length { return s.Px(d.top()) }), s.Opacity(d.veil),
 		ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: ground, At: 0}, {Color: ground, At: 0.62}, {Color: groundUp, At: 1}}}))
 	ui.DynamicOn(func() pageKind { return d.at.Get().page }, d.choices)
 	ui.Row().DragWindow().Style(
@@ -382,11 +398,7 @@ func (d *desk) bar() {
 		s.PaddingLeft(at),
 	).Children(func() {
 		ui.Show(func() bool { return d.back.Get() > 0 }, func() {
-			ui.Themed(func() *ui.Theme {
-				r := d.at.Get()
-				dark := c.Theme().Dark || r.page == pageHome && d.front.night.Get() && veil() < .5 || r.page == pageSeries && d.darkHero.Get() == r.series && veil() < .5
-				return themeOf(dark, d.shades.Get())
-			}).Style(s.Background(s.Transparent), s.NoShrink(true), s.MarginLeft(-8)).Children(func() {
+			ui.Themed(d.barTheme).Style(s.Background(s.Transparent), s.NoShrink(true), s.MarginLeft(-8)).Children(func() {
 				iconButton("返回", iconChevronLeft, barHeight, d.goBack)
 			})
 		})
@@ -410,6 +422,13 @@ func searchBox() ui.Element {
 		s.TextColor(ink), s.BorderWidth(1.5), s.BorderColor(s.Transparent), s.FocusWithin(s.BorderColor(accent)), fadeColors)
 }
 
+func (d *desk) clearSearch() {
+	d.query.Set("")
+	if d.find != nil {
+		d.find()
+	}
+}
+
 func (d *desk) searchField() {
 	var in ui.Element
 	search := func() {
@@ -429,7 +448,7 @@ func (d *desk) searchField() {
 			return false
 		})
 		ui.Show(func() bool { return d.query.Get() != "" }, func() {
-			iconButton("清除搜索", iconClose, 24, func() { d.query.Set("") })
+			iconButton("清除搜索", iconClose, 24, d.clearSearch)
 		})
 	})
 	d.find = func() { in.Focus() }
