@@ -61,7 +61,7 @@ func (d *Desk) View() {
 	d.reload()
 	d.metadataConsent(d.prefs.Peek().Metadata, false)
 	d.artworkConsent(d.prefs.Peek().Metadata && d.prefs.Peek().Artwork)
-	d.loadAccount()
+	c.Post(func() { d.loadAccount(false) })
 	d.watchCollections()
 	c.Post(func() { d.loadWeek(false) })
 	if d.prefs.Peek().ScanOnLaunch {
