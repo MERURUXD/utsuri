@@ -18,6 +18,7 @@ type Mock struct {
 	Delay, Duration    time.Duration
 	OpenError          error
 	Streams            []Track
+	Sections           []Chapter
 	Metrics            Stats
 
 	once, closeOnce sync.Once
@@ -192,6 +193,11 @@ func (m *Mock) SetMetrics(v Stats) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Metrics = v
+}
+
+func (m *Mock) Chapters(ctx context.Context) (v []Chapter, err error) {
+	err = m.do(ctx, func() error { v = slices.Clone(m.Sections); return nil })
+	return
 }
 
 func (m *Mock) Tracks(ctx context.Context) (v []Track, err error) {

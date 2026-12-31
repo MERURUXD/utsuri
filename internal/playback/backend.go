@@ -27,6 +27,12 @@ const (
 	SeekKeyframe
 )
 
+// Chapter marks the start of a section in the current file. Titles are optional.
+type Chapter struct {
+	Title string
+	Start time.Duration
+}
+
 // TrackKind is the kind of an elementary stream.
 type TrackKind string
 
@@ -87,6 +93,7 @@ type Backend interface {
 	SetVolume(ctx context.Context, percent float64) error
 	SetMuted(ctx context.Context, muted bool) error
 	SetSpeed(ctx context.Context, speed float64) error
+	Chapters(ctx context.Context) ([]Chapter, error)
 	Tracks(ctx context.Context) ([]Track, error)
 	// SelectTrack selects id, or disables the kind when id is "".
 	SelectTrack(ctx context.Context, kind TrackKind, id TrackID) error
