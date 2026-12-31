@@ -115,14 +115,19 @@ func (d *desk) playWithTier(r app.PlayRequest, origin any, tier playback.Upscale
 	}
 	p.ctx, p.cancel = context.WithCancel(d.ctx)
 	d.player.Set(p)
-	// The controls come when the picture has nearly arrived under them.
-	d.c.After(openTime*3/5, func() { p.grown.Set(true) })
-	// The pages go once the picture has grown over them.
-	d.c.After(openTime+80*time.Millisecond, func() {
-		if d.player.Peek() == p {
-			d.under.Set(true)
-		}
-	})
+	if ui.Untrack(d.c.Preferences).ReduceMotion {
+		p.grown.Set(true)
+		d.under.Set(true)
+	} else {
+		// The controls come when the picture has nearly arrived under them.
+		d.c.After(openTime*3/5, func() { p.grown.Set(true) })
+		// The pages go once the picture has grown over them.
+		d.c.After(openTime+80*time.Millisecond, func() {
+			if d.player.Peek() == p {
+				d.under.Set(true)
+			}
+		})
+	}
 	d.jobs.Go(p.serve)
 	p.begin()
 }
@@ -563,8 +568,12 @@ func (p *player) quit(then func()) {
 	}
 	d.under.Set(false)
 	d.player.Set(nil)
-	// The last picture stays up until it has landed.
-	d.c.After(openTime+80*time.Millisecond, end)
+	if ui.Untrack(d.c.Preferences).ReduceMotion {
+		end()
+	} else {
+		// The last picture stays up until it has landed.
+		d.c.After(openTime+80*time.Millisecond, end)
+	}
 }
 
 // shut closes the engine and waits until the position is saved. It may run on

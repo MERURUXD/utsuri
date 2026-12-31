@@ -480,3 +480,19 @@ func TestPlayerEpisodeMenuVersionTab(t *testing.T) {
 		t.Fatal("Tab should leave the episode menu for Fullscreen")
 	}
 }
+
+func TestPlayerReducedMotionHasNoEntranceDelay(t *testing.T) {
+	r := newRig(t, "海雾与口琴")
+	r.SetPreferences(ui.Preferences{ReduceMotion: true})
+	r.see("开始播放")
+	r.press("开始播放")
+	r.Frame()
+	if p := r.desk.player.Peek(); p == nil || !p.grown.Peek() || !r.desk.under.Peek() {
+		t.Fatal("player controls still waiting for an animation with reduced motion")
+	}
+	r.press("返回")
+	r.Frame()
+	if r.desk.player.Peek() != nil || r.desk.under.Peek() {
+		t.Fatal("Back did not immediately restore the page")
+	}
+}
