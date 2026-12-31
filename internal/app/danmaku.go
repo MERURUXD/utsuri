@@ -209,16 +209,13 @@ func (a *App) tryDanmaku(ctx context.Context, v domain.AssetView, previous domai
 }
 
 // Matching and downloading can take long enough for a choice to be changed
-// or removed. The store also guards manual links at the write itself.
+// or removed. Only the store can compare and write without an intervening edit.
 func (a *App) saveAutoDanmaku(ctx context.Context, previous, link domain.DanmakuLink) error {
-	current, err := a.DanmakuLink(ctx, link.AssetID)
-	if err != nil {
-		return err
-	}
-	if current != previous || ctx.Err() != nil {
+	saved, err := a.SaveAutoDanmakuLink(ctx, link, previous)
+	if err == nil && !saved {
 		return domain.E(domain.CodeCanceled, "danmaku link changed", context.Canceled)
 	}
-	return a.SaveDanmakuLink(ctx, link)
+	return err
 }
 
 // UpgradeDanmaku checks an existing automatic Bilibili link for a better
