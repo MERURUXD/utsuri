@@ -14,7 +14,7 @@ import (
 )
 
 func (d *desk) homeShelves(leads *ui.Memo[[]lead], row func() bool) {
-	table := ui.NewMemoFunc(d.timetable, timetable.equal)
+	table := ui.NewMemoFunc(func() timetable { return d.timetableFor(d.homeWeek()) }, timetable.equal)
 	columns := func() int { return showGrid(d.room(), false).cols }
 	kind := func() leadKind {
 		if v := leads.Get(); len(v) > 0 {
@@ -45,7 +45,7 @@ func (d *desk) homeShelves(leads *ui.Memo[[]lead], row func() bool) {
 
 	// The row already says when each of them comes.
 	ui.Show(func() bool {
-		return kind() != leadWaiting && d.homeWeek() != nil && !table.Get().quiet()
+		return kind() != leadWaiting && !table.Get().quiet()
 	}, func() {
 		ui.Column().Style(settle).Children(func() {
 			shelfHead("本周更新", "放送日历", func() { d.open(route{page: pageSchedule}) })

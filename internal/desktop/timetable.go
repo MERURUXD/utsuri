@@ -61,10 +61,9 @@ func weekOf(t time.Time) (monday time.Time, day int) {
 	return time.Date(y, m, d-day, 0, 0, 0, 0, t.Location()), day
 }
 
-func (d *desk) timetable() timetable {
+func (d *desk) timetableFor(w *week) timetable {
 	var t timetable
 	t.monday, t.today = weekOf(time.Now())
-	w := d.week.Get()
 	if w == nil {
 		return t
 	}

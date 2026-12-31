@@ -404,6 +404,18 @@ func TestHomeWaitsForAnActualWeeklyShelf(t *testing.T) {
 	}
 	r.desk.week.Set(&full)
 	r.see("本周更新")
+	// The matched titles can still become the lead itself. Hold the
+	// corresponding shelf until both parts of Home have the same answer.
+	r.desk.requests.Wait()
+	r.rest()
+	a := r.desk.front.ahead.Peek()
+	r.desk.front.ahead.Set(nil)
+	r.rest()
+	if r.HasText("本周更新") {
+		t.Fatal("the weekly shelf anticipated the choice of the lead")
+	}
+	r.desk.front.ahead.Set(a)
+	r.see("本周更新")
 	refresh := full
 	refresh.busy = true
 	r.desk.week.Set(&refresh)

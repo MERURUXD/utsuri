@@ -647,7 +647,7 @@ func (d *desk) loadWeek(force bool) {
 		fetched := false
 		if force || !w.Complete() || time.Since(w.FetchedAt) > 12*time.Hour {
 			// Keep the last usable calendar on screen while the network catches up.
-			if current.FetchedAt.IsZero() && !w.FetchedAt.IsZero() {
+			if current.FetchedAt.IsZero() && hasBroadcasts(w) {
 				cached := d.libraryWeek(ctx, w)
 				cached.busy, cached.provisional = true, true
 				files := d.cachedCovers(w)

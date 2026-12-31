@@ -277,6 +277,35 @@ func TestCalendarShowsCacheWhileRefreshing(t *testing.T) {
 	}
 }
 
+func TestCalendarDoesNotAnnounceAnEmptyCacheDuringRefresh(t *testing.T) {
+	var started atomic.Bool
+	done := make(chan struct{})
+	defer close(done)
+	r := newFollowRig(t, followRigOpts{bangumiFn: func(req *http.Request) (int, string) {
+		if req.URL.Path != "/calendar" {
+			return 404, ""
+		}
+		started.Store(true)
+		<-done
+		return 200, "[]"
+	}}).rig
+	data, err := json.Marshal(schedule.Week{FetchedAt: time.Now().Add(-24 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "schedule.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.desk.set(func(p *settings.Settings) { p.Schedule = true })
+	r.desk.loadWeek(false)
+	r.until("refresh started", started.Load)
+	r.press("放送日历")
+	r.rest()
+	if r.HasText("本周暂无放送") || !r.shows(dayLabel(2)) {
+		t.Error("empty cache displaced the day controls")
+	}
+}
+
 func TestCalendarIgnoresCanceledRefreshAfterReopening(t *testing.T) {
 	var count atomic.Int32
 	reply := make(chan struct{})

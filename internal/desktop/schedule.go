@@ -14,6 +14,10 @@ import (
 	"utsuri/internal/settings"
 )
 
+func hasBroadcasts(w schedule.Week) bool {
+	return slices.ContainsFunc(w.Days[:], func(v []schedule.Entry) bool { return len(v) > 0 })
+}
+
 func (d *desk) schedulePage() {
 	type state uint8
 	const (
@@ -31,7 +35,7 @@ func (d *desk) schedulePage() {
 			return shown
 		case w.FetchedAt.IsZero():
 			return failed
-		case !slices.ContainsFunc(w.Days[:], func(v []schedule.Entry) bool { return len(v) > 0 }):
+		case !hasBroadcasts(w.Week):
 			return empty
 		}
 		return shown
@@ -118,7 +122,7 @@ func (d *calendar) quietWeek() bool { return d.ready() && d.table.Get().quiet() 
 
 func (d *calendar) view() {
 	c := ui.Current()
-	d.table = ui.NewMemoFunc(d.timetable, timetable.equal)
+	d.table = ui.NewMemoFunc(func() timetable { return d.timetableFor(d.week.Get()) }, timetable.equal)
 	still := d.unfolded || ui.Untrack(c.Preferences).ReduceMotion
 	d.folded = ui.NewSignal(!still)
 	if still {

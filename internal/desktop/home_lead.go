@@ -107,6 +107,7 @@ func newFront() front {
 
 // ahead is what the next seven days bring for the library.
 type ahead struct {
+	week    *week
 	airing  map[int]app.SeasonEpisode // by subject
 	waiting []waiting
 }
@@ -116,14 +117,13 @@ type waiting struct {
 	app.Coming
 }
 
-// Keep the local shelves in place while an old calendar could still be
-// replaced by one with no matches. A manual refresh keeps the week on show.
+// The lead may already show everything in the weekly shelf. Publish
+// them together, retaining the last pair during a refresh.
 func (d *desk) homeWeek() *week {
-	w := d.week.Get()
-	if w == nil || w.provisional || !d.prefs.Get().Schedule {
-		return nil
+	if a := d.front.ahead.Get(); a != nil && d.prefs.Get().Schedule {
+		return a.week
 	}
-	return w
+	return nil
 }
 
 // followAhead reads the coming days again as the library or the week changes.
@@ -132,11 +132,12 @@ func (d *desk) followAhead() {
 		week  *week
 		shelf *shelf
 	}
-	ui.Watch(func() source { return source{d.homeWeek(), d.shelf.Get()} }, func(v, _ source) {
-		if v.week == nil || v.shelf == nil || v.week.FetchedAt.IsZero() {
-			if v.week == nil {
-				d.front.ahead.Set(nil)
-			}
+	ui.Watch(func() source { return source{d.week.Get(), d.shelf.Get()} }, func(v, _ source) {
+		if v.week == nil || v.shelf == nil || v.week.provisional || v.week.FetchedAt.IsZero() {
+			d.front.ahead.Set(nil)
+			return
+		}
+		if v.week.busy && d.front.ahead.Peek() != nil {
 			return
 		}
 		d.run(func(ctx context.Context) func() {
@@ -151,7 +152,7 @@ func (d *desk) followAhead() {
 }
 
 func (d *desk) readAhead(ctx context.Context, w *week, v *shelf) *ahead {
-	out := &ahead{airing: map[int]app.SeasonEpisode{}}
+	out := &ahead{week: w, airing: map[int]app.SeasonEpisode{}}
 	upToDate := map[domain.SeriesID]bool{}
 	for _, c := range v.cards {
 		upToDate[c.Series.ID] = c.Episodes > 0 && c.Watched >= c.Episodes
