@@ -418,18 +418,79 @@ func TestNewEpisodeComesToTheFront(t *testing.T) {
 	}
 }
 
-func TestLibraryShowsWhatIsUnplugged(t *testing.T) {
-	r := wallRig(t, []wallShow{{name: "甲", ago: 1}})
-	if err := os.Rename(filepath.Join(r.dir, "media"), filepath.Join(r.dir, "away")); err != nil {
-		t.Fatal(err)
+func (r *rig) moveAndRescan(from, to string) {
+	r.Helper()
+	if err := os.Rename(from, to); err != nil {
+		r.Fatal(err)
 	}
 	r.desk.rescan()
-	r.until("the unplugged cover", func() bool { return r.shows("甲，未看，硬盘未连接") })
-	r.see("“media”未连接，1 部番剧无法播放")
-	r.rest()
-	if r.shows("播放第 1 集，甲") {
-		t.Error("what is unplugged can be played")
+	drainDownloads(r)
+}
+
+func TestLibraryCountsAnOfflineTitleOnlyWithoutAPlayableCopy(t *testing.T) {
+	r := newRig(t, "海雾")
+	r.see("最近添加")
+	media, usb := filepath.Join(r.dir, "media"), filepath.Join(r.dir, "usb")
+	if err := os.CopyFS(usb, os.DirFS(media)); err != nil {
+		t.Fatal(err)
 	}
+	root, err := r.app.AddRoot(t.Context(), usb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.app.Scan(t.Context(), root.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.reload()
+	r.press("追番")
+	r.see("海雾，未看")
+	disconnected := filepath.Join(r.dir, "disconnected")
+	r.moveAndRescan(usb, disconnected)
+	if !r.HasExactText("“usb”未连接") || !r.shows("海雾，未看") {
+		t.Errorf("a playable copy remains: %q", r.Texts())
+	}
+	r.moveAndRescan(media, filepath.Join(r.dir, "away"))
+	if !r.HasText("2 个文件夹未连接，1 部番剧无法播放") || !r.shows("海雾，未看，硬盘未连接") {
+		t.Errorf("one show on two drives: %q", r.Texts())
+	}
+	r.moveAndRescan(disconnected, usb)
+	if !r.HasExactText("“media”未连接") || !r.shows("海雾，未看") {
+		t.Errorf("the second copy came back: %q", r.Texts())
+	}
+}
+
+func TestLibraryShowsWhatIsUnplugged(t *testing.T) {
+	r := wallRig(t, []wallShow{{name: "甲", ago: 1}, {name: "乙", ago: 1}})
+	root, away := filepath.Join(r.dir, "media"), filepath.Join(r.dir, "away")
+	title, missing := filepath.Join(root, "甲 (2024)"), filepath.Join(r.dir, "missing")
+	// The first card stays unavailable as the reason changes.
+	r.moveAndRescan(title, missing)
+	r.see("甲，未看，文件缺失")
+	r.MoveTo(r.at("甲，未看，文件缺失").Center())
+	r.rest()
+	if !r.HasExactText("文件缺失") {
+		t.Error("hovering the unavailable cover did not explain the problem")
+	}
+	r.moveAndRescan(root, away)
+	r.see("“media”未连接，2 部番剧无法播放")
+	for _, name := range []string{"甲", "乙"} {
+		r.see(name + "，未看，硬盘未连接")
+		if r.HasExactText("播放第 1 集，" + name) {
+			t.Error("what is unplugged can be played")
+		}
+	}
+	r.moveAndRescan(away, root)
+	r.see("甲，未看，文件缺失")
+	if !r.shows("乙，未看") {
+		t.Fatal("the second cover still looks disconnected")
+	}
+	r.moveAndRescan(missing, title)
+	cover := r.at("甲，未看")
+	play := ui.Point{X: cover.Center().X, Y: cover.Y + (cover.H-wallText)*.42}
+	r.MoveTo(play)
+	r.rest()
+	r.ClickAt(play)
+	r.until("play after reconnect", func() bool { return r.desk.player.Peek() != nil })
 }
 
 // The line under a cover says what the tab says it is in, from the first

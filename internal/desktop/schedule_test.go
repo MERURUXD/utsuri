@@ -172,6 +172,26 @@ func TestCalendarStates(t *testing.T) {
 	r.see("加载失败")
 }
 
+func TestCalendarTracksMissingEpisodeThroughReconnect(t *testing.T) {
+	r := newRig(t, "海雾", "夏影")
+	_, today := weekOf(time.Now())
+	openWeek(t, r, schedule.Week{}, map[string]int{"海雾": today})
+	r.see("播放《海雾》")
+	root, away := filepath.Join(r.dir, "media"), filepath.Join(r.dir, "away")
+	missing := filepath.Join(r.dir, "missing")
+	for _, step := range []struct{ from, to, want string }{
+		{filepath.Join(root, "海雾 (2024)"), missing, "文件缺失"},
+		{root, away, "硬盘未连接"},
+		{away, root, "文件缺失"},
+		{missing, filepath.Join(root, "海雾 (2024)"), "播放《海雾》"},
+	} {
+		r.moveAndRescan(step.from, step.to)
+		if !r.HasExactText(step.want) {
+			t.Errorf("want %q on the same day, got %q", step.want, r.Texts())
+		}
+	}
+}
+
 func TestCalendarFollows(t *testing.T) {
 	r := newRig(t)
 	monday, _ := weekOf(time.Now())

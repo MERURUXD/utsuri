@@ -930,7 +930,7 @@ func (d *desk) seriesHeroText(view *ui.Signal[*detail], art *ui.Signal[*domain.A
 			if v.card.Playable == 0 && v.card.Episodes > 0 {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.TextColor(soft)).Children(func() {
 					glyph(iconUnplugged, 16)
-					ui.Text(d.missingWord() + "，无法播放").Style(s.FontSize(13))
+					ui.Text(d.shelf.Peek().missingSeries(v.card.Series.ID) + "，无法播放").Style(s.FontSize(13))
 				})
 			}
 		})

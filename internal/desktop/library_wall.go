@@ -167,11 +167,17 @@ func (p *wallPage) cell(row *ui.Store[wallSection], it *ui.Store[wallItem]) {
 	key := coverKey{id, "library"}
 	card := func() domain.SeriesCard { return it.Get().title.Card }
 	missing := func() bool { c := card(); return c.Playable == 0 && c.Episodes > 0 }
-	say := ui.NewMemo(func() caption { return it.Get().caption })
-	b := ui.ButtonBase().Group().Label(func() string {
-		out := card().Series.Title + "，" + say.Get().text
+	reason := func() string {
 		if missing() {
-			out += "，" + d.missingWord()
+			return d.shelf.Get().missingSeries(id)
+		}
+		return ""
+	}
+	say := ui.NewMemo(func() caption { return it.Get().caption })
+	b := ui.ButtonBase().Group().Tooltip(reason).Label(func() string {
+		out := card().Series.Title + "，" + say.Get().text
+		if why := reason(); why != "" {
+			out += "，" + why
 		}
 		return out
 	}).OnClick(func() { d.openTitle(it.Peek().title, "library") })

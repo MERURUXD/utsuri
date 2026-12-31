@@ -106,8 +106,6 @@ func (d *desk) confirm(a pendingFile) {
 				}
 			}
 		})
-	} else {
-		guess.Set(d.missingWord())
 	}
 	send := func() {
 		if busy.Peek() {
@@ -136,7 +134,12 @@ func (d *desk) confirm(a pendingFile) {
 		ui.Row().Style(s.Gap(14)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
 				ui.Text(a.name).TruncateMiddle().Tooltip(home(a.path)).Style(strong, cut)
-				ui.Text(guess.Get).Style(s.FontSize(13), s.FixedLineHeight(19), s.TextColor(muted), s.MaxLines(2)).TooltipTruncated()
+				ui.Text(func() string {
+					if a.path == "" {
+						return d.shelf.Get().assetProblem(a.id)
+					}
+					return guess.Get()
+				}).Style(s.FontSize(13), s.FixedLineHeight(19), s.TextColor(muted), s.MaxLines(2)).TooltipTruncated()
 			})
 			plainButton("直接播放", iconPlay, func() { d.play(app.PlayRequest{Path: a.path}, heroKey{}) }).Style(s.NoShrink(true)).Disabled(a.path == "")
 		})

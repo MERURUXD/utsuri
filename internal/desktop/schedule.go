@@ -410,7 +410,10 @@ func (d *calendar) article(v *ui.Store[show], day int, in entrance) {
 				ui.Text(detail).Style(s.Width(s.Fill), cut, s.MarginTop(4), s.FontSize(d.sub), s.FixedLineHeight(20), s.TextColor(muted)).TooltipTruncated()
 			})
 			ui.Box().Style(s.Grow(1))
-			ui.DynamicOn(func() weekly { return weekly{state: week.Get().state, episode: week.Get().episode} }, func(w weekly) { d.standing(v, day, w) })
+			ui.DynamicOn(func() weekly {
+				w := week.Get()
+				return weekly{state: w.state, episode: w.episode, missing: w.missing}
+			}, func(w weekly) { d.standing(v, day, w) })
 		})
 	})
 }
@@ -437,7 +440,7 @@ func (d *calendar) standing(v *ui.Store[show], day int, w weekly) {
 		case airSeen:
 			note(iconChecked, "看过")
 		case airMissing:
-			note(iconUnplugged, d.missingWord())
+			note(iconUnplugged, w.missing)
 		case airLoading:
 			note(nil, "正在下载")
 		case airAwaited:

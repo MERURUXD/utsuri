@@ -593,7 +593,7 @@ func (d *desk) version(a domain.AssetView, on func() bool, do func()) {
 		ui.Text(release(a.Asset.Release, a.Asset.Info)).Style(small, s.NoShrink(true))
 		text := languages(a.Asset.Release.SubtitleLangs)
 		if a.Path == "" {
-			text = d.missingWord()
+			text = d.shelf.Peek().assetProblem(a.Asset.ID)
 		}
 		ui.Text(text).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true), s.TextColor(ink))
 	}).Disabled(a.Path == "")

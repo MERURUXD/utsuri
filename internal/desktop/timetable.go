@@ -142,6 +142,7 @@ type weekly struct {
 	title   string
 	state   airState
 	episode domain.EpisodeID
+	missing string
 }
 
 func (d *desk) weekly(v show, day time.Time) weekly {
@@ -168,6 +169,7 @@ func (d *desk) airingOn(v show, day time.Time, e app.SeasonEpisode, known bool) 
 			out.state = airReady
 		default:
 			out.state = airMissing
+			out.missing = d.shelf.Get().missingEpisode(local)
 		}
 		return out
 	}

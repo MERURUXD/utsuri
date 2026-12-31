@@ -582,8 +582,8 @@ func TestHomeWhileScanningFirst(t *testing.T) {
 }
 
 func TestLibraryOfflineNoteAndFavorite(t *testing.T) {
-	r := newRig(t, "海雾与口琴")
-	r.see("最近添加")
+	r := newRig(t, "海雾与口琴", "铁皮花园")
+	r.see("新添加")
 
 	// Add a second root representing a removable drive and scan it, then unplug it.
 	usb := filepath.Join(r.dir, "usb")
@@ -594,6 +594,14 @@ func TestLibraryOfflineNoteAndFavorite(t *testing.T) {
 	if err := os.WriteFile(ep, []byte("offline show ep 1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Only the opening of another series lives on the drive.
+	extra := filepath.Join(usb, "铁皮花园 (2024)", "铁皮花园 NCOP1.mkv")
+	if err := os.MkdirAll(filepath.Dir(extra), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extra, []byte("creditless opening"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	ctx := t.Context()
 	root2, err := r.app.AddRoot(ctx, usb)
 	if err != nil {
@@ -601,6 +609,10 @@ func TestLibraryOfflineNoteAndFavorite(t *testing.T) {
 	}
 	if _, err := r.app.Scan(ctx, root2.ID, nil); err != nil {
 		t.Fatal(err)
+	}
+	eps, err := r.app.Episodes(ctx, seriesByTitle(t, r.app, "铁皮花园").Series.ID)
+	if err != nil || len(eps) != 4 || !eps[3].Episode.Kind.Extra() {
+		t.Fatalf("opening not matched: %d episodes, %v", len(eps), err)
 	}
 	if err := os.RemoveAll(usb); err != nil {
 		t.Fatal(err)
@@ -614,9 +626,14 @@ func TestLibraryOfflineNoteAndFavorite(t *testing.T) {
 		return v != nil && len(v.offline()) == 1
 	})
 
+	// The drive does not explain a file that disappeared on another one.
+	r.moveAndRescan(filepath.Join(r.dir, "media", "铁皮花园 (2024)"), filepath.Join(r.dir, "missing"))
 	r.press("追番")
 	r.see("“usb”未连接，1 部番剧无法播放")
-	r.see("硬盘未连接")
+	r.see("远方的岛，未看，硬盘未连接")
+	if !r.shows("铁皮花园，未看，文件缺失") {
+		t.Errorf("a missing file blamed another disk: %q", r.Texts())
+	}
 	r.rest()
 
 	// Favorite via context menu on the library poster (with system menus enabled).

@@ -428,7 +428,7 @@ func TestCorrectEpisodeSurvivesRescanAndEmptiesSeries(t *testing.T) {
 }
 
 func TestCorrectMultiFileAndOfflineEpisode(t *testing.T) {
-	r, rootID, media := customRig(t, map[string]string{
+	r, _, media := customRig(t, map[string]string{
 		"海雾与口琴 (2024)/[A组] 海雾与口琴 - 01 [1080p].mkv": strings.Repeat("a", 120),
 		"海雾与口琴 (2024)/[B组] 海雾与口琴 - 01 [720p].mkv":  strings.Repeat("b", 120),
 	}, nil)
@@ -451,17 +451,21 @@ func TestCorrectMultiFileAndOfflineEpisode(t *testing.T) {
 	r.see("B组")
 	r.press("B组")
 	clearAndType(r, "集", "2")
+	away := filepath.Join(r.dir, "away")
+	r.moveAndRescan(media, away)
+	for _, group := range []string{"A组", "B组"} {
+		offline := false
+		for _, a := range r.AccessAll() {
+			if a.Role == ui.RoleRadio && strings.Contains(a.Name, group) && strings.Contains(a.Name, "硬盘未连接") {
+				offline = true
+			}
+		}
+		if !offline {
+			t.Errorf("%s still looks available", group)
+		}
+	}
 	r.press("保存")
 	r.until("episode 2 created", func() bool { return !r.HasText("更正识别") && r.HasText("第 2 集") })
-
-	// Now take the media folder offline and rescan so disk is offline.
-	if err := os.RemoveAll(media); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.app.Scan(t.Context(), rootID, nil); err != nil {
-		t.Fatal(err)
-	}
-	r.desk.reload()
 	r.see("硬盘未连接")
 	r.rest()
 
@@ -474,6 +478,10 @@ func TestCorrectMultiFileAndOfflineEpisode(t *testing.T) {
 	}
 	r.see("更正识别")
 	clearAndType(r, "集", "3")
+	r.moveAndRescan(away, media)
+	if r.HasText("硬盘未连接") || r.HasText("文件缺失") {
+		t.Errorf("a reconnected file still looks missing: %q", r.Texts())
+	}
 	r.press("保存")
 	r.until("offline asset corrected to ep 3", func() bool { return !r.HasText("更正识别") && r.HasText("第 3 集") })
 }

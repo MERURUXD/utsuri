@@ -88,6 +88,9 @@ type shelf struct {
 	totals   map[domain.RootID]rootTotal
 	paths    map[string]domain.SeriesID
 	revision int
+
+	unavailable   map[domain.AssetID]domain.FileState
+	offlineSeries map[domain.SeriesID]bool // no playable episode left
 }
 
 type rootTotal struct{ series, files, pending int }
@@ -329,8 +332,23 @@ func (d *desk) read(ctx context.Context, sort domain.SeriesSort) (*shelf, error)
 	if v.roots, err = d.App.Roots(ctx); err != nil {
 		return nil, err
 	}
+	// A disconnected drive does not explain missing files on other drives.
+	away := map[domain.RootID]bool{}
+	for _, root := range v.roots {
+		if !root.Online {
+			away[root.ID] = true
+		}
+	}
+	v.unavailable = make(map[domain.AssetID]domain.FileState)
+	v.offlineSeries = make(map[domain.SeriesID]bool)
 	add := func(a domain.AssetView, seen map[domain.RootID]bool) {
+		if a.Path == "" {
+			v.unavailable[a.Asset.ID] = domain.FileMissing
+		}
 		for _, src := range a.Sources {
+			if a.Path == "" && away[src.RootID] {
+				v.unavailable[a.Asset.ID] = domain.FileOffline
+			}
 			t := v.totals[src.RootID]
 			t.files++
 			if a.Asset.Match == domain.MatchPending {
@@ -358,6 +376,9 @@ func (d *desk) read(ctx context.Context, sort domain.SeriesSort) (*shelf, error)
 				if !counted[a.Asset.ID] {
 					counted[a.Asset.ID] = true
 					add(a, seen)
+				}
+				if card.Playable == 0 && !ep.Episode.Kind.Extra() && v.unavailable[a.Asset.ID] == domain.FileOffline {
+					v.offlineSeries[card.Series.ID] = true
 				}
 			}
 		}

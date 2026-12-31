@@ -63,9 +63,12 @@ func (d *desk) homeShelves(leads *ui.Memo[[]lead], row func() bool) {
 				return list[:min(len(list), columns())]
 			}, func(c domain.SeriesCard) domain.SeriesID { return c.Series.ID }, func(v *ui.Store[domain.SeriesCard]) {
 				ui.DynamicOnFunc(v.Get, func(c domain.SeriesCard) {
-					id, sub := c.Series.ID, plural(c.Episodes, "集")
-					if c.Playable == 0 && c.Episodes > 0 {
-						sub = d.missingWord()
+					id := c.Series.ID
+					sub := func() string {
+						if c.Playable == 0 && c.Episodes > 0 {
+							return d.shelf.Get().missingSeries(id)
+						}
+						return plural(c.Episodes, "集")
 					}
 					posterTile(c.Series.Title+"，"+status(c), c.Series.Title, sub, func() {
 						d.artAt(toneOf(id), c.Series.CoverPath, 152, 228, coverSide).Style(cover, s.Radius(tileRadius), s.Shadow(rest), carry(coverKey{id, shelf}, true))
@@ -107,7 +110,7 @@ func posterShelf[T any, K comparable](d *desk, items func() []T, key func(T) K, 
 	})
 }
 
-func posterTile(label, title, sub string, picture func(), do func()) ui.Element {
+func posterTile[V ui.StringValue](label, title string, sub V, picture func(), do func()) ui.Element {
 	return ui.ButtonBase().Group().Label(label).OnClick(do).Style(
 		s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(s.Fill), s.Radius(tileRadius),
 	).Children(func() {
@@ -238,7 +241,7 @@ func (d *desk) comingWeek(table func() timetable) {
 }
 
 func (d *desk) weekTile(v show, w weekly, today bool, z weekSizes) {
-	word, urgent := d.weekWord(w, today)
+	word, urgent := weekWord(w, today)
 	label := v.entry.Title
 	if word != "" {
 		label += "，" + word
@@ -257,7 +260,7 @@ func (d *desk) weekTile(v show, w weekly, today bool, z weekSizes) {
 }
 
 // weekWord says of today's episodes where they are, of later ones their number.
-func (d *desk) weekWord(w weekly, today bool) (word string, urgent bool) {
+func weekWord(w weekly, today bool) (word string, urgent bool) {
 	switch w.state {
 	case airReady:
 		return "可以播放", true
@@ -268,7 +271,7 @@ func (d *desk) weekWord(w weekly, today bool) (word string, urgent bool) {
 	case airLoading:
 		return "正在下载", false
 	case airMissing:
-		return d.missingWord(), false
+		return w.missing, false
 	case airAwaited:
 		if today {
 			return "等待发布", false

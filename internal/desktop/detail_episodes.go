@@ -249,7 +249,7 @@ func (d *desk) episodeSubline(ep app.SeasonEpisode, a *domain.AssetView, resume 
 	case ep.Local == nil:
 		parts = append(parts, "无文件")
 	case a == nil && len(ep.Local.Assets) > 0:
-		parts = append(parts, d.missingWord())
+		parts = append(parts, d.shelf.Peek().missingEpisode(ep.Local))
 	case a == nil:
 		parts = append(parts, "无文件")
 	default:

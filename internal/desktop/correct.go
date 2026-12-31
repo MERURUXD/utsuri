@@ -560,9 +560,11 @@ func (d *desk) correctBody(panel ui.Element, m *editDialog, req correctReq) {
 		a := req.ep.Assets[0]
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text(a.Asset.OriginalName).TruncateMiddle().Tooltip(home(a.Path)).Style(body, s.TextColor(muted), cut, s.Grow(1), s.MinWidth(0))
-			if a.Path == "" {
-				ui.Text(d.missingWord()).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(muted), s.NoShrink(true))
-			}
+			ui.DynamicOn(func() string { return d.shelf.Get().assetProblem(a.Asset.ID) }, func(problem string) {
+				if problem != "" {
+					ui.Text(problem).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(muted), s.NoShrink(true))
+				}
+			})
 		})
 	} else {
 		ui.Column().Style(s.Gap(4), s.MaxHeight(160), s.Overflow(s.Scroll)).Children(func() {
@@ -603,25 +605,30 @@ func (d *desk) assetOption(a domain.AssetView, on func() bool, do func()) ui.Ele
 		who = a.Asset.OriginalName
 	}
 	rel := release(a.Asset.Release, a.Asset.Info)
-	text := languages(a.Asset.Release.SubtitleLangs)
-	if a.Path == "" {
-		text = d.missingWord()
-	}
-	parts := []string{who}
+	lang := languages(a.Asset.Release.SubtitleLangs)
+	text := ui.NewMemo(func() string {
+		if problem := d.shelf.Get().assetProblem(a.Asset.ID); problem != "" {
+			return problem
+		}
+		return lang
+	})
+	label := who
 	if rel != "" {
-		parts = append(parts, rel)
-	}
-	if text != "" {
-		parts = append(parts, text)
+		label += "，" + rel
 	}
 	return option(who, on, do, func() {
 		if rel != "" {
 			ui.Text(rel).Style(small, s.NoShrink(true))
 		}
-		if text != "" {
-			ui.Text(text).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true), s.TextColor(ink))
+		ui.Show(func() bool { return text.Get() != "" }, func() {
+			ui.Text(text.Get).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true), s.TextColor(ink))
+		})
+	}).Label(func() string {
+		if sub := text.Get(); sub != "" {
+			return label + "，" + sub
 		}
-	}).Label(strings.Join(parts, "，"))
+		return label
+	})
 }
 
 func coveredEpisodes(eps []domain.EpisodeView, id domain.AssetID) []domain.EpisodeView {

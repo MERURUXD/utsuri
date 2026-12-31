@@ -130,11 +130,14 @@ func (d *desk) offlineNote() string {
 	if len(off) == 0 {
 		return ""
 	}
-	n := 0
-	for _, r := range off {
-		n += v.totals[r.ID].series
+	note := fmt.Sprintf("“%s”未连接", filepath.Base(off[0].Path))
+	if len(off) > 1 {
+		note = plural(len(off), "个文件夹未连接")
 	}
-	return fmt.Sprintf("“%s”未连接，%d 部番剧无法播放", filepath.Base(off[0].Path), n)
+	if n := len(v.offlineSeries); n > 0 {
+		note += fmt.Sprintf("，%d 部番剧无法播放", n)
+	}
+	return note
 }
 
 func (d *desk) seriesMenu(c domain.SeriesCard, dlg *editDialog) func(m *ui.Menu) {
@@ -253,9 +256,26 @@ func status(c domain.SeriesCard) string {
 	return fmt.Sprintf("%d / %d", c.Watched, c.Episodes)
 }
 
-func (d *desk) missingWord() string {
-	if v := d.shelf.Peek(); v != nil && len(v.offline()) > 0 {
+func missingWord(offline bool) string {
+	if offline {
 		return "硬盘未连接"
 	}
 	return "文件缺失"
+}
+
+func (v *shelf) missingSeries(id domain.SeriesID) string {
+	return missingWord(v != nil && v.offlineSeries[id])
+}
+
+func (v *shelf) assetProblem(id domain.AssetID) string {
+	if v == nil || v.unavailable[id] == domain.FileReady {
+		return ""
+	}
+	return missingWord(v.unavailable[id] == domain.FileOffline)
+}
+
+func (v *shelf) missingEpisode(e *domain.EpisodeView) string {
+	return missingWord(v != nil && slices.ContainsFunc(e.Assets, func(a domain.AssetView) bool {
+		return v.unavailable[a.Asset.ID] == domain.FileOffline
+	}))
 }

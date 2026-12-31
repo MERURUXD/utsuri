@@ -264,7 +264,7 @@ func (d *desk) leads() []lead {
 			l := of(c, leadAdded)
 			l.name, l.sub, l.away = "新添加", plural(c.Episodes, "集"), away
 			if away {
-				l.sub = d.missingWord()
+				l.sub = v.missingSeries(c.Series.ID)
 			}
 			l.note = l.sub
 			out = append(out, l)
@@ -318,7 +318,8 @@ func (d *desk) leadOf(now time.Time, it domain.ContinueItem) lead {
 		v.kind, v.note = leadNext, v.name
 	}
 	if v.away {
-		v.sub, v.note = "硬盘未连接", "硬盘未连接"
+		v.sub = d.shelf.Get().assetProblem(v.asset)
+		v.note = v.sub
 	}
 	return v
 }
