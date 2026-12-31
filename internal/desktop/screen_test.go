@@ -245,6 +245,26 @@ func TestPlayerHiddenTooltipReleasesEscape(t *testing.T) {
 	}
 }
 
+func TestPlayerStatusCancelsHeldTransport(t *testing.T) {
+	for _, status := range []string{"ended", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			r, p := danmakuPlayer(t, "")
+			at := r.middle("选集")
+			r.Press(at, 0)
+			if status == "ended" {
+				p.end.Set(endNext)
+			} else {
+				p.err.Set(domain.E(domain.CodeOpenFailed, "play", nil))
+			}
+			r.Frame()
+			r.Release(at)
+			if p.hold.Peek() != 0 {
+				t.Fatal("releasing the old press opened the hidden episode menu")
+			}
+		})
+	}
+}
+
 func TestPlayerStatusExcludesTransport(t *testing.T) {
 	r, p := danmakuPlayer(t, "")
 	r.Resize(900, 600)

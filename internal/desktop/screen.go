@@ -273,8 +273,10 @@ func (p *player) chrome() {
 	bottom := func() float32 { return playerBottom(p.c.Size().Get().Height) }
 	ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
 		s.Height(func() s.Length { return s.Px(panelH + bottom() + 132) }), playerShade(0), vanish(p.showTransport, 0))
-	// Idle controls stay available to screen readers. End and error actions replace them.
-	ui.Column().Label("播放控制").IgnoreInput(func() bool { return !p.showTransport() }).AccessHidden(p.statusVisible).Style(
+	// IgnoreInput keeps idle controls available to screen readers. Only
+	// end and error screens must also cancel a press already in progress.
+	ui.Column().Label("播放控制").IgnoreInput(func() bool { return !p.showTransport() }).
+		Disabled(p.statusVisible).DimDisabled(false).AccessHidden(p.statusVisible).Style(
 		s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(inset()) }),
 		s.Right(func() s.Length { return s.Px(inset()) }), s.Bottom(func() s.Length { return s.Px(bottom()) }),
 		s.Gap(controlsGap), s.TextColor(white), vanish(p.showTransport, 16)).Children(func() {
