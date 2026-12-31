@@ -213,6 +213,9 @@ func (a *App) Token(ctx context.Context) (string, error) {
 		}
 	}
 	c, err := a.readAccount(ctx)
+	if err == nil {
+		a.switchOwner(c.Account.ID)
+	}
 	if err != nil || c.Account.ID == 0 || !a.AccountAvailable() {
 		s.vault.Unlock()
 		if err == nil {
@@ -261,15 +264,21 @@ func (a *App) switchOwner(owner int) {
 	if owner == s.owner && s.session != nil {
 		return
 	}
-	if s.end != nil {
-		s.end()
-	}
-	s.session, s.end = context.WithCancel(context.Background())
+	s.refresh = nil
+	s.renew()
 	s.owner = owner
 	if a.Catalog != nil {
 		a.SetSyncOwner(owner)
 	}
 	a.wakeSync()
+}
+
+// Called under vault. Retire jobs using the old privacy policy, too.
+func (s *accountState) renew() {
+	if s.end != nil {
+		s.end()
+	}
+	s.session, s.end = context.WithCancel(context.Background())
 }
 
 func (a *App) wakeSync() {

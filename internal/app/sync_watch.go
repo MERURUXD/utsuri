@@ -97,7 +97,7 @@ func (a *App) collectWatch(ctx context.Context, owner int, options domain.SyncOp
 				ep = &domain.SyncedEpisode{}
 				r.Episodes[t.id] = ep
 			}
-			ep.Local = c.Episode
+			ep.Local, ep.Project = c.Episode, true
 			want := 0
 			if c.Watched {
 				want = 2
@@ -105,6 +105,17 @@ func (a *App) collectWatch(ctx context.Context, owner int, options domain.SyncOp
 			setValue(&ep.SyncValue, want, !c.Manual, c.At)
 			if c.Watched && (r.Status.Value == int(domain.Wish) || r.Status.Value == 0 && !options.NoAutoCollect && !r.Missing) {
 				setValue(&r.Status, int(domain.Doing), true, c.At)
+			}
+			if !c.Watched && r.Status.Auto && r.Status.Dirty && r.Status.Sent == nil {
+				watching := false
+				for _, e := range r.Episodes {
+					if e.Value == 2 && e.Dirty {
+						watching = true
+					}
+				}
+				if !watching || r.Status.Value == int(domain.Done) {
+					r.Status.Value, r.Status.Dirty = r.Status.Base, false
+				}
 			}
 			changed = true
 		})

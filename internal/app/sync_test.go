@@ -254,3 +254,77 @@ func TestSyncCanceledAccount(t *testing.T) {
 		t.Fatal("retired session succeeded")
 	}
 }
+
+func TestSyncLargeCollectionUsesBoundedBackgroundReads(t *testing.T) {
+	ctx := t.Context()
+	const total = 2050
+	pages, details := 0, 0
+	a := ratingApp(t, func(r *http.Request) (int, string) {
+		if r.Method != "GET" {
+			t.Fatal("unexpected write")
+		}
+		if strings.HasSuffix(r.URL.Path, "/collections") {
+			pages++
+			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			var rows []string
+			for i := offset + 1; i <= min(total, offset+limit); i++ {
+				status := 2
+				if i == total {
+					status = 3
+				}
+				rows = append(rows, subjectReply(i, status, 0, true, 12))
+			}
+			return 200, fmt.Sprintf(`{"total":%d,"offset":%d,"data":[%s]}`, total, offset, strings.Join(rows, ","))
+		}
+		if strings.HasSuffix(r.URL.Path, "/episodes") {
+			details++
+			if details == 1 && !strings.Contains(r.URL.Path, "/2050/") {
+				t.Fatal("backlog before active titles", r.URL)
+			}
+			return 200, `{"total":0,"data":[]}`
+		}
+		parts := strings.Split(r.URL.Path, "/")
+		id, _ := strconv.Atoi(parts[len(parts)-1])
+		return 200, subjectReply(id, 2, 0, true, 12)
+	})
+	signInRating(t, a)
+	for pass := 1; pass <= 2; pass++ {
+		changed, err := a.syncCollections(ctx, syncScheduled, 0)
+		followOK(t, err)
+		if pages != 41 || details != pass*4 || changed != (pass == 1) {
+			t.Fatal(pass, pages, details, changed)
+		}
+		titles, err := a.Collection(ctx, "", domain.SortTitle)
+		followOK(t, err)
+		if len(titles) != total {
+			t.Fatal(len(titles))
+		}
+	}
+}
+
+func TestSyncLocalWatchBeforeFirstLogin(t *testing.T) {
+	ctx := t.Context()
+	s := collectionServer{t: t, status: 3, state: []int{0, 0}}
+	a := ratingApp(t, s.serve)
+	eps := syncShow(t, a, 2)
+	id := eps[0].Episode.ID
+	followOK(t, a.SetWatched(ctx, id, true))
+	signInRating(t, a)
+	followOK(t, a.SyncCollections(ctx))
+	v, err := a.EpisodeByID(ctx, id)
+	followOK(t, err)
+	if !v.Watch.Watched || len(s.writes) > 0 {
+		t.Fatal(v.Watch, s.writes)
+	}
+	preview, err := a.ImportPreview(ctx)
+	followOK(t, err)
+	if preview.Episodes != 1 {
+		t.Fatal(preview)
+	}
+	followOK(t, a.ConfirmImport(ctx, preview, true))
+	followOK(t, a.SyncCollections(ctx))
+	if !slices.Equal(s.writes, []string{"episodes [11] 2"}) {
+		t.Fatal(s.writes)
+	}
+}

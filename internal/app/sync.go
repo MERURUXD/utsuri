@@ -23,7 +23,7 @@ const (
 
 type collectionSync struct {
 	*App
-	ctx             context.Context
+	ctx, session    context.Context
 	owner           int
 	username, token string
 	options         domain.SyncOptions
@@ -86,20 +86,25 @@ func (a *App) syncCollections(ctx context.Context, mode syncMode, id int) (bool,
 	if err != nil {
 		return false, err
 	}
-	status, err := a.SyncState(ctx, me.ID)
-	if err != nil {
-		return false, err
-	}
-	c := collectionSync{App: a, ctx: ctx, owner: me.ID, options: status.Options, now: a.d.Clock(), username: cmp.Or(me.Name, strconv.Itoa(me.ID))}
-	c.changed, err = a.collectWatch(ctx, c.owner, c.options)
-	if err != nil || me.ID == 0 || !a.AccountAvailable() || c.options.Disabled {
-		return c.changed, err
-	}
 	a.account.vault.Lock()
 	life, owner := a.account.session, a.account.owner
 	a.account.vault.Unlock()
 	if me.ID != owner {
-		return c.changed, nil
+		return false, context.Canceled
+	}
+	status, err := a.SyncState(ctx, me.ID)
+	if err != nil {
+		return false, err
+	}
+	c := collectionSync{App: a, ctx: ctx, session: life, owner: me.ID, options: status.Options, now: a.d.Clock(), username: cmp.Or(me.Name, strconv.Itoa(me.ID))}
+	defer func() {
+		if c.changed {
+			a.wakeFollows()
+		}
+	}()
+	c.changed, err = a.collectWatch(ctx, c.owner, c.options)
+	if err != nil || me.ID == 0 || !a.AccountAvailable() || c.options.Disabled {
+		return c.changed, err
 	}
 	var cancel context.CancelFunc
 	c.ctx, cancel = context.WithCancel(ctx)
@@ -124,8 +129,8 @@ func (a *App) syncCollections(ctx context.Context, mode syncMode, id int) (bool,
 	a.account.vault.Lock()
 	same := life == a.account.session
 	a.account.vault.Unlock()
-	if !same {
-		return c.changed, nil
+	if !same || life.Err() != nil {
+		return c.changed, context.Canceled
 	}
 	if mode == syncDetail {
 		// A detail refresh is read-only, even if the user edits a score
@@ -155,6 +160,9 @@ func (a *App) syncCollections(ctx context.Context, mode syncMode, id int) (bool,
 			return c.changed, err
 		}
 		err = a.updateStatus(c.ctx, c.owner, func(s *domain.SyncStatus) {
+			if s.Full.IsZero() {
+				c.changed = true
+			}
 			s.Active = c.now
 			if full {
 				s.Full = c.now
@@ -202,12 +210,15 @@ func (c *collectionSync) work(mode syncMode) ([]domain.SyncRecord, error) {
 	if err != nil || mode != syncScheduled {
 		return rows, err
 	}
+	rows = slices.DeleteFunc(rows, func(r domain.SyncRecord) bool {
+		return r.Missing || !retryable(r, c.now)
+	})
 	due, err := c.DueSync(c.ctx, c.owner, c.now.Add(-15*time.Minute), c.now.Add(-day), 4)
 	return append(rows, due...), err
 }
 
 func retryable(r domain.SyncRecord, now time.Time) bool {
-	if r.Failure != "" && now.Sub(r.Checked) < 15*time.Minute {
+	if r.Failure == domain.CodeInvalidArgument || r.Failure != "" && now.Sub(r.Checked) < 15*time.Minute {
 		return false
 	}
 	if r.Status.Conflict != nil {
@@ -266,6 +277,7 @@ func (c *collectionSync) pullList(old []domain.SyncRecord, full bool) (map[int]d
 		err = c.EditSync(c.ctx, c.owner, batch, 0, func(r *domain.SyncRecord) {
 			if missing[r.Subject.ID] {
 				r.Missing = true
+				c.changed = true
 				return
 			}
 			c.mergeSubject(r, incoming[r.Subject.ID])
@@ -277,7 +289,18 @@ func (c *collectionSync) pullList(old []domain.SyncRecord, full bool) (map[int]d
 	return incoming, nil
 }
 
+type collectionView struct {
+	title, date, cover string
+	status, score      int
+	missing, pending   bool
+}
+
+func visible(r *domain.SyncRecord) collectionView {
+	return collectionView{r.Subject.Title, r.Subject.AirDate, r.Subject.CoverURL, r.Status.Value, r.Score.Value, r.Missing, r.Pending()}
+}
+
 func (c *collectionSync) mergeSubject(r *domain.SyncRecord, remote domain.Collection) {
+	before := visible(r)
 	if remote.Subject.Title != "" {
 		remote.Subject.Episodes = cmp.Or(remote.Subject.Episodes, r.Subject.Episodes)
 		r.Subject = remote.Subject
@@ -288,6 +311,7 @@ func (c *collectionSync) mergeSubject(r *domain.SyncRecord, remote domain.Collec
 		absent := 0
 		r.Status.Conflict = &absent
 		r.Status.Dirty = true
+		c.changed = c.changed || before != visible(r)
 		return
 	}
 	observe(&r.Status, int(remote.Type), c.now)
@@ -295,5 +319,5 @@ func (c *collectionSync) mergeSubject(r *domain.SyncRecord, remote domain.Collec
 	if remote.Type == 0 && r.Missing {
 		r.Episodes = nil
 	}
-	c.changed = true
+	c.changed = c.changed || before != visible(r)
 }

@@ -29,6 +29,9 @@ func (c *collectionSync) send(id int, fields []int, value int, write func([]int)
 	if err := c.ctx.Err(); err != nil {
 		return err
 	}
+	if err := c.session.Err(); err != nil {
+		return err
+	}
 	if err := write(batch); err != nil {
 		return err
 	}
@@ -64,10 +67,29 @@ func field(r *domain.SyncRecord, key int) *domain.SyncValue {
 	return nil
 }
 
+// A GET can span a local correction. Fold newer receipts before deciding
+// what to send and before deriving a whole-subject completion.
+func (c *collectionSync) latestWatch() error {
+	changed, err := c.collectWatch(c.ctx, c.owner, c.options)
+	c.changed = c.changed || changed
+	return err
+}
+
 func (c *collectionSync) pushStatus(r domain.SyncRecord) error {
 	id := r.Subject.ID
 	if !r.Status.Dirty || r.Status.Value == 0 || r.Status.Conflict != nil {
 		return nil
+	}
+	if r.Status.Auto && len(r.Episodes) > 0 {
+		targets, err := c.localTargets(c.ctx, id)
+		if err != nil {
+			return err
+		}
+		for key, e := range r.Episodes {
+			if e.Local != 0 && (e.Dirty || r.Status.Value == int(domain.Done)) && targets[key] != e.Local {
+				return domain.E(domain.CodeConflict, "episode mapping changed", nil)
+			}
+		}
 	}
 	var private *bool
 	if r.Status.Base == 0 {
@@ -97,6 +119,11 @@ func (c *collectionSync) one(id int, observed *domain.Collection, refresh bool) 
 			}
 		}
 		observed = &row
+	}
+	if r.Pending() {
+		if err = c.latestWatch(); err != nil {
+			return err
+		}
 	}
 	err = c.edit(id, func(r *domain.SyncRecord) {
 		c.mergeSubject(r, *observed)
@@ -157,6 +184,9 @@ func (c *collectionSync) syncEpisodes(id int) error {
 	if err != nil {
 		return err
 	}
+	if err = c.latestWatch(); err != nil {
+		return err
+	}
 	targets, err := c.localTargets(c.ctx, id)
 	if err != nil {
 		return err
@@ -181,13 +211,18 @@ func (c *collectionSync) syncEpisodes(id int) error {
 				r.Failure = domain.CodeConflict
 				continue
 			}
+			oldValue, oldLocal := e.Value, e.Local
 			e.Local = local
+			e.Project = e.Project || v.Type == 2 || e.Value == 2
 			at := v.UpdatedAt
 			if at.IsZero() {
 				at = c.now
 			}
 			wasDone := e.Dirty && e.Value == 2
 			observe(&e.SyncValue, v.Type, at)
+			if oldValue != e.Value || oldLocal != local && e.Project {
+				c.changed = true
+			}
 			if e.Value == 2 && wasDone && e.Conflict == nil {
 				advanced = true
 			}
@@ -200,6 +235,9 @@ func (c *collectionSync) syncEpisodes(id int) error {
 				if e.Dirty {
 					r.Failure = domain.CodeConflict
 				} else {
+					if e.Project {
+						c.changed = true
+					}
 					delete(r.Episodes, key)
 				}
 			}
@@ -222,6 +260,9 @@ func (c *collectionSync) syncEpisodes(id int) error {
 	}
 	if !advanced {
 		return nil
+	}
+	if err = c.latestWatch(); err != nil {
+		return err
 	}
 	err = c.edit(id, func(r *domain.SyncRecord) {
 		if r.Status.Value == int(domain.Doing) && !r.Status.Dirty && finishedSubject(*r, list, c.now) {

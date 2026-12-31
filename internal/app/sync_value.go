@@ -48,6 +48,7 @@ func (a *App) editCollection(ctx context.Context, id int, edit func(*domain.Sync
 	}
 	err = a.EditSync(ctx, me.ID, []int{id}, 0, func(r *domain.SyncRecord) { r.Failure = ""; edit(r) })
 	if err == nil {
+		a.wakeFollows()
 		a.wakeSync()
 	}
 	return err
@@ -62,6 +63,9 @@ func (a *App) SetCollection(ctx context.Context, subject domain.Subject, kind do
 	return a.editCollection(ctx, subject.ID, func(r *domain.SyncRecord) {
 		if subject.Title != "" || r.Subject.Title == "" {
 			r.Subject = subject
+		}
+		if r.Missing && r.Status.Base == 0 {
+			r.Missing = false
 		}
 		setValue(&r.Status, int(kind), false, a.d.Clock())
 	})
@@ -94,6 +98,11 @@ func (a *App) SetSyncOptions(ctx context.Context, options domain.SyncOptions) er
 	}
 	err = a.updateStatus(ctx, me.ID, func(v *domain.SyncStatus) { v.Options = options })
 	if err == nil {
+		a.account.vault.Lock()
+		if me.ID == a.account.owner {
+			a.account.renew()
+		}
+		a.account.vault.Unlock()
 		a.wakeSync()
 	}
 	return err
@@ -171,6 +180,7 @@ func (a *App) ResolveSyncConflict(ctx context.Context, c SyncConflict, keepLocal
 	if !resolved {
 		return domain.E(domain.CodeConflict, "collection changed", nil)
 	}
+	a.wakeFollows()
 	a.wakeSync()
 	return nil
 }
