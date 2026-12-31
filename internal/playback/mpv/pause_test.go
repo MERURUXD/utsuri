@@ -22,7 +22,15 @@ func playWithHeldReports(t *testing.T) (*playback.Player, *heldPauseReports) {
 	p := playback.New(b, playback.Options{})
 	t.Cleanup(func() { must(t, p.Close()) })
 	must(t, p.Load(t.Context(), []playback.Item{{Path: file}}, 0))
-	b.reports <- wait(t, b.Backend, 1, playback.EventLoaded)
+	loaded := wait(t, b.Backend, 1, playback.EventLoaded)
+	paused, err := b.Paused(t.Context())
+	must(t, err)
+	if !paused {
+		t.Fatal("native playback started before the session received the load event")
+	}
+	b.reports <- loaded
+	// Let the initial resume reach the observer before testing later toggles.
+	b.reports <- b.report(t, false)
 	return p, b
 }
 
