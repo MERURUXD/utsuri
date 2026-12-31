@@ -108,8 +108,8 @@ func TestOpeningAndSeeks(t *testing.T) {
 		check(t, p.SetSpeed(c, 2))
 		check(t, p.SeekTo(c, 10*time.Second, SeekExact))
 		synctest.Wait()
-		if len(m.State().Seeks) != 0 || m.State().Opens[0].Start != time.Second {
-			t.Fatal(m.State())
+		if v := m.State(); !v.Paused || len(v.Seeks) != 0 || v.Opens[0].Start != time.Second {
+			t.Fatal(v)
 		}
 		emit(t, m, Event{Kind: EventLoaded, Generation: 1, Duration: time.Minute})
 		if v := m.State(); !v.Paused || v.Volume != 34 || !v.Muted || v.Speed != 2 || !slices.Equal(v.Seeks, []time.Duration{10 * time.Second}) {
@@ -145,6 +145,9 @@ func TestOpeningAndSeeks(t *testing.T) {
 		}
 		check(t, p.Next(c))
 		synctest.Wait()
+		if !m.State().Paused {
+			t.Fatal("the new file started before its mute and volume settings were applied")
+		}
 		emit(t, m, Event{Generation: 2, Kind: EventLoaded, Duration: time.Minute})
 		if s := p.Snapshot(); s.Volume != 34 || !s.Muted || s.Speed != 2 || s.State != StatePlaying || m.State().Paused {
 			t.Fatal(s)

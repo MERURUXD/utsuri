@@ -296,7 +296,9 @@ func (s *session) open(index int) error {
 		// Before the file, or its first frames would wait for the compiler.
 		s.applyUpscale()
 	}
-	req := OpenRequest{Generation: s.Generation, Path: item.Path, Start: item.Start}
+	// Open silently. EventLoaded applies volume, mute and speed before
+	// honoring the latest play or pause request.
+	req := OpenRequest{Generation: s.Generation, Path: item.Path, Start: item.Start, Paused: true}
 	s.enqueue(func(ctx context.Context) error { return s.backend.Open(ctx, req) }, func(err error) {
 		s.end(OutcomeError, err)
 		s.stop()
