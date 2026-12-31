@@ -703,6 +703,7 @@ func (d *desk) seriesHeroText(v *detail, hasBackdrop, darkHero, windowDark bool,
 	c := ui.Current()
 	m := d.heroMetricsPeek()
 	series := v.card.Series
+	resume := d.nextResume(v)
 	sub := v.meta.Subject
 	// These measures fit the narrowest page in each size class. Keep the
 	// synopsis at whole Chinese characters and off the bright half of a scene.
@@ -769,7 +770,7 @@ func (d *desk) seriesHeroText(v *detail, hasBackdrop, darkHero, windowDark bool,
 	buildBody := func() {
 		ui.Column().Style(s.Align(s.Start), s.Gap(16), s.Width(titleW)).Children(func() {
 			ui.Column().Style(s.Align(s.Start), s.Gap(8), s.Width(s.Fill)).Children(func() {
-				if facts := heroFacts(v); len(facts) > 0 {
+				if facts := heroFacts(v, resume.at > 0); len(facts) > 0 {
 					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(16), s.GapY(4)).Children(func() {
 						for _, fact := range facts {
 							ui.Text(fact).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.FixedLineHeight(20),
@@ -830,8 +831,8 @@ func (d *desk) seriesHeroText(v *detail, hasBackdrop, darkHero, windowDark bool,
 			}
 
 			ui.Column().Style(s.Gap(12), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
-				d.heroButtons(v, m.small, tab, dlg, choose)
-				d.heroStatusLine(v, m.small, darkHero)
+				d.heroButtons(v, resume.at > 0, m.small, tab, dlg, choose)
+				d.heroStatusLine(v, resume, m.small, darkHero)
 			})
 
 			if v.failed {
@@ -898,7 +899,7 @@ func knownEpisodes(v *detail) (n int, whole bool) {
 	return max(n, v.card.Episodes), whole
 }
 
-func heroFacts(v *detail) []string {
+func heroFacts(v *detail, resuming bool) []string {
 	c, sub := v.card, v.meta.Subject
 	var parts []string
 	if c.Series.Year > 0 {
@@ -916,7 +917,9 @@ func heroFacts(v *detail) []string {
 	case total > 0:
 		parts = append(parts, fmt.Sprintf("%d 集", total))
 	}
-	if c.Episodes > 0 {
+	if c.Watched == 0 && resuming {
+		parts = append(parts, "在看")
+	} else if c.Episodes > 0 {
 		parts = append(parts, seen(c.Watched, total))
 	}
 	if v.entry != nil && v.entry.Weekday != noWeekday {
@@ -940,7 +943,7 @@ func seriesKindWord(k domain.SeriesKind) string {
 	return ""
 }
 
-func (d *desk) heroButtons(v *detail, compact bool, tab *ui.Signal[int], dlg *editDialog, choose func()) {
+func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int], dlg *editDialog, choose func()) {
 	c := v.card
 	sub := v.meta.Subject
 	if sub.ID > 0 {
@@ -961,7 +964,7 @@ func (d *desk) heroButtons(v *detail, compact bool, tab *ui.Signal[int], dlg *ed
 	switch next := c.Next; {
 	case next == nil && c.Watched > 0:
 		playLabel = "重看"
-	case next != nil && resume(v, next.ID) > 0:
+	case next != nil && resuming:
 		playLabel = "继续" + episodeName(*next)
 	case next != nil:
 		playLabel = "播放" + episodeName(*next)
@@ -1043,27 +1046,8 @@ func (d *desk) heroFollowButton(sub domain.Subject, compact bool) {
 	})
 }
 
-func (d *desk) heroStatusLine(v *detail, compact, darkHero bool) {
-	// In-progress episode info.
-	var progRatio float64
-	var remText string
-	if next := v.card.Next; next != nil {
-		for _, e := range v.eps {
-			if e.Episode.ID == next.ID {
-				if k := started(e); k > 0 {
-					if a := local(e); a != nil && a.Progress != nil {
-						total := duration(*a)
-						if total > a.Progress.Position {
-							progRatio = k
-							remText = "还剩" + spaced(total-a.Progress.Position)
-						}
-					}
-				}
-				break
-			}
-		}
-	}
-
+func (d *desk) heroStatusLine(v *detail, resume episodeResume, compact, darkHero bool) {
+	progRatio := resume.ratio()
 	subID := v.meta.Subject.ID
 	type statusKey struct {
 		hasFollow bool
@@ -1085,7 +1069,7 @@ func (d *desk) heroStatusLine(v *detail, compact, darkHero bool) {
 
 	ui.DynamicOn(readFollow, func(fk statusKey) {
 		showFollowStatus := fk.hasFollow && fk.text != ""
-		showProgress := progRatio > 0 && remText != ""
+		showProgress := progRatio > 0
 		if !showProgress && !showFollowStatus {
 			return
 		}
@@ -1097,7 +1081,7 @@ func (d *desk) heroStatusLine(v *detail, compact, darkHero bool) {
 						width = 120
 					}
 					done(progRatio, 4, darkHero).Style(s.Width(width))
-					ui.Text(remText).Style(small, s.FontFeatures("tnum"), s.FontWeight(s.Medium), s.TextColor(soft), s.NoWrap(true))
+					ui.Text("还剩"+spaced(resume.total-resume.at)).Style(small, s.FontFeatures("tnum"), s.FontWeight(s.Medium), s.TextColor(soft), s.NoWrap(true))
 				})
 			}
 			if showFollowStatus {

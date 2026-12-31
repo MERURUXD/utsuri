@@ -51,17 +51,20 @@ func assetID(i playback.Item) (domain.AssetID, bool) {
 	return domain.AssetID(id), err == nil && id > 0
 }
 
-// item starts at the saved position unless the episode was finished after that
-// position was saved, possibly in another version. Progress made later belongs
-// to a new viewing and resumes.
+// ResumePosition returns the playback start for this file. Finishing an
+// episode, even in another version, invalidates earlier progress. Progress
+// made later belongs to a new viewing and resumes.
+func (a *App) ResumePosition(p *domain.PlaybackProgress, w domain.EpisodeWatch) time.Duration {
+	if w.Watched && (p == nil || w.WatchedAt != nil && !p.UpdatedAt.After(*w.WatchedAt)) {
+		return 0
+	}
+	return watch.ResumePosition(p, a.d.Policy)
+}
+
 func (a *App) item(v domain.AssetView, w domain.EpisodeWatch) playback.Item {
-	i := playback.Item{Path: v.Path, Title: filepath.Base(v.Path)}
+	i := playback.Item{Path: v.Path, Title: filepath.Base(v.Path), Start: a.ResumePosition(v.Progress, w)}
 	if v.Asset.ID != 0 {
 		i.Key = strconv.FormatInt(int64(v.Asset.ID), 10)
-	}
-	stale := w.Watched && (v.Progress == nil || w.WatchedAt != nil && !v.Progress.UpdatedAt.After(*w.WatchedAt))
-	if !stale {
-		i.Start = watch.ResumePosition(v.Progress, a.d.Policy)
 	}
 	return i
 }

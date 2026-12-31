@@ -448,6 +448,7 @@ func (d *desk) seriesPage(r route) {
 						logo        *chosenLogo
 						small       bool
 						compact     bool
+						resume      bool
 					}
 					ui.DynamicOn(func() heroTextKey {
 						v := view.Get()
@@ -465,6 +466,7 @@ func (d *desk) seriesPage(r route) {
 							logo:        logoSig.Get(),
 							small:       hm.small,
 							compact:     d.room() < 800,
+							resume:      d.prefs.Get().Resume,
 						}
 					}, func(k heroTextKey) {
 						if k.v == nil {
@@ -526,21 +528,33 @@ func local(e domain.EpisodeView) *domain.AssetView {
 	return best
 }
 
-func resume(v *detail, id domain.EpisodeID) float64 {
-	for _, e := range v.eps {
-		if e.Episode.ID == id {
-			return started(e)
-		}
+type episodeResume struct {
+	at, total time.Duration
+}
+
+func (r episodeResume) ratio() float64 {
+	if r.total > r.at {
+		return float64(r.at) / float64(r.total)
 	}
 	return 0
 }
 
-// started is how far into an unfinished episode the user is, from 0 to 1.
-func started(e domain.EpisodeView) float64 {
-	if a := local(e); a != nil && a.Progress != nil && !a.Progress.Completed && !e.Watch.Watched && a.Progress.Duration > 0 && a.Progress.Position.Seconds() >= 5 {
-		return a.Progress.Position.Seconds() / a.Progress.Duration.Seconds()
+func (d *desk) resumeFor(a *domain.AssetView, w domain.EpisodeWatch) episodeResume {
+	if a == nil || a.Progress == nil || !d.prefs.Peek().Resume {
+		return episodeResume{}
 	}
-	return 0
+	return episodeResume{d.App.ResumePosition(a.Progress, w), duration(*a)}
+}
+
+func (d *desk) nextResume(v *detail) episodeResume {
+	if next := v.card.Next; next != nil {
+		for _, e := range v.eps {
+			if e.Episode.ID == next.ID {
+				return d.resumeFor(local(e), e.Watch)
+			}
+		}
+	}
+	return episodeResume{}
 }
 
 func seen(watched, all int) string {

@@ -229,9 +229,9 @@ func episodeAirDate(ep app.SeasonEpisode) string {
 	return ""
 }
 
-func (d *desk) episodeSubline(ep app.SeasonEpisode, a *domain.AssetView, k float64, v *detail) string {
-	if k > 0 && a != nil && a.Progress != nil {
-		return "看到 " + clock(a.Progress.Position)
+func (d *desk) episodeSubline(ep app.SeasonEpisode, a *domain.AssetView, resume episodeResume, v *detail) string {
+	if resume.at > 0 {
+		return "看到 " + clock(resume.at)
 	}
 	date := shortAirDate(episodeAirDate(ep))
 	if !ep.Aired {
@@ -424,11 +424,12 @@ func (d *desk) seriesEpisodesSection(
 			tabIdx int
 			stills bool
 			grid   bool
+			resume bool
 		}
 		ui.DynamicOn(func() bodyKey {
 			i := min(max(tab.Get(), 0), len(seasons)-1)
 			st := seasonHasStills(seasons[i], art.Get())
-			return bodyKey{tabIdx: i, stills: st, grid: st && gridMode.Get()}
+			return bodyKey{tabIdx: i, stills: st, grid: st && gridMode.Get(), resume: d.prefs.Get().Resume}
 		}, func(k bodyKey) {
 			sn := seasons[k.tabIdx]
 			dir := *tabDir
@@ -606,12 +607,12 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 	h := float32(math.Round(float64(w * 9 / 16)))
 	look := toneOf(v.card.Series.ID)
 	var a *domain.AssetView
-	var k float64
+	var resume episodeResume
 	var watched bool
 	var key any = heroKey{v.card.Series.ID}
 	if ep.Local != nil {
 		a = local(*ep.Local)
-		k = started(*ep.Local)
+		resume = d.resumeFor(a, ep.Local.Watch)
 		watched = ep.Local.Watch.Watched
 		if a != nil {
 			key = stillKey{a.Asset.ID, look}
@@ -627,7 +628,8 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 	if title != "" {
 		line1 += "　" + title
 	}
-	sub := d.episodeSubline(ep, a, k, v)
+	k := resume.ratio()
+	sub := d.episodeSubline(ep, a, resume, v)
 	accessLabel := strings.TrimSpace(name + " " + title)
 
 	card := ui.Row().Group()
@@ -672,7 +674,7 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 						ui.Show(func() bool { return img.Get() != nil }, func() {
 							ui.Image(func() ui.ImageSource { return img.Get() }).Fit(ui.Cover).AccessHidden(true).Style(cover, s.Width(s.Fill), s.Height(s.Fill))
 						})
-						unseen := !watched && k == 0
+						unseen := !watched && resume.at == 0
 						if unseen && st.Veiled != "" {
 							veiled := d.gallery.hold(picture{st.Veiled, px})
 							ui.Show(func() bool { return d.prefs.Get().BlurStills && veiled.Get() != nil }, func() {
@@ -698,7 +700,7 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 
 		// Text row below picture.
 		ui.Row().Style(s.Gap(8), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
-			episodeCaption(action, line1, sub, k > 0 || isCurrent, ep.Aired, 0)
+			episodeCaption(action, line1, sub, resume.at > 0 || isCurrent, ep.Aired, 0)
 			if ep.Local != nil && len(ep.Local.Assets) > 1 {
 				d.versions(*ep.Local, key, nil)
 			}
@@ -756,12 +758,12 @@ func (d *desk) numberGrid(
 func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 	look := toneOf(v.card.Series.ID)
 	var a *domain.AssetView
-	var k float64
+	var resume episodeResume
 	var watched bool
 	var key any = heroKey{v.card.Series.ID}
 	if ep.Local != nil {
 		a = local(*ep.Local)
-		k = started(*ep.Local)
+		resume = d.resumeFor(a, ep.Local.Watch)
 		watched = ep.Local.Watch.Watched
 		if a != nil {
 			key = stillKey{a.Asset.ID, look}
@@ -778,7 +780,8 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 			line1 = name
 		}
 	}
-	sub := d.episodeSubline(ep, a, k, v)
+	k := resume.ratio()
+	sub := d.episodeSubline(ep, a, resume, v)
 	accessLabel := strings.TrimSpace(name + " " + title)
 
 	card := ui.Row().Group()
@@ -830,7 +833,7 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 				})
 			}
 		})
-		episodeCaption(action, line1, sub, k > 0 || isCurrent, ep.Aired, k)
+		episodeCaption(action, line1, sub, resume.at > 0 || isCurrent, ep.Aired, k)
 		if ep.Local != nil && len(ep.Local.Assets) > 1 {
 			d.versions(*ep.Local, key, compact)
 		}
