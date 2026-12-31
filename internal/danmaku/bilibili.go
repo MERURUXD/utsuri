@@ -245,6 +245,9 @@ func (b *Bilibili) Comments(ctx context.Context, id int64, refresh bool) ([]Comm
 	var list []Comment
 	at, err := b.get(ctx, fmt.Sprintf("https://comment.bilibili.com/%d.xml", id), refresh, func(data []byte) (err error) {
 		list, err = ParseXML(strings.NewReader(string(data)))
+		if err == nil && len(list) == 0 {
+			return errEmptyComments
+		}
 		return err
 	})
 	return list, at, err
