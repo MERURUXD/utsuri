@@ -43,7 +43,7 @@ func (a *App) Seasons(eps []domain.EpisodeView, m domain.Metadata) []Season {
 			} else if v.Episode.Absolute != nil {
 				row.Number = *v.Episode.Absolute
 			}
-			if p, ok := places.FindEpisode(v); ok {
+			if p, ok := places.FindEpisode(v); ok && !p.Doubt && p.Subject > 0 && p.Episode.ID > 0 {
 				n = cmp.Or(numbering.SeasonOf(v), p.Season)
 				row.Number = cmp.Or(places.SeasonNumber(p.Subject, p.Episode.ID), row.Number)
 				k := key{p.Subject, p.Episode.ID}
@@ -64,12 +64,12 @@ func (a *App) Seasons(eps []domain.EpisodeView, m domain.Metadata) []Season {
 			g = &Season{Number: part.Season}
 			groups[part.Season] = g
 		}
-		if g == nil || part.Subject.ID == 0 {
+		if g == nil || part.Subject.ID <= 0 {
 			continue
 		}
 		g.Subjects = append(g.Subjects, part.Subject)
 		for _, e := range part.Episodes {
-			if e.ID == 0 || placed[key{part.Subject.ID, e.ID}] {
+			if e.ID <= 0 || placed[key{part.Subject.ID, e.ID}] {
 				continue
 			}
 			_, err := time.Parse(time.DateOnly, e.AirDate)
