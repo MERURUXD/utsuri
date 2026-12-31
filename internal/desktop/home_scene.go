@@ -3,7 +3,6 @@ package desktop
 import (
 	"fmt"
 	"math"
-	"slices"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
@@ -76,17 +75,15 @@ func (d *desk) followLook(v lead) {
 	if id == 0 {
 		return
 	}
-	k, on := d.sceneLook(id), true
-	ui.OnCleanup(func() { on = false })
-	alive := func() bool { return on }
+	k := d.sceneLook(id)
 	backdrop := func() string { return d.artOf(id).Backdrop }
 	ui.Watch(backdrop, func(file, _ string) {
 		if file != "" {
-			d.resolveBackdropLook(file, v.tone(), k.backdrop, func() bool { return on && d.artOf(id).Backdrop == file })
+			d.resolveBackdropLook(file, v.tone(), k.backdrop, d.heroRequest())
 		}
 	})
 	if v.cover != "" {
-		d.resolveCoverLook(v.cover, v.tone(), k.cover, alive)
+		d.resolveCoverLook(v.cover, v.tone(), k.cover, d.heroRequest())
 	}
 	type need struct {
 		logos string
@@ -114,9 +111,7 @@ func (d *desk) followLook(v lead) {
 			wash = n.look.dark
 		}
 		logos := d.picturesOf(id).Peek().Logos
-		d.resolveLogo(logos, n.dark, wash, n.look.hue, n.look.hasHue, n.scale, k.logo, func() bool {
-			return on && slices.Equal(logos, d.picturesOf(id).Peek().Logos) && (c.Theme().Dark || k.backdrop.Peek().darkLeft) == n.dark
-		})
+		d.resolveLogo(logos, n.dark, wash, n.look.hue, n.look.hasHue, n.scale, k.logo, d.heroRequest())
 	})
 }
 

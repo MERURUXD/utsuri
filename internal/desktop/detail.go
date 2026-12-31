@@ -161,7 +161,13 @@ func (d *desk) seriesPage(r route) {
 
 	lightW, darkW := washColors(0, 0, false, t)
 	bpLook := ui.NewSignal(backdropLook{hue: unread, light: lightW, dark: darkW})
-	cvLook := ui.NewSignal(defaultCoverLook(t))
+	initialCover := defaultCoverLook(t)
+	if known != nil {
+		if cached, ok := d.artCache.covers[known.card.Series.CoverPath]; ok {
+			initialCover = cached
+		}
+	}
+	cvLook := ui.NewSignal(initialCover)
 	logoSig := ui.NewSignal[*chosenLogo](nil)
 	if scene != nil && hadBackdropAtOpen {
 		bpLook, logoSig = ui.NewSignal(scene.backdrop.Peek()), ui.NewSignal(scene.logo.Peek())
@@ -195,7 +201,7 @@ func (d *desk) seriesPage(r route) {
 
 	// Keep backdrop analysis synced with the backdrop file.
 	ui.Watch(func() string { return art.Get().Backdrop }, func(file, _ string) {
-		d.resolveBackdropLook(file, t, bpLook, alive)
+		d.resolveBackdropLook(file, t, bpLook, d.heroRequest())
 	})
 
 	// Keep cover analysis synced with the cover file.
@@ -206,7 +212,7 @@ func (d *desk) seriesPage(r route) {
 		return ""
 	}
 	ui.Watch(coverFile, func(file, _ string) {
-		d.resolveCoverLook(file, t, cvLook, alive)
+		d.resolveCoverLook(file, t, cvLook, d.heroRequest())
 	})
 
 	// Keep chosen logo synced with logos, hero darkness, wash color, and scale.
@@ -247,7 +253,7 @@ func (d *desk) seriesPage(r route) {
 			logoSig.Set(nil)
 			return
 		}
-		d.resolveLogo(art.Peek().Logos, k.darkHero, k.wash, k.hue, k.hasHue, k.scale, logoSig, alive)
+		d.resolveLogo(art.Peek().Logos, k.darkHero, k.wash, k.hue, k.hasHue, k.scale, logoSig, d.heroRequest())
 	})
 
 	// Load series, episodes, metadata, seasons and local artwork on library changes.

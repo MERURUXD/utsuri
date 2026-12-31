@@ -425,6 +425,14 @@ func washTopStops(c s.Color) []ui.GradientStop {
 	return out
 }
 
+// A result posted to the window can outlive the Watch input or home
+// card that requested it, or arrive after the window starts closing.
+func (d *desk) heroRequest() func() bool {
+	current := true
+	ui.OnCleanup(func() { current = false })
+	return func() bool { return current && d.ctx.Err() == nil }
+}
+
 // resolveBackdropLook reads the cached backdrop analysis or computes it off the main thread.
 func (d *desk) resolveBackdropLook(file string, fallback tone, out *ui.Signal[backdropLook], alive func() bool) {
 	if file == "" {
@@ -454,7 +462,15 @@ func (d *desk) resolveCoverLook(file string, fallback tone, out *ui.Signal[cover
 		return
 	}
 	if cached, ok := d.artCache.covers[file]; ok {
-		out.Set(cached)
+		// Home and history can ask while building a card. Keep a warm
+		// signal as is and publish any change outside the component body.
+		if out.Peek() != cached {
+			d.c.Post(func() {
+				if d.ctx.Err() == nil && alive() {
+					out.Set(cached)
+				}
+			})
+		}
 		return
 	}
 	d.run(func(context.Context) func() {
@@ -639,16 +655,18 @@ func (d *desk) seriesHeroBackdrop(r route, art *ui.Signal[*domain.Artwork], late
 			})
 		})
 
-		// Use the same picture edges as the home page, with room for the full text.
+		// Keep the last paint inputs for the exit animation, which can
+		// still draw the hero after the page's memos are gone.
+		var metrics heroMetrics
+		var color s.Color
+		var pictured, dark, empty bool
 		live(ui.Box().PassThrough(true).Style(cover), func() {
-			d.heroMetrics()
-			wash.Get()
-			night()
-			plain()
+			metrics, color = d.heroMetrics(), wash.Get()
+			pictured, dark, empty = art.Get().Backdrop != "", night(), plain()
 		}, func(p *ui.Painter, rect ui.Rect) {
-			m := d.heroMetricsPeek()
+			m := metrics
 			m.heroH = rect.H
-			paintScene(p, rect, m, wash.Peek(), art.Peek().Backdrop != "", ui.Untrack(night), ui.Untrack(plain))
+			paintScene(p, rect, m, color, pictured, dark, empty)
 		})
 
 		// The cover and its placeholder share a frame, including during the flight.
