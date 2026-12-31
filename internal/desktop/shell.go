@@ -90,7 +90,10 @@ func (d *Desk) View() {
 		// Under a player the pages are gone, and come back as it goes: so a
 		// picture that grew into it finds the card it came from.
 		ui.Show(func() bool { return !d.under.Get() }, func() {
-			ui.Box().Style(cover).Children(func() {
+			// During the entrance the page still paints behind the picture,
+			// but its play button must release Space and Tab immediately.
+			covered := func() bool { return d.player.Get() != nil }
+			ui.Box().IgnoreInput(covered).AccessHidden(covered).Style(cover).Children(func() {
 				ui.DynamicOn(d.place, func(r route) {
 					ui.Box().Style(cover, d.turn).Children(func() { d.page(r) })
 				})
