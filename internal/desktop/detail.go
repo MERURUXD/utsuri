@@ -53,10 +53,19 @@ type detailCalls struct {
 	fetchListedStill func(context.Context, domain.Metadata, int) (domain.Still, error)
 	subjectArtwork   func(context.Context, domain.Metadata) (domain.Artwork, error)
 	fetchSubjectArt  func(context.Context, domain.Metadata) (bool, error)
+
+	// UI-owned, shared across rebuilds of the detail page.
+	ratingWrites map[ratingKey]chan struct{}
 }
 
 func callsOf(a *app.App) detailCalls {
-	return detailCalls{a.ArtworkAvailable, a.Artwork, a.FetchArtwork, a.FetchStill, a.Seasons, a.Rating, a.Rate, a.SyncRatings, a.PullRating, a.FetchListedStill, a.SubjectArtwork, a.FetchSubjectArtwork}
+	return detailCalls{
+		artworkAvailable: a.ArtworkAvailable, artwork: a.Artwork, fetchArtwork: a.FetchArtwork,
+		fetchStill: a.FetchStill, seasons: a.Seasons, rating: a.Rating, rate: a.Rate,
+		syncRatings: a.SyncRatings, pullRating: a.PullRating, fetchListedStill: a.FetchListedStill,
+		subjectArtwork: a.SubjectArtwork, fetchSubjectArt: a.FetchSubjectArtwork,
+		ratingWrites: make(map[ratingKey]chan struct{}),
+	}
 }
 
 const folded = 24 // episodes of a long season shown at first

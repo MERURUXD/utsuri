@@ -60,6 +60,25 @@ func ratingBarHeights(counts [10]int) (heights [10]float32, hasAny bool) {
 	return heights, true
 }
 
+type ratingKey struct {
+	subID int
+	owner int
+}
+
+// Only later work for this account and subject waits. A slow initial read
+// or online pull must never hold up a local edit.
+func waitForRatingWrite(ctx context.Context, pending <-chan struct{}) bool {
+	if pending == nil {
+		return true
+	}
+	select {
+	case <-pending:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() bool) {
 	// Keep one animated height per bar so switching seasons glides heights smoothly.
 	activeSubject := ui.NewMemo(func() *domain.Subject {
@@ -97,7 +116,8 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 		}, ui.Animation{Duration: enterTime, Ease: glide})
 	}
 
-	score := ui.NewSignal(0)
+	const loading = -1 // distinct from a confirmed, unrated season
+	score := ui.NewSignal(loading)
 	hovered := ui.NewSignal(0)
 	focused := ui.NewSignal(0)
 	preview := func() int {
@@ -114,7 +134,9 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 	pillAlpha := ui.NewAnimated(0, ui.Animation{Duration: menuTime})
 	ui.Watch(score.Get, func(next, prev int) {
 		switch {
-		case next > 0 && prev == 0:
+		case next == loading:
+			pillAlpha.Jump(0)
+		case next > 0 && prev <= 0:
 			pillX.Jump(float32(next-1) * ratingPitch)
 			pillScale.Jump(0.8)
 			pillScale.Set(1)
@@ -129,32 +151,22 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 		}
 	})
 
-	// Load local rating and pull online rating when switching season or signing in.
+	// A turn owns the visible score until a navigation, edit or cleanup.
 	ratingTurn := 0
 	ui.OnCleanup(func() { ratingTurn++ })
-	type ratingLoadKey struct {
-		subID int
-		owner int
-	}
-	ui.Watch(func() ratingLoadKey {
-		subID := 0
-		if sub := activeSubject.Get(); sub != nil {
-			subID = sub.ID
-		}
-		return ratingLoadKey{
-			subID: subID,
-			owner: d.account.Get().me.ID,
-		}
-	}, func(k ratingLoadKey, _ ratingLoadKey) {
+	loadRating := func(k ratingKey, pull bool) {
 		ratingTurn++
 		mine := ratingTurn
-		hovered.Set(0)
-		focused.Set(0)
+		score.Set(loading)
 		if k.subID <= 0 {
-			score.Set(0)
 			return
 		}
+		pending := d.calls.ratingWrites[k]
 		d.run(func(ctx context.Context) func() {
+			if !waitForRatingWrite(ctx, pending) {
+				return nil
+			}
+			ctx = app.ForAccount(ctx, k.owner)
 			rt, err := d.calls.rating(ctx, k.subID)
 			if err != nil && ctx.Err() == nil {
 				d.Logger.Warn("read rating", "subject", k.subID, "error", err)
@@ -164,10 +176,11 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 					return
 				}
 				score.Set(rt.Score)
-				if k.owner == 0 {
+				if !pull || k.owner == 0 {
 					return
 				}
 				d.run(func(ctx context.Context) func() {
+					ctx = app.ForAccount(ctx, k.owner)
 					changed, err := d.calls.pullRating(ctx, k.subID)
 					if err != nil {
 						if ctx.Err() == nil {
@@ -191,28 +204,50 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 				})
 			}
 		})
+	}
+	ui.Watch(func() ratingKey {
+		k := ratingKey{owner: d.account.Get().me.ID}
+		if sub := activeSubject.Get(); sub != nil {
+			k.subID = sub.ID
+		}
+		return k
+	}, func(k, _ ratingKey) {
+		hovered.Set(0)
+		focused.Set(0)
+		loadRating(k, true)
 	})
 
 	setRating := func(subID, next int) {
-		prev := score.Peek()
-		ratingTurn++ // what is still being read is older than this
+		k := ratingKey{subID: subID, owner: d.account.Peek().me.ID}
+		ratingTurn++
+		mine := ratingTurn
 		score.Set(next)
-		owner, mine := d.account.Peek().me.ID, ratingTurn
+
+		// Take our place on the UI thread, before a later click can race
+		// this goroutine. Release waiters as soon as the store has committed.
+		previous := d.calls.ratingWrites[k]
+		done := make(chan struct{})
+		d.calls.ratingWrites[k] = done
 		d.run(func(ctx context.Context) func() {
-			err := d.calls.rate(app.ForAccount(ctx, owner), subID, next)
+			defer close(done)
+			if !waitForRatingWrite(ctx, previous) {
+				return nil
+			}
+			err := d.calls.rate(app.ForAccount(ctx, k.owner), subID, next)
 			return func() {
-				if !alive() {
+				if d.calls.ratingWrites[k] == done {
+					delete(d.calls.ratingWrites, k)
+				}
+				if err == nil {
+					d.syncRatings()
 					return
 				}
-				if err != nil {
-					d.Logger.Error("rate subject", "subject", subID, "error", err)
-					if cur := activeSubject.Peek(); mine == ratingTurn && cur != nil && cur.ID == subID {
-						score.Set(prev)
-					}
+				d.Logger.Error("rate subject", "subject", subID, "code", domain.CodeOf(err))
+				if alive() && mine == ratingTurn {
+					// The previous optimistic score may itself have failed.
+					loadRating(k, false)
 					d.fail(failure(err))
-					return
 				}
-				d.syncRatings()
 			}
 		})
 	}
@@ -277,6 +312,9 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 								if sc > 0 {
 									return fmt.Sprintf("我的评分 %d，%s", sc, ratingWords[sc])
 								}
+								if sc == loading {
+									return ""
+								}
 								return "还没打分"
 							}).Style(
 								s.FontSize(13), s.FixedLineHeight(20), s.FontWeight(s.Semibold), s.FontFeatures("tnum"), s.NoWrap(true), s.NoShrink(true),
@@ -325,7 +363,8 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 					pillTop = ratingPlot + ratingGap
 				}
 				groupH := pillTop + ratingDigit
-				ui.Row().Role(ui.RoleRadioGroup).Label("给这一季打分").FocusGroup(ui.Horizontal).Style(
+				ui.Row().Role(ui.RoleRadioGroup).Label("给这一季打分").FocusGroup(ui.Horizontal).
+					Busy(func() bool { return score.Get() == loading }).Style(
 					s.Gap(ratingGap), s.Position(s.Relative), s.Height(groupH), s.Align(s.End),
 				).Children(func() {
 					// Sliding accent pill behind digits 1..10.
