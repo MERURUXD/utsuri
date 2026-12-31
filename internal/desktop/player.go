@@ -56,8 +56,8 @@ type player struct {
 	once   sync.Once
 
 	// The first picture press, read and written only on the command queue.
-	clickGeneration playback.Generation
-	clickState      playback.State
+	clickItem playback.Controls
+	undoClick func(context.Context) error
 
 	mu     sync.Mutex
 	pb     *app.Playback // under mu until open is set, then fixed
@@ -397,25 +397,19 @@ func (p *player) togglePlayback(clicks int) {
 	p.do(func(ctx context.Context, pb *app.Playback) error {
 		switch clicks {
 		case 1:
-			// The command queue can be a file ahead of the window.
-			s := pb.Snapshot()
-			p.clickGeneration, p.clickState = s.Generation, s.State
+			var err error
+			p.clickItem, p.undoClick, err = pb.ToggleWithUndo(ctx)
+			return err
 		case 2:
-			if p.clickGeneration != pb.Snapshot().Generation {
-				return nil
+			if p.undoClick != nil {
+				return p.undoClick(ctx)
 			}
-			// A late pause report can make a second toggle repeat the first.
-			switch p.clickState {
-			case playback.StatePlaying:
-				return pb.Play(ctx)
-			case playback.StatePaused:
-				return pb.Pause(ctx)
-			}
+			return p.clickItem.Toggle(ctx)
 		default:
 			// Keep a Space press between the two clicks.
-			p.clickState = ""
+			p.undoClick = nil
+			return pb.Toggle(ctx)
 		}
-		return pb.Toggle(ctx)
 	})
 }
 

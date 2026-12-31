@@ -219,6 +219,57 @@ func TestPlayerDoubleClick(t *testing.T) {
 	}
 }
 
+type heldPauseRead struct {
+	*playback.Mock
+	reading, release chan struct{}
+}
+
+func (m *heldPauseRead) Paused(ctx context.Context) (bool, error) {
+	select {
+	case m.reading <- struct{}{}:
+	default:
+	}
+	select {
+	case <-m.release:
+		return m.Mock.Paused(ctx)
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func TestPlayerDoubleClickDuringPauseRead(t *testing.T) {
+	m := &heldPauseRead{playback.NewMock(), make(chan struct{}, 1), make(chan struct{})}
+	r := newRigWith(t, func(d *app.Deps, _ string) {
+		d.Engine = func() (playback.Backend, error) { return m, nil }
+	}, "星海")
+	r.see("开始播放")
+	r.press("开始播放")
+	p := r.desk.player.Peek()
+	r.until("playing", func() bool { return p.playing() && r.desk.under.Peek() })
+	r.Key(0, ui.KeyM)
+	r.until("initial commands drained", func() bool { return m.State().Muted })
+
+	// The engine has paused, but the session still reports playing.
+	if err := m.Emit(t.Context(), playback.Event{Generation: p.snap.Peek().Generation, Kind: playback.EventPaused, Flag: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitChan(r, m.reading)
+	at := ui.Point{X: 500, Y: 380}
+	r.ClickAt(at)
+	r.Key(0, ui.KeyM)
+	r.until("first click accepted before readback", func() bool { return !p.snap.Peek().Muted })
+	close(m.release)
+	r.until("first click resumed playback", func() bool { return !m.State().Paused && !m.State().Muted })
+
+	r.ClickCount(at, 2)
+	r.Key(0, ui.KeyM)
+	r.until("second click drained", func() bool { return m.State().Muted })
+	if !m.State().Paused {
+		t.Fatalf("double click lost the external pause: engine paused false, session %s", p.open.Peek().Snapshot().State)
+	}
+	r.until("pause restored", func() bool { return p.snap.Peek().State == playback.StatePaused })
+}
+
 func TestPlayerDoubleClickOverHiddenControls(t *testing.T) {
 	for _, label := range []string{"返回", "播放位置", "静音", "下一集", "选集", "全屏"} {
 		t.Run(label, func(t *testing.T) {

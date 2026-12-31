@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"testing/synctest"
+
+	"utsuri/internal/domain"
 )
 
 type delayedPause struct {
@@ -69,7 +71,7 @@ func (m *heldPauseRead) Paused(ctx context.Context) (bool, error) {
 }
 
 func TestPauseReadSuperseded(t *testing.T) {
-	for _, action := range []string{"play", "toggle", "toggle twice", "next", "external", "resume", "late play"} {
+	for _, action := range []string{"play", "toggle", "toggle twice", "undo", "undo after resume", "undo after next", "next", "external", "resume", "late play"} {
 		t.Run(action, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := &heldPauseRead{NewMock(), make(chan struct{})}
@@ -87,6 +89,20 @@ func TestPauseReadSuperseded(t *testing.T) {
 					if action == "toggle twice" {
 						check(t, p.Toggle(ctx))
 					}
+				case "undo", "undo after resume", "undo after next":
+					item, undo, err := p.ToggleWithUndo(ctx)
+					check(t, err)
+					if action == "undo after next" {
+						check(t, p.Next(ctx))
+						code(t, undo(ctx), domain.CodeInvalidState)
+						code(t, item.Toggle(ctx), domain.CodeInvalidState)
+						break
+					}
+					if action == "undo after resume" {
+						// The engine changes again before the toggle gets to read it.
+						emit(t, m.Mock, Event{Generation: 1, Kind: EventPaused, Flag: false})
+					}
+					check(t, undo(ctx))
 				case "next":
 					check(t, p.Next(ctx))
 				case "resume":
@@ -98,7 +114,7 @@ func TestPauseReadSuperseded(t *testing.T) {
 				}
 				close(m.release)
 				synctest.Wait()
-				wantPaused := action == "external" || action == "late play" || action == "toggle twice"
+				wantPaused := action == "external" || action == "late play" || action == "toggle twice" || action == "undo"
 				if got := p.Snapshot(); (got.State == StatePaused) != wantPaused || m.State().Paused != wantPaused {
 					t.Fatalf("session %s, backend paused %t", got.State, m.State().Paused)
 				}

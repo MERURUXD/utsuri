@@ -417,7 +417,7 @@ func (s *session) event(e Event) {
 		}
 	case EventPaused:
 		if s.loaded() && (s.paused != e.Flag || s.pauseRead != nil) {
-			s.checkPause(false)
+			s.queuePause(s.backend.Paused)
 		}
 	case EventBuffering:
 		s.Buffering = e.Flag
@@ -471,18 +471,14 @@ func (s *session) flush() {
 }
 
 // While a conflicting report is unresolved, even a matching report can
-// be stale. Apply toggles to the engine's current state in command order.
-func (s *session) checkPause(toggle bool) {
+// be stale. Only the latest queued operation may publish its result.
+func (s *session) queuePause(run func(context.Context) (bool, error)) {
 	ctx := s.itemCtx
 	var paused bool
 	s.pauseRead = &paused
 	s.queue = append(s.queue, job{ctx, func(ctx context.Context) error {
 		var err error
-		paused, err = s.backend.Paused(ctx)
-		if err == nil && toggle {
-			paused = !paused
-			return s.backend.SetPaused(ctx, paused)
-		}
+		paused, err = run(ctx)
 		return err
 	}, func(err error) {
 		if ctx.Err() != nil || s.pauseRead != &paused {
@@ -515,31 +511,85 @@ func (s *session) setPauseState(v bool) {
 	s.emit(UpdateState)
 }
 
-func (p *Player) pause(ctx context.Context, v, toggle bool) error {
-	return p.call(ctx, func(s *session) error {
-		if !s.active() {
+func (s *session) pause(v bool) {
+	if s.State == StateOpening {
+		s.paused = v
+		return
+	}
+	s.setPauseState(v)
+	s.enqueue(func(ctx context.Context) error { return s.backend.SetPaused(ctx, v) }, s.warn)
+}
+
+// toggle returns an action that restores the very value it inverted.
+func (s *session) toggle() func(*session) {
+	if s.pauseRead == nil {
+		before := s.paused
+		s.pause(!before)
+		return func(s *session) { s.pause(before) }
+	}
+	// The session snapshot is stale. Both operations use the same worker,
+	// so even an immediate undo sees the result of the first read.
+	var before bool
+	var readErr error
+	s.queuePause(func(ctx context.Context) (bool, error) {
+		before, readErr = s.backend.Paused(ctx)
+		if readErr != nil {
+			return false, readErr
+		}
+		return !before, s.backend.SetPaused(ctx, !before)
+	})
+	return func(s *session) {
+		s.queuePause(func(ctx context.Context) (bool, error) {
+			if readErr != nil {
+				return false, readErr
+			}
+			return before, s.backend.SetPaused(ctx, before)
+		})
+	}
+}
+
+func (c Controls) transport(ctx context.Context, action func(*session)) error {
+	if c.p == nil {
+		return invalid()
+	}
+	return c.p.call(ctx, func(s *session) error {
+		if !s.active() || c.g != 0 && c.g != s.Generation {
 			return invalid()
 		}
-		if toggle {
-			if s.pauseRead != nil {
-				s.checkPause(true)
-				return nil
-			}
-			v = !s.paused
-		}
-		if s.State == StateOpening {
-			s.paused = v
-			return nil
-		}
-		s.setPauseState(v)
-		s.enqueue(func(ctx context.Context) error { return s.backend.SetPaused(ctx, v) }, s.warn)
+		action(s)
 		return nil
 	})
 }
 
-func (p *Player) Play(ctx context.Context) error   { return p.pause(ctx, false, false) }
-func (p *Player) Pause(ctx context.Context) error  { return p.pause(ctx, true, false) }
-func (p *Player) Toggle(ctx context.Context) error { return p.pause(ctx, false, true) }
+func (p *Player) Play(ctx context.Context) error {
+	return p.For(0).transport(ctx, func(s *session) { s.pause(false) })
+}
+
+func (p *Player) Pause(ctx context.Context) error {
+	return p.For(0).transport(ctx, func(s *session) { s.pause(true) })
+}
+
+func (p *Player) Toggle(ctx context.Context) error { return p.For(0).Toggle(ctx) }
+
+func (c Controls) Toggle(ctx context.Context) error {
+	return c.transport(ctx, func(s *session) { s.toggle() })
+}
+
+// ToggleWithUndo accepts a toggle immediately and binds both follow-up
+// controls and undo to the item it actually affected.
+func (p *Player) ToggleWithUndo(ctx context.Context) (Controls, func(context.Context) error, error) {
+	var c Controls
+	var undo func(context.Context) error
+	err := p.For(0).transport(ctx, func(s *session) {
+		c = p.For(s.Generation)
+		restore := s.toggle()
+		undo = func(ctx context.Context) error {
+			return c.transport(ctx, restore)
+		}
+	})
+	return c, undo, err
+}
+
 func (s *session) clamp(v time.Duration) time.Duration {
 	if s.Duration > 0 {
 		v = min(v, s.Duration)
