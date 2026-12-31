@@ -20,7 +20,15 @@ var ratingWords = [11]string{
 	"", "不忍直视", "很差", "差", "较差", "不过不失", "还行", "推荐", "力荐", "神作", "超神作",
 }
 
-var ratingBarIdle = s.LightDark(s.Hex("#B9C8E4"), s.Hex("#FFFFFF38"))
+// The selection and the radio buttons use the same pitch, including the gap.
+const (
+	ratingCell  = 44
+	ratingGap   = 8
+	ratingPitch = ratingCell + ratingGap
+	ratingDigit = 32
+	ratingPlot  = 88
+	ratingWidth = 10*ratingPitch - ratingGap
+)
 
 func subjectNotStarted(sub domain.Subject, now time.Time) bool {
 	if sub.AirDate == "" {
@@ -46,7 +54,7 @@ func ratingBarHeights(counts [10]int) (heights [10]float32, hasAny bool) {
 		return heights, false
 	}
 	for i, n := range counts {
-		h := float32(math.Round(100 * float64(n) / float64(hi)))
+		h := float32(math.Round(ratingPlot * float64(n) / float64(hi)))
 		heights[i] = max(3, h)
 	}
 	return heights, true
@@ -107,12 +115,12 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 	ui.Watch(score.Get, func(next, prev int) {
 		switch {
 		case next > 0 && prev == 0:
-			pillX.Jump(float32(next-1) * 50)
+			pillX.Jump(float32(next-1) * ratingPitch)
 			pillScale.Jump(0.8)
 			pillScale.Set(1)
 			pillAlpha.Set(1)
 		case next > 0 && prev > 0:
-			pillX.Set(float32(next-1) * 50)
+			pillX.Set(float32(next-1) * ratingPitch)
 			pillScale.Set(1)
 			pillAlpha.Set(1)
 		default:
@@ -253,51 +261,58 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 			unbegun := subjectNotStarted(sub, time.Now())
 			_, hasCounts := ratingBarHeights(sub.Counts)
 
-			ui.Column().Style(s.Width(494), s.NoShrink(true), s.Gap(10)).Children(func() {
-				// Header row: heading, votes/rank, right status + clear button.
-				ui.Row().Style(s.Height(32), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
-					ui.Text(headingText).Role(ui.RoleHeading).Style(
-						s.FontSize(18), s.FixedLineHeight(26), s.FontWeight(s.Bold), s.TextColor(ink), s.NoWrap(true),
-					)
-					ui.Text(metaText).Style(
-						s.Grow(1), s.PaddingLeft(12), s.FontSize(12), s.FixedLineHeight(18), s.TextColor(muted), s.NoWrap(true),
-					)
+			ui.Column().Style(s.Width(ratingWidth), s.NoShrink(true), s.Gap(12)).Children(func() {
+				ui.Row().Style(s.Height(32), s.Gap(12), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+					ui.Text(headingText).Role(ui.RoleHeading).Style(h2, cut, s.MinWidth(0), s.Grow(1)).TooltipTruncated()
 					if !unbegun {
-						ui.Text(func() string {
-							p := preview()
-							sc := score.Get()
-							if p > 0 && p != sc {
-								return fmt.Sprintf("%d 分，%s", p, ratingWords[p])
-							}
-							if sc > 0 {
-								return fmt.Sprintf("我的评分 %d，%s", sc, ratingWords[sc])
-							}
-							return "还没打分"
-						}).Style(
-							s.FontSize(13), s.FixedLineHeight(20), s.FontWeight(s.Semibold), s.NoWrap(true),
-							s.TextColor(func() s.Color {
+						// Reserve room for the longest verdict and Clear, so even
+						// a truncated season title stays still during a preview.
+						ui.Row().Style(s.Width(192), s.NoShrink(true), s.Align(s.Center), s.Justify(s.End), s.Gap(12)).Children(func() {
+							ui.Text(func() string {
 								p := preview()
 								sc := score.Get()
 								if p > 0 && p != sc {
-									return ink
+									return fmt.Sprintf("%d 分，%s", p, ratingWords[p])
 								}
 								if sc > 0 {
-									return accent
+									return fmt.Sprintf("我的评分 %d，%s", sc, ratingWords[sc])
 								}
-								return muted
-							}),
-						)
-						ui.Show(func() bool { return score.Get() > 0 }, func() {
-							ui.ButtonBase().OnClick(func() { setRating(st.sub.ID, 0) }).Style(
-								s.Height(28), s.Padding(0, 8), s.MarginLeft(8), s.MarginRight(-8), s.Radius(9),
-								s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(muted),
-								fadeColors, s.Hover(s.Background(wash), s.TextColor(ink)), s.Pressed(s.Background(washDown)),
-							).Children(func() {
-								ui.Text("清除")
+								return "还没打分"
+							}).Style(
+								s.FontSize(13), s.FixedLineHeight(20), s.FontWeight(s.Semibold), s.FontFeatures("tnum"), s.NoWrap(true), s.NoShrink(true),
+								s.TextColor(func() s.Color {
+									p := preview()
+									sc := score.Get()
+									if p > 0 && p != sc {
+										return ink
+									}
+									if sc > 0 {
+										return accent
+									}
+									return muted
+								}),
+							)
+							ui.Show(func() bool { return score.Get() > 0 }, func() {
+								button("清除", dressing{dress: ghost, size: small32}, func() {
+									setRating(st.sub.ID, 0)
+								}).Style(s.Padding(0, 8), s.MarginRight(-8), s.TextColor(muted), s.Hover(s.TextColor(ink)))
 							})
 						})
 					}
 				})
+
+				// Keep the subject's rating together with its sample size. The
+				// personal score above can change without moving these numbers.
+				if sub.Score > 0 || metaText != "" {
+					ui.Row().Style(s.Align(s.Baseline), s.Gap(12)).Children(func() {
+						if sub.Score > 0 {
+							ui.Text(fmt.Sprintf("%.1f", sub.Score)).Style(s.FontSize(28), s.FixedLineHeight(32), s.FontWeight(s.Bold), s.TextColor(ink), s.FontFeatures("tnum"))
+						}
+						if metaText != "" {
+							ui.Text(metaText).Style(s.FontSize(13), s.FixedLineHeight(20), s.TextColor(muted), s.FontFeatures("tnum"))
+						}
+					})
+				}
 
 				if unbegun {
 					ui.Text("开播后可以打分").Style(s.FontSize(13), s.FixedLineHeight(20), s.TextColor(muted), s.PaddingTop(4))
@@ -305,14 +320,13 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 				}
 
 				// Bars + digits radio group.
-				groupH := float32(32)
-				pillTop := float32(0)
+				var pillTop float32
 				if hasCounts {
-					groupH = 140
-					pillTop = 108
+					pillTop = ratingPlot + ratingGap
 				}
+				groupH := pillTop + ratingDigit
 				ui.Row().Role(ui.RoleRadioGroup).Label("给这一季打分").FocusGroup(ui.Horizontal).Style(
-					s.Gap(6), s.Position(s.Relative), s.Height(groupH), s.Align(s.End),
+					s.Gap(ratingGap), s.Position(s.Relative), s.Height(groupH), s.Align(s.End),
 				).Children(func() {
 					// Sliding accent pill behind digits 1..10.
 					live(ui.Box().PassThrough(true).AccessHidden(true).Style(cover), func() {
@@ -328,12 +342,12 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 						sc := pillScale.Peek()
 						x := r.X + pillX.Peek()
 						y := r.Y + pillTop
-						w := float32(44) * sc
-						h := float32(32) * sc
-						cx := x + (44-w)/2
-						cy := y + (32-h)/2
+						w := ratingCell * sc
+						h := ratingDigit * sc
+						cx := x + (ratingCell-w)/2
+						cy := y + (ratingDigit-h)/2
 						col := p.Theme().Resolve(accent).Alpha(a)
-						p.Fill(ui.Rect{X: cx, Y: cy, W: w, H: h}, col, 9*sc)
+						p.Fill(ui.Rect{X: cx, Y: cy, W: w, H: h}, col, h/2)
 					})
 
 					for i := 1; i <= 10; i++ {
@@ -341,9 +355,7 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 						barAnim := barAnims[i-1]
 						on := func() bool { return score.Get() == val }
 						highlighted := func() bool {
-							p := preview()
-							sc := score.Get()
-							return val == p || (p == 0 && val == sc) || val == sc
+							return val == preview() || on()
 						}
 						hoverDigit := func() bool {
 							return !on() && (hovered.Get() == val || focused.Get() == val)
@@ -367,26 +379,26 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 							})
 						btn.Style(
 							s.Direction(s.Vertical), s.Justify(s.End), s.Align(s.Center),
-							s.Width(44), s.Height(groupH), s.Gap(6), s.NoShrink(true),
+							s.Width(ratingCell), s.Height(groupH), s.Gap(ratingGap), s.NoShrink(true),
 						).Children(func() {
 							if hasCounts {
-								ui.Box().AccessHidden(true).Style(s.Width(44), s.Height(100), s.Justify(s.End), s.Align(s.Center)).Children(func() {
+								ui.Box().AccessHidden(true).Style(s.Width(ratingCell), s.Height(ratingPlot), s.Justify(s.End), s.Align(s.Center)).Children(func() {
 									ui.Box().Style(
-										s.Width(44),
+										s.Width(32),
 										s.Height(func() s.Length { return s.Px(max(3, barAnim.Get())) }),
-										s.Radius(6, 6, 2, 2),
+										s.Radius(4, 4, 0, 0),
 										s.Background(func() s.Color {
 											if highlighted() {
 												return accent
 											}
-											return ratingBarIdle
+											return muted.Alpha(0.36)
 										}),
 										fadeColors,
 									)
 								})
 							}
 							ui.Row().Style(
-								center, s.Width(44), s.Height(32), s.Radius(9),
+								center, s.Width(ratingCell), s.Height(ratingDigit), s.Radius(ratingDigit/2),
 								s.Background(func() s.Color {
 									if hoverDigit() {
 										return raised
@@ -414,9 +426,9 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 				ui.Show(func() bool {
 					return d.App.AccountAvailable() && d.account.Get().me.ID == 0 && score.Get() > 0
 				}, func() {
-					ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-						ui.Text("只存在本机").Style(s.FontSize(12), s.FixedLineHeight(18), s.TextColor(muted))
-						button("登录并同步", dressing{dress: link}, d.beginSignIn).Style(s.FontSize(12), s.Height(22), s.Padding(0, 6), s.MarginLeft(-6))
+					ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+						ui.Text("只存在本机").Style(small)
+						button("登录并同步", dressing{dress: link, size: small32}, d.beginSignIn).Style(s.MarginLeft(-10))
 					})
 				})
 			})
@@ -446,18 +458,19 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 		wide       bool
 		hasRatings bool
 	}) {
+		section := s.Of(s.MarginTop(44), s.PaddingLeft(d.edge), s.PaddingRight(edge), s.Width(s.Fill))
 		if !lo.hasRatings {
-			ui.Column().Style(s.MarginTop(32), s.PaddingLeft(d.edge), s.PaddingRight(edge), s.Width(s.Fill)).Children(renderFacts)
+			ui.Column().Style(section).Children(renderFacts)
 			return
 		}
 		if lo.wide {
-			ui.Row().Style(s.MarginTop(32), s.PaddingLeft(d.edge), s.PaddingRight(edge), s.Gap(64), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
+			ui.Row().Style(section, s.Gap(64), s.Align(s.Start)).Children(func() {
 				renderRatings()
 				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(renderFacts)
 			})
 			return
 		}
-		ui.Column().Style(s.MarginTop(32), s.PaddingLeft(d.edge), s.PaddingRight(edge), s.Gap(28), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(section, s.Gap(36), s.Align(s.Start)).Children(func() {
 			renderRatings()
 			renderFacts()
 		})
@@ -490,11 +503,11 @@ func (d *desk) detailFacts(v *detail, snSub domain.Subject) {
 	if aliases == "" && airDate == "" && tags == "" && localText == "" {
 		return
 	}
-	ui.Column().Style(s.Gap(10), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.MinHeight(32), s.Align(s.Center)).Children(func() {
-			ui.Text("资料").Role(ui.RoleHeading).Style(s.FontSize(18), s.FixedLineHeight(26), s.FontWeight(s.Bold), s.TextColor(ink))
+			ui.Text("资料").Role(ui.RoleHeading).Style(h2)
 		})
-		ui.Column().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
 			detailFact("别名", aliases)
 			detailFact("首播", airDate)
 			detailFact("标签", tags)
@@ -508,7 +521,7 @@ func detailFact(name, text string) {
 		return
 	}
 	ui.Row().Style(s.Align(s.Start), s.Width(s.Fill)).Children(func() {
-		ui.Text(name).Style(s.Width(52), s.NoShrink(true), s.FontSize(12.5), s.FixedLineHeight(22), s.TextColor(muted))
-		ui.Text(text).Selectable().Style(s.FontSize(14), s.FixedLineHeight(22), s.FontWeight(s.Medium), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
+		ui.Text(name).Style(s.Width(56), s.NoShrink(true), s.FontSize(13), s.FixedLineHeight(24), s.TextColor(muted))
+		ui.Text(text).Selectable().Style(body, s.FixedLineHeight(24), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Pretty(true))
 	})
 }

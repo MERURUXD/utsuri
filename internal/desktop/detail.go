@@ -421,19 +421,19 @@ func (d *desk) seriesPage(r route) {
 
 	ui.ScrollView().TrackScroll(d.scroll(seriesScroll(r.series))).Style(cover).Children(func() {
 		ui.Box().Style(s.Width(s.Fill), s.MinHeight(func() s.Length { return s.Px(d.c.Size().Get().Height) })).Children(func() {
-			d.seriesHeroBackdrop(r, art, lateBackdrop, bpLook, cvLook, coverFile)
-
-			enterStyle := ui.Box().Style(s.Width(s.Fill))
+			enter := s.Of()
 			if hadBackdropAtOpen {
-				enterStyle.Style(arriving(16, 0, 0))
+				enter = arriving(16, 0, 0)
 			}
-			enterStyle.Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.PaddingBottom(60)).Children(func() {
+			// The backdrop follows the height of the introduction, including
+			// the full synopsis. Only the content moves on entry.
+			ui.Box().Style(s.Width(s.Fill)).Children(func() {
+				d.seriesHeroBackdrop(r, art, lateBackdrop, bpLook, cvLook, coverFile)
+				ui.Box().Style(s.Width(s.Fill), enter).Children(func() {
 					// Hero text column.
 					type heroTextKey struct {
 						v           *detail
 						hasBackdrop bool
-						stateA      bool
 						darkHero    bool
 						windowDark  bool
 						logo        *chosenLogo
@@ -447,16 +447,10 @@ func (d *desk) seriesPage(r route) {
 						lk := bpLook.Get()
 						winDark := c.Theme().Dark
 						darkHero := winDark || (hasBp && lk.darkLeft)
-						stateA := false
-						if hasBp && v != nil && len(v.seasons) > 0 {
-							i := min(max(tab.Get(), 0), len(v.seasons)-1)
-							stateA = seasonHasStills(v.seasons[i], a)
-						}
 						hm := d.heroMetrics()
 						return heroTextKey{
 							v:           v,
 							hasBackdrop: hasBp,
-							stateA:      stateA,
 							darkHero:    darkHero,
 							windowDark:  winDark,
 							logo:        logoSig.Get(),
@@ -468,17 +462,18 @@ func (d *desk) seriesPage(r route) {
 							ui.Box().Style(s.Height(func() s.Length { return s.Px(d.heroMetrics().textBottom) }))
 							return
 						}
-						d.seriesHeroText(k.v, k.stateA, k.hasBackdrop, k.darkHero, k.windowDark, k.logo, expanded, clamped, tab, dlg, choose)
+						d.seriesHeroText(k.v, k.hasBackdrop, k.darkHero, k.windowDark, k.logo, expanded, clamped, tab, dlg, choose)
 					})
-
-					// Episodes and Ratings+Facts sections.
-					ui.DynamicOn(view.Get, func(v *detail) {
-						if v == nil {
-							return
-						}
-						d.seriesEpisodesSection(v, art, tab, &tabDir, gridMode, expandedGrid, fetcher, dlg)
-						d.seriesLowerSection(v, tab, alive)
-					})
+				})
+			})
+			ui.Column().Style(s.Width(s.Fill), s.PaddingBottom(60), enter).Children(func() {
+				// Episodes and Ratings+Facts sections.
+				ui.DynamicOn(view.Get, func(v *detail) {
+					if v == nil {
+						return
+					}
+					d.seriesEpisodesSection(v, art, tab, &tabDir, gridMode, expandedGrid, fetcher, dlg)
+					d.seriesLowerSection(v, tab, alive)
 				})
 			})
 		})
@@ -498,7 +493,7 @@ func (d *desk) heart(v domain.Series) {
 			return iconHeartFull
 		}
 		return iconHeart
-	}, 44, func() { d.favorite(v) }).Style(ui.Animate(&ui.Transition{Pose: true, Colors: true, Animation: ui.Animation{Duration: 420e6, Ease: ui.CubicBezier(0.34, 1.56, 0.64, 1)}}), s.Pressed(s.Scale(1.25)))
+	}, 44, func() { d.favorite(v) }).Style(s.When(v.Favorite, s.TextColor(accent)), ui.Animate(&ui.Transition{Pose: true, Colors: true, Animation: ui.Animation{Duration: 420e6, Ease: ui.CubicBezier(0.34, 1.56, 0.64, 1)}}), s.Pressed(s.Scale(1.25)))
 }
 
 func (d *desk) playFirst(v *detail) {
@@ -559,11 +554,9 @@ func shortAirDate(raw string) string {
 
 func (d *desk) versions(e domain.EpisodeView, key any) {
 	open := ui.NewSignal(false)
-	b := ui.ButtonBase().HasPopup(ui.PopupMenu).OnClick(func() { open.Set(!open.Peek()) })
-	b.Style(s.Height(28), s.Padding(0, 8, 0, 11), s.Gap(4), s.Radius(8), s.NoShrink(true), s.Background(raised), s.FontSize(12), s.FontWeight(s.Semibold), fadeColors, s.Hover(s.Background(raisedUp))).Children(func() {
-		ui.Text(fmt.Sprintf("%d 个版本", len(e.Assets)))
-		glyph(iconChevronDown, 14)
-	})
+	b := button(fmt.Sprintf("%d 个版本", len(e.Assets)), dressing{dress: secondary, size: small32, trail: iconChevronDown}, func() {
+		open.Set(!open.Peek())
+	}).HasPopup(ui.PopupMenu).Style(s.Padding(0, 8, 0, 12), s.Gap(4), s.FontSize(12))
 	now := local(e)
 	floating(b, open, ui.Placement{Align: s.End}, 420, func() {
 		for _, a := range e.Assets {

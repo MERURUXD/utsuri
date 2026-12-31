@@ -299,60 +299,47 @@ func (d *desk) seriesEpisodesSection(
 		only = "剧集" // which season it is, its own name says
 	}
 
-	ui.Column().Style(s.MarginTop(18), s.Width(s.Fill)).Children(func() {
-		// Header row: tabs (or single heading) on the left, still-mode controls on the right.
-		ui.Row().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.MinHeight(34), s.Align(s.Center), s.Gap(14)).Children(func() {
+	ui.Column().Style(s.MarginTop(28), s.Width(s.Fill)).Children(func() {
+		ui.Row().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.MinHeight(36), s.Align(s.Center), s.Gap(16)).Children(func() {
 			if len(seasons) == 1 {
-				ui.Text(only).Role(ui.RoleHeading).Style(
-					s.FontSize(18), s.FixedLineHeight(32), s.FontWeight(s.Bold), s.TextColor(ink), s.NoWrap(true),
-				)
-				ui.Spacer()
+				ui.Text(only).Role(ui.RoleHeading).Style(h2, cut, s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 			} else {
-				ui.Row().Role(ui.RoleTabList).Label("季").FocusGroup(ui.Horizontal).ScrollbarAxes(false, false).Style(
-					s.Align(s.Baseline), s.Gap(22), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0),
-				).Children(func() {
+				list := ui.Row().Role(ui.RoleTabList).Label("季").FocusGroup(ui.Horizontal).ScrollbarAxes(false, false)
+				tabs := make([]ui.Element, len(seasons))
+				list.Style(s.Align(s.Center), s.Gap(20), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0)).Children(func() {
 					for i, sn := range seasons {
-						idx := i
 						name := seasonTabName(sn)
-						on := func() bool { return tab.Get() == idx }
-						ui.ButtonBase().Role(ui.RoleTab).Checked(on).Label(name).OnClick(func() {
+						on := func() bool { return tab.Get() == i }
+						// Reserve the selected width so that choosing a season never
+						// moves another tab out from under the pointer.
+						width := min(288, float32(math.Ceil(float64(ui.Current().ShapeText(name, h2, 0).Width))))
+						tabs[i] = ui.ButtonBase().Role(ui.RoleTab).Checked(on).Label(name).TooltipTruncated().OnClick(func() {
 							prev := tab.Peek()
-							if idx == prev {
+							if i == prev {
 								return
 							}
-							if idx > prev {
+							if i > prev {
 								*tabDir = 16
 							} else {
 								*tabDir = -16
 							}
 							expandedGrid.Set(false)
-							tab.Set(idx)
+							tab.Set(i)
 						}).Style(
-							s.MinHeight(32), s.Padding(0), s.NoShrink(true),
-							s.FontSize(func() float32 {
-								if on() {
-									return 18
-								}
-								return 15
-							}),
-							s.FixedLineHeight(32),
-							s.FontWeight(func() s.Weight {
-								if on() {
-									return s.Bold
-								}
-								return s.Medium
-							}),
-							s.TextColor(func() s.Color {
-								if on() {
-									return ink
-								}
-								return muted
-							}),
-							fadeColors, s.Hover(s.TextColor(ink)),
-							s.Checked(s.Background(s.Transparent), s.TextColor(ink)),
+							s.Width(width), s.Height(36), s.NoShrink(true), s.Justify(s.Start),
+							s.FontSize(17), s.FontWeight(s.Medium), s.TextColor(muted),
+							fadeColors, s.Hover(s.TextColor(ink)), s.Checked(s.Background(s.Transparent), s.TextColor(ink)),
 						).Children(func() {
-							ui.Text(name).Style(s.NoWrap(true))
+							ui.Text(name).Style(cut, s.When(on, h2))
 						})
+					}
+				})
+				// A late still can bring in the toolbar, shrinking the strip.
+				size := list.Size()
+				ui.Effect(func() {
+					i := tab.Get()
+					if size.Get().Width > 0 && i >= 0 && i < len(tabs) {
+						tabs[i].ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
 					}
 				})
 			}
@@ -365,7 +352,7 @@ func (d *desk) seriesEpisodesSection(
 					ui.ButtonBase().Role(ui.RoleToggleButton).Label("模糊未看剧照").Tooltip("模糊未看剧照").Checked(blurOn).OnClick(func() {
 						d.set(func(p *settings.Settings) { p.BlurStills = !p.BlurStills })
 					}).Style(
-						s.Height(32), s.Padding(0, 10), s.Gap(6), s.Radius(16), s.NoShrink(true),
+						s.Height(32), s.Padding(0, 12), s.Gap(8), s.Radius(16), s.NoShrink(true),
 						s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(muted),
 						fadeColors, s.Hover(s.Background(wash), s.TextColor(ink)), s.Pressed(s.Background(washDown)),
 					).Children(func() {
@@ -394,7 +381,7 @@ func (d *desk) seriesEpisodesSection(
 						s.Hover(s.Background(wash), s.TextColor(ink)), s.Pressed(s.Background(washDown)),
 						s.Checked(s.Background(picked), s.TextColor(ink)),
 					).Children(func() {
-						glyph(iconList, 16, overGrid)
+						glyph(iconGrid, 16, overGrid)
 					})
 
 					// Prev / Next row arrows (hidden in grid mode).
@@ -517,7 +504,7 @@ func (d *desk) stillRow(
 	ui.DynamicOn(cardW, func(w float32) {
 		ui.Row().Label(seasonTabName(sn)).TrackScroll(rs).ScrollbarAxes(false, false).Style(
 			s.Overflow(s.ScrollX), s.Gap(20), s.Align(s.Start), s.Width(s.Fill), s.NoShrink(true),
-			s.PaddingTop(8), s.PaddingBottom(8), s.PaddingRight(edge), s.PaddingLeft(d.edge),
+			s.PaddingTop(12), s.PaddingBottom(8), s.PaddingRight(edge), s.PaddingLeft(d.edge),
 		).Children(func() {
 			for _, ep := range sn.Episodes {
 				d.stillCard(ep, v, art, w, dlg)
@@ -550,7 +537,7 @@ func (d *desk) stillGrid(
 			show = show[:folded]
 		}
 		fetcher.fetchRange(sn.Episodes, 0, len(show)+4)
-		ui.Column().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(8), s.Gap(20), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(12), s.Gap(gridGap), s.Width(s.Fill)).Children(func() {
 			for rowStart := 0; rowStart < len(show); rowStart += gl.cols {
 				end := min(len(show), rowStart+gl.cols)
 				ui.Row().Style(s.Gap(20), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
@@ -559,18 +546,32 @@ func (d *desk) stillGrid(
 					}
 				})
 			}
-			if len(show) < len(sn.Episodes) {
-				ui.Row().Style(s.MarginTop(2)).Children(func() {
-					ui.ButtonBase().OnClick(func() { expanded.Set(true) }).Style(
-						s.Height(30), s.Padding(0, 8), s.MarginLeft(-8), s.Radius(9),
-						s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(accent),
-						fadeColors, s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown)),
-					).Children(func() {
-						ui.Text(fmt.Sprintf("显示后面 %d 集", len(sn.Episodes)-len(show)))
-					})
-				})
-			}
+			moreEpisodes(len(sn.Episodes)-len(show), expanded)
 		})
+	})
+}
+
+func moreEpisodes(n int, expanded *ui.Signal[bool]) {
+	if n > 0 {
+		button(fmt.Sprintf("显示后面 %d 集", n), dressing{dress: link}, func() {
+			expanded.Set(true)
+		}).Style(s.AlignSelf(s.Start), s.MarginLeft(-10))
+	}
+}
+
+// The two episode layouts share a caption. Keep the title on the same
+// baseline even when this episode has a progress track under the caption.
+func episodeCaption(title, sub string, current, aired bool, progress float64) {
+	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4)).Children(func() {
+		ui.Text(title).Style(strong, cut, s.TextAlign(s.Start),
+			s.When(!aired, s.FontWeight(s.Medium), s.TextColor(muted))).TooltipTruncated()
+		if sub != "" {
+			ui.Text(sub).Style(small, cut, s.TextAlign(s.Start), s.FontFeatures("tnum"),
+				s.When(current, s.FontWeight(s.Semibold), s.TextColor(accent))).TooltipTruncated()
+		}
+		if progress > 0 {
+			done(progress, 4, false).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(-6))
+		}
 	})
 }
 
@@ -610,8 +611,7 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 	})
 	card.Style(
 		s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start),
-		s.Width(w), s.Gap(9), s.NoShrink(true),
-		s.When(!ep.Aired, s.Opacity(0.62)),
+		s.Width(w), s.Gap(12), s.NoShrink(true),
 	)
 	if ep.Local != nil {
 		d.attachEpisodeMenu(card, *ep.Local, a, v, key, dlg)
@@ -621,12 +621,12 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 		ui.Box().Style(s.Width(w), s.Height(h), s.NoShrink(true)).Children(func() {
 			if isCurrent {
 				ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Insets(-4)).Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Border(r, accent, 2, 14)
+					p.Border(r, accent, 2, 16)
 					inner := ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}
-					p.Border(inner, ground, 2, 12)
+					p.Border(inner, ground, 2, 14)
 				})
 			}
-			picBox := ui.Box().Style(cover, s.Radius(10), s.Overflow(s.Clip), s.Background(raised))
+			picBox := ui.Box().Style(cover, s.Radius(12), s.Overflow(s.Clip), s.Background(raised), s.When(!ep.Aired, s.Opacity(0.64)))
 			if a != nil {
 				picBox.Style(carry(key, false))
 			}
@@ -634,9 +634,9 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 				id := stillIDOf(ep)
 				ui.DynamicOn(func() domain.Still { return id.of(art.Get()) }, func(st domain.Still) {
 					if st.File == "" {
-						numSize := float32(38)
+						numSize := float32(36)
 						if w < 240 {
-							numSize = 27
+							numSize = 28
 						}
 						ui.Row().PassThrough(true).AccessHidden(true).Style(cover, center).Children(func() {
 							ui.Text(episodeCardNumber(ep)).Style(s.FontSize(numSize), s.FontWeight(s.Bold), s.TextColor(muted), s.FontFeatures("tnum"))
@@ -659,12 +659,14 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 					})
 				})
 				if k > 0 {
-					done(k, 4, true).Style(s.Position(s.Absolute), s.Left(8), s.Right(8), s.Bottom(8))
+					ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(44),
+						ui.GradientFill(ui.LinearGradient{Angle: 180, From: onWhite.Alpha(0), To: onWhite.Alpha(0.64)}))
+					done(k, 4, true).Style(s.Position(s.Absolute), s.Left(12), s.Right(12), s.Bottom(12))
 				}
 				if a != nil {
 					ui.Row().PassThrough(true).Style(cover, center, s.Opacity(0), s.GroupHover(s.Opacity(1)), fadeOpacity).Children(func() {
-						ui.Row().Style(center, s.Size(s.Px(34)), s.Radius(10), s.Background(white), s.TextColor(onWhite), s.Shadow(lift)).Children(func() {
-							glyph(iconPlay, 16)
+						ui.Row().Style(center, s.Size(s.Px(40)), s.Radius(20), s.Background(white), s.TextColor(onWhite), s.Shadow(lift)).Children(func() {
+							glyph(iconPlay, 18).Style(s.X(1))
 						})
 					})
 				}
@@ -673,14 +675,7 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 
 		// Text row below picture.
 		ui.Row().Style(s.Gap(8), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Start)).Children(func() {
-				ui.Text(line1).Style(s.FontSize(14), s.FixedLineHeight(20), s.FontWeight(s.Semibold), s.TextColor(ink), cut, s.TextAlign(s.Start))
-				subStyle := s.Of(s.FontSize(12), s.FixedLineHeight(18), s.TextColor(muted), cut, s.TextAlign(s.Start))
-				if k > 0 || isCurrent {
-					subStyle = s.Of(s.FontSize(12), s.FixedLineHeight(18), s.FontWeight(s.Semibold), s.TextColor(accent), cut, s.TextAlign(s.Start))
-				}
-				ui.Text(sub).Style(subStyle)
-			})
+			episodeCaption(line1, sub, k > 0 || isCurrent, ep.Aired, 0)
 			if ep.Local != nil && len(ep.Local.Assets) > 1 {
 				d.versions(*ep.Local, key)
 			}
@@ -718,7 +713,7 @@ func (d *desk) numberGrid(
 		}
 		// Still attempt lazy still fetch for the first visible cards when artwork is online.
 		fetcher.fetchRange(sn.Episodes, 0, min(len(show), 8))
-		ui.Column().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(8), s.Gap(12), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(12), s.Gap(12), s.Width(s.Fill)).Children(func() {
 			for rowStart := 0; rowStart < len(show); rowStart += gl.cols {
 				end := min(len(show), rowStart+gl.cols)
 				ui.Row().Style(s.Gap(12), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
@@ -730,17 +725,7 @@ func (d *desk) numberGrid(
 					}
 				})
 			}
-			if len(show) < len(sn.Episodes) {
-				ui.Row().Style(s.MarginTop(2)).Children(func() {
-					ui.ButtonBase().OnClick(func() { expanded.Set(true) }).Style(
-						s.Height(30), s.Padding(0, 8), s.MarginLeft(-8), s.Radius(9),
-						s.FontSize(14), s.FontWeight(s.Semibold), s.TextColor(accent),
-						fadeColors, s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown)),
-					).Children(func() {
-						ui.Text(fmt.Sprintf("显示后面 %d 集", len(sn.Episodes)-len(show)))
-					})
-				})
-			}
+			moreEpisodes(len(sn.Episodes)-len(show), expanded)
 		})
 	})
 }
@@ -773,10 +758,6 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 	sub := d.episodeSubline(ep, a, k, v)
 	accessLabel := strings.TrimSpace(name + " " + title)
 
-	borderW, borderC := float32(1), hairline
-	if isCurrent {
-		borderW, borderC = 2, accent
-	}
 	card := ui.ButtonBase().Group().Label(accessLabel).OnClick(func() {
 		if ep.Local != nil && a != nil {
 			d.play(app.PlayRequest{EpisodeID: ep.Local.Episode.ID}, key)
@@ -784,47 +765,43 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 	})
 	card.Style(
 		s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(72),
-		s.Radius(12), s.Overflow(s.Clip), s.Background(surface),
-		s.BorderWidth(borderW), s.BorderColor(borderC),
-		s.Padding(0, 14, 0, 0), s.Gap(12), s.Justify(s.Start), s.Align(s.Center),
-		fadeColors, s.Hover(s.Background(raised.Mix(surface, 0.7))),
-		s.When(!ep.Aired, s.Opacity(0.62)),
+		s.Radius(16), s.Background(surface), s.Padding(0, 16),
+		s.Gap(12), s.Justify(s.Start), s.Align(s.Center),
+		s.When(a == nil, s.Background(surface.Alpha(0.52))),
+		fadeColors, s.Hover(s.Background(raised)), s.Pressed(s.Background(raisedUp)),
 	)
 	if ep.Local != nil {
 		d.attachEpisodeMenu(card, *ep.Local, a, v, key, dlg)
 	}
 	card.Children(func() {
-		numColor := muted
-		if isCurrent {
-			numColor = accent
-		}
-		left := ui.Box().Style(s.Width(56), s.Height(s.Fill), s.NoShrink(true), s.Background(raised))
+		// A file with no title already says "第 n 集" in its caption.
+		playMark := title == "" && ep.Aired
+		left := ui.Box().AccessHidden(true).Style(s.MinWidth(40), s.Height(40), s.NoShrink(true),
+			s.Radius(20), s.TextColor(muted), s.When(playMark, s.Background(wash)),
+			s.When(isCurrent, s.Background(accent), s.TextColor(onAccent)))
 		if a != nil {
 			left.Style(carry(key, false))
 		}
 		left.Children(func() {
-			ui.Row().PassThrough(true).AccessHidden(true).Style(cover, center).Children(func() {
-				ui.Text(episodeCardNumber(ep)).Style(s.FontSize(20), s.FontWeight(s.Bold), s.TextColor(numColor), s.FontFeatures("tnum"))
+			ui.Row().PassThrough(true).Style(center, s.Height(s.Fill), s.When(a != nil, fadeOpacity, s.GroupHover(s.Opacity(0)))).Children(func() {
+				switch {
+				case playMark && a != nil:
+					glyph(iconPlay, 18).Style(s.X(1))
+				case playMark:
+					glyph(iconFilm, 18)
+				default:
+					n := episodeCardNumber(ep)
+					ui.Text(n).Style(s.FontSize(20), s.When(len(n) > 2, s.FontSize(16)), s.FontWeight(s.Semibold), s.FontFeatures("tnum"), s.NoWrap(true))
+				}
 			})
 			if a != nil {
-				ui.Row().PassThrough(true).Style(cover, center, s.Background(raised), s.Opacity(0), s.GroupHover(s.Opacity(1)), fadeOpacity).Children(func() {
-					ui.Row().Style(center, s.Size(s.Px(28)), s.Radius(8), s.Background(white), s.TextColor(onWhite)).Children(func() {
-						glyph(iconPlay, 14)
-					})
+				ui.Row().PassThrough(true).Style(cover, center, s.Radius(20), s.Background(heroFill), s.TextColor(heroInk),
+					s.Opacity(0), s.GroupHover(s.Opacity(1)), fadeOpacity).Children(func() {
+					glyph(iconPlay, 18).Style(s.X(1))
 				})
 			}
 		})
-		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Start)).Children(func() {
-			ui.Text(line1).Style(s.FontSize(14), s.FixedLineHeight(20), s.FontWeight(s.Semibold), s.TextColor(ink), cut, s.TextAlign(s.Start))
-			subStyle := s.Of(s.FontSize(12), s.FixedLineHeight(18), s.TextColor(muted), cut, s.TextAlign(s.Start))
-			if k > 0 || isCurrent {
-				subStyle = s.Of(s.FontSize(12), s.FixedLineHeight(18), s.FontWeight(s.Semibold), s.TextColor(accent), cut, s.TextAlign(s.Start))
-			}
-			ui.Text(sub).Style(subStyle)
-			if k > 0 {
-				done(k, 3, false).Style(s.Width(s.Fill), s.MarginTop(4))
-			}
-		})
+		episodeCaption(line1, sub, k > 0 || isCurrent, ep.Aired, k)
 		if ep.Local != nil && len(ep.Local.Assets) > 1 {
 			d.versions(*ep.Local, key)
 		}

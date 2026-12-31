@@ -9,8 +9,6 @@ import (
 	"image/draw"
 	"math"
 	"os"
-	"strings"
-	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -568,46 +566,55 @@ func (d *desk) resolveLogo(logos []string, darkHero bool, washColor s.Color, hue
 func (d *desk) seriesHeroBackdrop(r route, art *ui.Signal[*domain.Artwork], lateBackdrop *ui.Signal[bool], bpLook *ui.Signal[backdropLook], cvLook *ui.Signal[coverLook], coverFile func() string) {
 	c := ui.Current()
 	t := toneOf(r.series)
-	ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Right(0),
-		s.Left(func() s.Length {
-			// A dark picture would stain the glass of the light sidebar.
-			if !c.Theme().Dark && d.darkHero.Get() == r.series {
-				return s.Px(d.side.Get())
+	night := func() bool { return !c.Theme().Dark && art.Get().Backdrop != "" && bpLook.Get().darkLeft }
+	plain := func() bool { return art.Get().Backdrop == "" && coverFile() == "" }
+	wash := ui.NewMemo(func() s.Color {
+		th := c.Theme()
+		if art.Get().Backdrop != "" {
+			lk := bpLook.Get()
+			if th.Dark || lk.darkLeft {
+				return lk.dark
 			}
-			return s.Px(0)
-		}),
-		s.Height(func() s.Length { return s.Px(d.heroMetrics().heroH) }), s.Overflow(s.Clip), carry(heroKey{r.series}, false)).Children(func() {
-		// Layer 1: wash color across hero height.
-		ui.Box().PassThrough(true).Style(cover, s.Background(func() s.Color {
-			windowDark := c.Theme().Dark
-			if art.Get().Backdrop != "" {
-				lk := bpLook.Get()
-				if windowDark || lk.darkLeft {
-					return lk.dark
-				}
-				return lk.light
+			return lk.light
+		}
+		if plain() {
+			return th.Resolve(ground).Mix(th.Resolve(t.color()), 0.6)
+		}
+		ck := cvLook.Get()
+		if th.Dark {
+			return ck.darkWash
+		}
+		return ck.lightWash
+	})
+	ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Background(wash),
+		s.Dynamic(func() s.Attr {
+			// Keep the dark wash under the entire synopsis, but off the light sidebar.
+			if night() {
+				return s.Of(s.Left(d.side.Get()), s.Bottom(-28))
 			}
-			ck := cvLook.Get()
-			if windowDark {
-				return ck.darkWash
+			m := d.heroMetrics()
+			if art.Get().Backdrop == "" {
+				return s.Of(s.Left(0), s.Height(m.coverTop+m.coverH+76))
 			}
-			return ck.lightWash
-		}))
-
-		// Layer 2: backdrop image (states A & N) OR cover gradient (state M).
+			return s.Of(s.Left(0), s.Height(m.heroH))
+		}), s.Overflow(s.Clip), carry(heroKey{r.series}, false)).Children(func() {
 		ui.DynamicOn(func() string { return art.Get().Backdrop }, func(backdrop string) {
 			if backdrop != "" {
-				ui.Box().PassThrough(true).Style(
+				// At minimum width the last characters of the left column
+				// reach 42% into the image. Let the wash carry the contrast
+				// there, including for white art in a dark window.
+				readableEdge := ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+					{At: 0, Color: white.Alpha(0.32)}, {At: 0.42, Color: white.Alpha(0.32)},
+					{At: 0.64, Color: white}, {At: 1, Color: white},
+				}}
+				ui.Box().PassThrough(true).Mask(ui.Mask{Image: readableEdge}).Style(
 					s.Position(s.Absolute), s.Top(0), s.Right(0),
 					s.Width(func() s.Length { return s.Px(d.heroMetrics().imgW) }),
 					s.Height(func() s.Length { return s.Px(d.heroMetrics().imgH) }),
 					s.Overflow(s.Clip),
 				).Children(func() {
 					ui.DynamicOn(func() int {
-						m := d.heroMetrics()
-						px := int(math.Ceil(float64(m.imgW * c.Scale().Get())))
-						// Bucket decode size so resizing or folding the sidebar does not re-decode every frame.
-						return max(512, ((px+255)/256)*256)
+						return wideSide(d.heroMetrics(), c.Scale().Get())
 					}, func(px int) {
 						img := d.gallery.hold(picture{backdrop, px})
 						ui.Show(func() bool { return img.Get() != nil }, func() {
@@ -615,88 +622,36 @@ func (d *desk) seriesHeroBackdrop(r route, art *ui.Signal[*domain.Artwork], late
 							if lateBackdrop.Peek() {
 								el.Style(fade)
 							} else {
-								el.Style(
-									ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: openTime, Ease: glide}}),
-									s.Enter(s.Opacity(0), s.Scale(1.03)),
-								)
+								el.Style(settleIn)
 							}
 						})
 					})
 				})
 				return
 			}
-			// State M: vertical gradient from cover's top and bottom colors.
-			live(ui.Box().PassThrough(true).Style(
-				s.Position(s.Absolute), s.Top(0), s.Right(0),
-				s.Width(func() s.Length { return s.Px(d.heroMetrics().imgW) }),
-				s.Height(func() s.Length { return s.Px(d.heroMetrics().heroH) }),
-			), func() { cvLook.Get(); c.Theme() }, func(p *ui.Painter, rect ui.Rect) {
-				ck := cvLook.Peek()
-				top, bot := ck.lightTop, ck.lightBot
-				if p.Theme().Dark {
-					top, bot = ck.darkTop, ck.darkBot
-				}
-				p.FillGradient(rect, ui.LinearGradient{Angle: 180, From: top, To: bot}, 0)
+			ui.Show(func() bool { return !plain() }, func() {
+				live(ui.Box().PassThrough(true).Style(
+					s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0),
+					s.Width(func() s.Length { return s.Px(d.heroMetrics().imgW) }),
+				), func() { cvLook.Get(); c.Theme() }, func(p *ui.Painter, rect ui.Rect) {
+					p.FillGradient(rect, cvLook.Peek().gradient(p.Theme().Dark, 180), 0)
+				})
 			})
 		})
 
-		// Layer 3: left wash gradient.
-		live(ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0)), func() {
+		// Use the same picture edges as the home page, with room for the full text.
+		live(ui.Box().PassThrough(true).Style(cover), func() {
 			d.heroMetrics()
-			art.Get()
-			bpLook.Get()
-			cvLook.Get()
-			c.Theme()
+			wash.Get()
+			night()
+			plain()
 		}, func(p *ui.Painter, rect ui.Rect) {
 			m := d.heroMetricsPeek()
-			windowDark := p.Theme().Dark
-			hasBackdrop := art.Peek().Backdrop != ""
-			var w s.Color
-			if hasBackdrop {
-				lk := bpLook.Peek()
-				if windowDark || lk.darkLeft {
-					w = lk.dark
-				} else {
-					w = lk.light
-				}
-				imgLeft := rect.W - m.imgW
-				gradW := float32(math.Round(float64(m.imgW * 0.62)))
-				p.FillGradient(ui.Rect{X: rect.X + imgLeft, Y: rect.Y, W: gradW, H: m.imgH}, ui.LinearGradient{Angle: 90, Stops: washLeftStops(w, 1)}, 0)
-				if windowDark {
-					p.Fill(rect, s.RGBA(8, 10, 20, 0.14), 0)
-				}
-			} else {
-				ck := cvLook.Peek()
-				if windowDark {
-					w = ck.darkWash
-				} else {
-					w = ck.lightWash
-				}
-				imgLeft := rect.W - m.imgW
-				p.FillGradient(ui.Rect{X: rect.X + imgLeft, Y: rect.Y, W: m.imgW, H: m.heroH}, ui.LinearGradient{Angle: 90, Stops: washLeftStops(w, 0.88)}, 0)
-			}
-
-			// Bottom gradient into window ground.
-			gnd := p.Theme().Resolve(ground)
-			if hasBackdrop && !windowDark && bpLook.Peek().darkLeft {
-				botH := float32(math.Round(float64(139 * m.heroH / 645)))
-				botY := m.heroH - botH + 2
-				p.FillGradient(ui.Rect{X: rect.X, Y: rect.Y + botY, W: rect.W, H: botH}, ui.LinearGradient{Angle: 180, Stops: groundBottomStops(gnd, (m.imgH-botY)/botH)}, 0)
-			} else {
-				botY := float32(math.Round(float64(m.imgH * 0.52)))
-				botH := m.heroH - botY + 2
-				solid := float32(0.86)
-				if hasBackdrop {
-					solid = (m.imgH - botY) / botH // or the picture ends in an edge
-				}
-				p.FillGradient(ui.Rect{X: rect.X, Y: rect.Y + botY, W: rect.W, H: botH}, ui.LinearGradient{Angle: 180, Stops: groundBottomStops(gnd, solid)}, 0)
-			}
-
-			// Top gradient 90 high wash .55 -> 0.
-			p.FillGradient(ui.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: 90}, ui.LinearGradient{Angle: 180, Stops: washTopStops(w)}, 0)
+			m.heroH = rect.H
+			paintScene(p, rect, m, wash.Peek(), art.Peek().Backdrop != "", ui.Untrack(night), ui.Untrack(plain))
 		})
 
-		// Cover at right in state M (keeps carry so it flies from the poster wall).
+		// The cover and its placeholder share a frame, including during the flight.
 		ui.Show(func() bool { return art.Get().Backdrop == "" }, func() {
 			ui.DynamicOn(func() struct {
 				file string
@@ -715,52 +670,62 @@ func (d *desk) seriesHeroBackdrop(r route, art *ui.Signal[*domain.Artwork], late
 					s.Position(s.Absolute),
 					s.Top(func() s.Length { return s.Px(d.heroMetrics().coverTop) }),
 					s.Right(func() s.Length { return s.Px(d.heroMetrics().coverRight) }),
-					s.Width(cv.w), s.Height(cv.h), s.Radius(14),
-					s.Shadow(s.BoxShadow{Y: 14, Blur: 40, Color: s.RGBA(4, 8, 24, 0.38)}),
+					s.Width(cv.w), s.Height(cv.h), s.Radius(16), s.Shadow(lift),
 				).Children(func() {
-					d.art(t, cv.file, cv.w, cv.h).Style(cover, s.Radius(14), carry(coverKey{r.series, r.shelf}, true))
+					d.art(t, cv.file, cv.w, cv.h).Style(cover, s.Radius(16), carry(coverKey{r.series, r.shelf}, true))
 				})
 			})
 		})
 	})
 }
 
-func (d *desk) seriesHeroText(v *detail, stateA bool, hasBackdrop bool, darkHero bool, windowDark bool, logo *chosenLogo, expanded *ui.Signal[bool], clamped *ui.Signal[bool], tab *ui.Signal[int], dlg *editDialog, choose func()) {
+// Fit the actual shaped title. A short English name can have more characters
+// than a two-line Chinese one, and a logo already carries the largest type.
+func detailTitle(title string, width float32, small, withLogo bool) {
+	size, minimum, weight := float32(48), float32(32), s.Bold
+	if small {
+		size, minimum = 36, 28
+	}
+	if withLogo {
+		size, minimum, weight = 24, 20, s.Semibold
+	}
+	style := func(lines int) s.Attr {
+		return s.Of(s.FontSize(size), s.FixedLineHeight(size+8), s.FontWeight(weight),
+			s.TextColor(ink), s.Balance(true), s.MaxLines(lines))
+	}
+	for size > minimum && ui.Current().ShapeText(title, style(2), width).Truncated {
+		size -= 4
+	}
+	ui.Text(title).Role(ui.RoleHeading).Style(style(3), s.Width(width), s.MinWidth(0)).TooltipTruncated()
+}
+
+func (d *desk) seriesHeroText(v *detail, hasBackdrop, darkHero, windowDark bool, logo *chosenLogo, expanded, clamped *ui.Signal[bool], tab *ui.Signal[int], dlg *editDialog, choose func()) {
 	c := ui.Current()
 	m := d.heroMetricsPeek()
-	room := d.roomPeek()
-	edgePos := d.edgePeek()
 	series := v.card.Series
 	sub := v.meta.Subject
-	// Widths: A is 400 (small 330); N and M allow title 560, summary 440 (small 330).
-	titleW := float32(560)
-	sumW := float32(440)
-	if stateA {
-		titleW, sumW = 400, 400
+	// These measures fit the narrowest page in each size class. Keep the
+	// synopsis at whole Chinese characters and off the bright half of a scene.
+	titleW, sumW := float32(576), float32(504)
+	switch {
+	case hasBackdrop && m.small:
+		titleW, sumW = 336, 336
+	case hasBackdrop:
+		titleW, sumW = 448, 420
+	case d.roomPeek() < 800:
+		titleW, sumW = 376, 364
+	case m.small:
+		titleW, sumW = 496, 448
 	}
-	if m.small {
-		titleW, sumW = 330, 330
-	}
-	if !hasBackdrop {
-		// Never collide with the floating cover in state M.
-		roomBeforeCover := m.coverLeft - edgePos - 24
-		if roomBeforeCover > 200 {
-			titleW = min(titleW, roomBeforeCover)
-			sumW = min(sumW, roomBeforeCover)
-		}
-	}
-	titleW = min(titleW, room)
-	sumW = min(sumW, room)
-
 	maxLines := 3
 	if m.small {
 		maxLines = 2
 	}
+	sumStyle := s.Of(s.FontSize(14), s.FixedLineHeight(24), s.TextColor(soft))
 	summary := sub.Summary
 	var collapsedH, extraFull float32
 	var truncated bool
 	if summary != "" {
-		sumStyle := s.Of(s.FontSize(14), s.FixedLineHeight(22))
 		fullLayout := c.ShapeText(summary, sumStyle, sumW)
 		cutLayout := c.ShapeText(summary, s.Of(sumStyle, s.MaxLines(maxLines)), sumW)
 		truncated = cutLayout.Truncated || fullLayout.Height > cutLayout.Height+1
@@ -802,62 +767,49 @@ func (d *desk) seriesHeroText(v *detail, stateA bool, hasBackdrop bool, darkHero
 	}
 
 	buildBody := func() {
-		ui.Column().Style(s.Align(s.Start), s.Gap(16), s.Width(s.Fill)).Children(func() {
-			// Logo or text title + info line.
-			infoText := heroInfoLine(v)
-			if hasBackdrop && logo != nil && logo.bitmap != nil {
-				dw, dh, tall := logoDisplaySize(logo.w, logo.h, m.small)
-				origName := cmp.Or(series.OriginalTitle, sub.Original, series.Title)
-				cnTitle := func() {
-					size, lh := float32(20), float32(28)
-					if utf8.RuneCountInString(series.Title) > 16 {
-						size, lh = 18, 26
-					}
-					ui.Text(series.Title).Role(ui.RoleHeading).Style(
-						s.FontSize(size), s.FixedLineHeight(lh), s.FontWeight(s.Semibold), s.TextColor(ink), s.MaxLines(2),
-					)
-					if infoText != "" {
-						ui.Text(infoText).Style(s.FontSize(14), s.FixedLineHeight(22), s.FontWeight(s.Medium), s.TextColor(soft), s.MaxLines(1))
-					}
-				}
-				if tall {
-					ui.Row().Style(s.Gap(22), s.Align(s.End), s.MaxWidth(titleW+dw+22)).Children(func() {
-						ui.Image(logo.bitmap).Fit(ui.Contain).Label(origName).Style(s.Width(dw), s.Height(dh), s.NoShrink(true))
-						ui.Column().Style(s.Gap(6), s.PaddingBottom(4), s.Grow(1), s.MinWidth(0)).Children(cnTitle)
+		ui.Column().Style(s.Align(s.Start), s.Gap(16), s.Width(titleW)).Children(func() {
+			ui.Column().Style(s.Align(s.Start), s.Gap(8), s.Width(s.Fill)).Children(func() {
+				if facts := heroFacts(v); len(facts) > 0 {
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(16), s.GapY(4)).Children(func() {
+						for _, fact := range facts {
+							ui.Text(fact).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.FixedLineHeight(20),
+								s.TextColor(soft), s.FontFeatures("tnum"), s.NoWrap(true), s.NoShrink(true))
+						}
 					})
-				} else {
-					ui.Image(logo.bitmap).Fit(ui.Contain).Label(origName).Style(s.Width(dw), s.Height(dh), s.NoShrink(true))
-					ui.Column().Style(s.Gap(6), s.MaxWidth(titleW)).Children(cnTitle)
 				}
-			} else {
-				// Text title (no logo or state M).
-				size, lh := float32(46), float32(58)
-				if utf8.RuneCountInString(series.Title) > 16 {
-					size, lh = 32, 40
-				} else if m.small {
-					size, lh = 34, 42
+				orig := cmp.Or(series.OriginalTitle, sub.Original)
+				if hasBackdrop && logo != nil && logo.bitmap != nil {
+					dw, dh, tall := logoDisplaySize(logo.w, logo.h, m.small)
+					picture := func() {
+						ui.Image(logo.bitmap).Fit(ui.Contain).Label(cmp.Or(orig, series.Title)).Style(s.Width(dw), s.Height(dh), s.NoShrink(true))
+					}
+					if tall {
+						ui.Row().Style(s.Gap(20), s.Align(s.End)).Children(func() {
+							picture()
+							detailTitle(series.Title, titleW-dw-20, m.small, true)
+						})
+					} else {
+						picture()
+						detailTitle(series.Title, titleW, m.small, true)
+					}
+					return
 				}
-				ui.Column().Style(s.Gap(8), s.MaxWidth(titleW)).Children(func() {
-					ui.Text(series.Title).Role(ui.RoleHeading).Style(
-						s.FontSize(size), s.FixedLineHeight(lh), s.FontWeight(s.Bold), s.TextColor(ink), s.LetterSpacing(0.5), s.MaxLines(2),
-					)
-					if orig := cmp.Or(series.OriginalTitle, sub.Original); orig != "" && orig != series.Title {
-						ui.Text(orig).Style(s.FontSize(15), s.FixedLineHeight(22), s.FontWeight(s.Medium), s.TextColor(soft), s.MaxLines(1))
+				ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
+					detailTitle(series.Title, titleW, m.small, false)
+					if orig != "" && orig != series.Title {
+						ui.Text(orig).Style(s.FontSize(15), s.FixedLineHeight(20), s.TextColor(soft), cut).TooltipTruncated()
 					}
 				})
-				if infoText != "" {
-					ui.Text(infoText).Style(s.FontSize(14), s.FixedLineHeight(22), s.FontWeight(s.Medium), s.TextColor(soft), s.MaxLines(1))
-				}
-			}
+			})
 
 			// Summary with smooth downward expand/collapse.
 			if summary != "" {
-				ui.Column().Style(s.Align(s.Start), s.Gap(2), s.Width(sumW)).Children(func() {
+				ui.Column().Style(s.Align(s.Start), s.Width(sumW)).Children(func() {
 					ui.Box().Style(s.Width(sumW), s.Overflow(s.Clip), s.Height(func() s.Length {
 						return s.Px(collapsedH + animExtra.Get())
 					})).Children(func() {
 						ui.Text(summary).Selectable().Style(
-							s.Width(sumW), s.FontSize(14), s.FixedLineHeight(22), s.TextColor(soft),
+							s.Width(sumW), sumStyle,
 							s.MaxLines(func() int {
 								if clamped.Get() && !expanded.Get() {
 									return maxLines
@@ -867,30 +819,23 @@ func (d *desk) seriesHeroText(v *detail, stateA bool, hasBackdrop bool, darkHero
 						)
 					})
 					if truncated {
-						ui.ButtonBase().OnClick(toggleExpand).Style(
-							s.Height(26), s.Padding(0, 8), s.MarginLeft(-8), s.Radius(9),
-							s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(accent),
-							fadeColors, s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown)),
-						).Children(func() {
-							ui.Text(func() string {
-								if expanded.Get() {
-									return "收起"
-								}
-								return "展开"
-							})
-						})
+						button(func() string {
+							if expanded.Get() {
+								return "收起"
+							}
+							return "展开"
+						}, dressing{dress: link, size: small32}, toggleExpand).Style(s.MarginLeft(-10))
 					}
 				})
 			}
 
-			// Action buttons row (never wraps).
-			d.heroButtons(v, m, hasBackdrop, tab, dlg, choose)
-
-			// Progress and follow status line.
-			d.heroStatusLine(v, m, darkHero)
+			ui.Column().Style(s.Gap(12), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
+				d.heroButtons(v, m.small, tab, dlg, choose)
+				d.heroStatusLine(v, m.small, darkHero)
+			})
 
 			if v.failed {
-				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Text("获取资料失败").Style(small, s.TextColor(soft))
 					button("重试", dressing{dress: link}, v.retry)
 				})
@@ -899,7 +844,7 @@ func (d *desk) seriesHeroText(v *detail, stateA bool, hasBackdrop bool, darkHero
 			// Missing metadata & offline notices (kept from existing page).
 			if v.meta.SeriesID != 0 && v.meta.Subject.ID == 0 && v.meta.Origin != domain.OriginManual {
 				ui.Show(func() bool { return d.prefs.Get().Metadata }, func() {
-					ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 						ui.Text("未找到对应资料").Style(small, s.TextColor(soft))
 						button("选择条目", dressing{dress: link}, choose)
 					})
@@ -915,19 +860,17 @@ func (d *desk) seriesHeroText(v *detail, stateA bool, hasBackdrop bool, darkHero
 	}
 
 	wrapper := ui.Column().Style(
-		s.MinHeight(func() s.Length { return s.Px(d.heroMetrics().textBottom + animExtra.Get()) }),
-		s.Justify(s.End),
-		s.PaddingTop(pageTop+12),
-		s.PaddingBottom(func() float32 {
-			// The ground comes up through the last of a dark picture, too light for white text.
-			if darkHero && !windowDark {
-				return d.heroMetrics().textBottom * 44 / 555
+		s.MinHeight(func() s.Length {
+			m := d.heroMetrics()
+			bottom := m.textBottom
+			if !hasBackdrop {
+				bottom = m.coverTop + m.coverH + 12
 			}
-			return 0
+			return s.Px(bottom + animExtra.Get())
 		}),
-		s.PaddingLeft(d.edge),
-		s.PaddingRight(edge),
-		s.Align(s.Start),
+		s.Justify(s.Center), s.When(hasBackdrop, s.Justify(s.End)),
+		s.PaddingTop(pageTop+8), s.When(darkHero && !windowDark, s.PaddingBottom(48)),
+		s.PaddingLeft(d.edge), s.PaddingRight(edge), s.Align(s.Start),
 	)
 	if darkHero && !windowDark {
 		wrapper.Children(func() {
@@ -955,7 +898,7 @@ func knownEpisodes(v *detail) (n int, whole bool) {
 	return max(n, v.card.Episodes), whole
 }
 
-func heroInfoLine(v *detail) string {
+func heroFacts(v *detail) []string {
 	c, sub := v.card, v.meta.Subject
 	var parts []string
 	if c.Series.Year > 0 {
@@ -982,7 +925,7 @@ func heroInfoLine(v *detail) string {
 	if sub.Score > 0 {
 		parts = append(parts, fmt.Sprintf("Bangumi %.1f", sub.Score))
 	}
-	return strings.Join(parts, "　")
+	return parts
 }
 
 func seriesKindWord(k domain.SeriesKind) string {
@@ -997,7 +940,7 @@ func seriesKindWord(k domain.SeriesKind) string {
 	return ""
 }
 
-func (d *desk) heroButtons(v *detail, m heroMetrics, hasBackdrop bool, tab *ui.Signal[int], dlg *editDialog, choose func()) {
+func (d *desk) heroButtons(v *detail, compact bool, tab *ui.Signal[int], dlg *editDialog, choose func()) {
 	c := v.card
 	sub := v.meta.Subject
 	if sub.ID > 0 {
@@ -1028,51 +971,33 @@ func (d *desk) heroButtons(v *detail, m heroMetrics, hasBackdrop bool, tab *ui.S
 		playLabel = "在 Bangumi 查看"
 	}
 
-	// Estimate row width so the row never wraps; collapse follow to icon when tight.
-	playW := ui.Current().ShapeText(playLabel, s.Of(s.FontSize(15), s.FontWeight(s.Semibold)), 0).Width + 62
-	iconCount := 2 // heart or external link, and more
-	if v.entry == nil && showDownload {
-		iconCount++
-	}
-	neededWithLabel := playW + 8 + 106 + float32(iconCount)*48
-	avail := d.roomPeek()
-	if !hasBackdrop {
-		if clearance := m.coverLeft - d.edgePeek() - 16; clearance > 0 {
-			avail = min(avail, clearance)
+	ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		action := func(icon *mark, do func()) ui.Element {
+			return heroButton(playLabel, icon, !compact, do).Style(s.MarginRight(8))
 		}
-	}
-	if m.small && hasBackdrop {
-		// Beyond the text column the picture is too bright for icons.
-		avail = min(avail, 330)
-	}
-	compactFollow := neededWithLabel > avail
-
-	ui.Row().Style(s.Gap(4), s.Height(44), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		if v.entry != nil {
 			onBangumi := func() { d.visitSubject(sub.URL) }
 			more := func() {
 				iconButton("更多", iconMore, 44, nil).PopoverMenuButton(func(menu *ui.Menu) { d.collectionItems(menu, sub) })
 			}
 			if !showDownload {
-				heroButton(playLabel, iconExternal, false, onBangumi).Disabled(!ui.SafeToOpen(sub.URL))
+				action(iconExternal, onBangumi).Disabled(!ui.SafeToOpen(sub.URL))
 				more()
 				return
 			}
-			heroButton(playLabel, iconDownload, false, func() { d.showReleases(sub) })
-			ui.Box().Style(s.Width(8), s.NoShrink(true))
+			action(iconDownload, func() { d.showReleases(sub) })
 			if showFollow {
-				d.heroFollowButton(sub, compactFollow)
+				d.heroFollowButton(sub, compact)
 			}
 			iconButton("在 Bangumi 查看", iconExternal, 44, onBangumi).Disabled(!ui.SafeToOpen(sub.URL))
 			more()
 			return
 		}
-		heroButton(playLabel, iconPlay, false, func() {
+		action(iconPlay, func() {
 			d.play(app.PlayRequest{SeriesID: c.Series.ID, StartOver: c.Next == nil}, heroKey{c.Series.ID})
 		}).Disabled(c.Playable == 0)
-		ui.Box().Style(s.Width(8), s.NoShrink(true))
 		if showFollow {
-			d.heroFollowButton(sub, compactFollow)
+			d.heroFollowButton(sub, compact)
 		}
 		d.heart(c.Series)
 		if showDownload {
@@ -1111,18 +1036,18 @@ func (d *desk) heroFollowButton(sub domain.Subject, compact bool) {
 			label, icon = "追更中", iconFollowed
 		}
 		if compact {
-			iconButton(label, icon, 44, func() { d.showFollow(sub) })
+			iconButton(label, icon, 44, func() { d.showFollow(sub) }).Style(s.When(on, s.TextColor(accent)))
 			return
 		}
-		button(label, dressing{dress: ghost, size: large44, icon: icon}, func() { d.showFollow(sub) }).Label(label).Tooltip(label)
+		button(label, dressing{dress: ghost, size: large44, icon: icon}, func() { d.showFollow(sub) }).Style(s.MinWidth(112), s.When(on, s.TextColor(accent))).Label(label)
 	})
 }
 
-func (d *desk) heroStatusLine(v *detail, m heroMetrics, darkHero bool) {
+func (d *desk) heroStatusLine(v *detail, compact, darkHero bool) {
 	// In-progress episode info.
 	var progRatio float64
 	var remText string
-	if next := v.card.Next; next != nil && !m.small {
+	if next := v.card.Next; next != nil {
 		for _, e := range v.eps {
 			if e.Episode.ID == next.ID {
 				if k := started(e); k > 0 {
@@ -1159,20 +1084,23 @@ func (d *desk) heroStatusLine(v *detail, m heroMetrics, darkHero bool) {
 	}
 
 	ui.DynamicOn(readFollow, func(fk statusKey) {
-		showFollowStatus := fk.hasFollow && fk.text != "" && (!m.small || fk.problem || fk.hasOffer)
-		showProgress := progRatio > 0 && remText != "" && !m.small
+		showFollowStatus := fk.hasFollow && fk.text != ""
+		showProgress := progRatio > 0 && remText != ""
 		if !showProgress && !showFollowStatus {
 			return
 		}
-		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.GapX(20), s.GapY(4), s.Wrap(true), s.Align(s.Center)).Children(func() {
 			if showProgress {
-				done(progRatio, 3, darkHero).Style(s.Width(160))
-				ui.Text(remText).Style(s.FontSize(12), s.FixedLineHeight(18), s.FontWeight(s.Medium), s.TextColor(soft), s.NoWrap(true))
+				ui.Row().Style(s.Gap(12), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					width := float32(164)
+					if compact {
+						width = 120
+					}
+					done(progRatio, 4, darkHero).Style(s.Width(width))
+					ui.Text(remText).Style(small, s.FontFeatures("tnum"), s.FontWeight(s.Medium), s.TextColor(soft), s.NoWrap(true))
+				})
 			}
 			if showFollowStatus {
-				if showProgress {
-					ui.Text("·").Style(s.FontSize(12), s.FixedLineHeight(18), s.TextColor(soft))
-				}
 				switch {
 				case fk.hasOffer:
 					button(fk.text, dressing{dress: link}, func() {
@@ -1181,7 +1109,7 @@ func (d *desk) heroStatusLine(v *detail, m heroMetrics, darkHero bool) {
 								d.showFollowOffer(f, *cur.offer)
 							}
 						}
-					}).Style(s.FontSize(12), s.Height(22), s.Padding(0, 6), s.MarginLeft(-6))
+					}).Style(s.FontSize(12), s.Padding(0, 8), s.MarginLeft(-8))
 				case fk.problem:
 					ui.Text(fk.text).Style(s.FontSize(12), s.FixedLineHeight(18), s.FontWeight(s.Medium), s.TextColor(danger), s.NoWrap(true))
 				default:
