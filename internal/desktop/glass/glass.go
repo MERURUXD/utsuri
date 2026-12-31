@@ -20,7 +20,8 @@ type Role uint8
 
 const (
 	Clear   Role = iota // buttons and small capsules: the backdrop stays recognizable
-	Panel               // menus and bars with text: strong diffusion at any size
+	Panel               // menus with text: strong diffusion and a narrow tonal range
+	Toolbar             // video controls: soften fine detail but keep the picture's colors and the lit rim
 	Sidebar             // a tall surface that also reflects the colors beside it
 )
 
@@ -114,15 +115,19 @@ func (a *attached) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float32) {
 func (a *attached) draw(p *ui.Painter, box ui.Rect, radii [4]float32, dark bool, tint style.Color) {
 	const pad = 1 // the outer line sits half a DIP outside the box
 	short := min(box.W, box.H)
-	size, panel := short, float32(0)
+	size := short
+	var panel, sigma float32
 	switch a.Role {
 	case Clear:
 		size = min(size, 64)
 	case Panel:
-		panel = 1
+		panel, sigma = 1, 10.5
+	case Toolbar:
+		// Keep the lens of a clear control but blur subtitles behind it.
+		size, sigma = min(size, 64), 10.5
+	case Sidebar:
+		sigma = min(5, max(0, (size-64)*(.075+.014*max(0, 1-(size-64)/20))))
 	}
-	// Clear controls keep detail. The blur grows with the short side above 64 DIP.
-	sigma := max(min(5, max(0, (size-64)*(.075+.014*max(0, 1-(size-64)/20)))), 10.5*panel)
 	ambient := short > 112 && a.Role == Sidebar
 	left, right, y := padding(sigma)
 	if ambient {

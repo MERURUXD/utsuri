@@ -27,14 +27,18 @@ func TestPlayerControlLayout(t *testing.T) {
 	for _, width := range []float32{900, 1280, 1920} {
 		r.Resize(width, max(600, width*9/16))
 		r.Advance(time.Second)
+		panel := r.at("播放控制")
+		if panel.X < 16 || panel.W > 900 || math.Abs(float64(panel.X+panel.W/2-width/2)) > 1 {
+			t.Errorf("expected a centered floating panel in a window %v wide, got %+v", width, panel)
+		}
 		if got := r.middle("播放或暂停").X; math.Abs(float64(got-width/2)) > 1 {
 			t.Errorf("play is at %v in a window %v wide", got, width)
 		}
-		right := float32(16)
+		right := panel.X + 12
 		for _, label := range []string{"静音", "音量", "倍速", "上一集", "后退", "播放或暂停", "前进", "下一集", "弹幕", "超分", "字幕和音轨", "选集", "全屏"} {
 			b := r.at(label)
-			if b.X < right || b.W == 0 || b.X+b.W > width-16 {
-				t.Errorf("%s at %+v overlaps a neighbor or leaves the window", label, b)
+			if b.X < right || b.W == 0 || b.X+b.W > panel.X+panel.W-12 || b.Y+b.H > panel.Y+panel.H-8 {
+				t.Errorf("%s at %+v overlaps a neighbor or leaves the panel %+v", label, b, panel)
 			}
 			right = b.X + b.W
 		}
@@ -51,7 +55,7 @@ func TestPlayerControlLayout(t *testing.T) {
 			for _, v := range r.AccessAll() {
 				if strings.Contains(v.Name, "往前") || strings.Contains(v.Name, "往后") {
 					found = true
-					if b := v.UnclippedBounds; b.X < 16 || b.X+b.W > width-16 || b.Y+b.H > bar.Y {
+					if b := v.UnclippedBounds; b.X < 16 || b.X+b.W > width-16 || b.Y+b.H > panel.Y {
 						t.Errorf("preview %q at %+v clipped or covering controls", v.Name, b)
 					}
 				}
@@ -60,6 +64,32 @@ func TestPlayerControlLayout(t *testing.T) {
 				t.Error("timeline preview missing")
 			}
 		}
+	}
+}
+
+func TestPlayerPanelLeavesPictureOutsideUntinted(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.Resize(1280, 720)
+	r.Advance(time.Second)
+	panel := r.at("播放控制")
+	y := int(panel.Y + panel.H/2)
+	outside := r.Image().RGBAAt(20, y)
+	// The gap between the two rows belongs to the panel, even where
+	// there are no buttons. It becomes opaque with reduced transparency.
+	p.wake()
+	r.SetPreferences(ui.Preferences{ReduceTransparency: true})
+	r.Advance(enterTime)
+	x := int(panel.X + panel.W/2)
+	gap := int(r.at("播放或暂停").Y) - 5
+	solid := r.Image().RGBAAt(x, gap)
+	p.bar.Set(false)
+	r.Advance(time.Second)
+	picture := r.Image().RGBAAt(20, y)
+	if outside != picture {
+		t.Errorf("showing the panel tinted the edge of the picture: %v vs %v", outside, picture)
+	}
+	if solid == r.Image().RGBAAt(x, gap) {
+		t.Error("no solid backing behind the controls with reduced transparency")
 	}
 }
 

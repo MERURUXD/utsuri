@@ -20,11 +20,13 @@ import (
 const (
 	timelineH   = 24
 	controlsGap = 12
-	panelH      = timelineH + controlsGap + 52 // includes the play button, also reserved by toasts
+	panelPad    = 12
+	panelW      = 864                                       // room for the longest speed and upscaling labels
+	panelH      = 2*panelPad + timelineH + controlsGap + 52 // also reserved by toasts
 )
 
-// Leave the timeline and its labels visible below popovers and tooltips.
-var aboveTimeline = ui.Placement{Side: ui.SideTop, Align: s.Center, Offset: timelineH + controlsGap + 16, EdgeMargin: 24}
+// Measure from the button row past the timeline and the top rim of the glass.
+var aboveTimeline = ui.Placement{Side: ui.SideTop, Align: s.Center, Offset: panelPad + timelineH + controlsGap + 16, EdgeMargin: 24}
 
 // Keep the controls and the toasts above them on the same four-point grid.
 func playerBottom(h float32) float32 { return max(20, min(40, 4*float32(math.Round(float64(h)/112)))) }
@@ -214,8 +216,7 @@ func vanish(show func() bool, y float32) s.Attr {
 	}), ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: enterTime, Ease: arrive}}))
 }
 
-// The video may be pure white. Keep the dark stops behind the controls
-// and let the shading fall away before it reaches the middle of the frame.
+// Titles on the picture and the end cards need contrast even on pure white.
 func playerShade(angle float32) s.Attr {
 	return ui.GradientFill(ui.LinearGradient{Angle: angle, Stops: []ui.GradientStop{
 		{Color: s.RGBA(0, 0, 0, 0.84), At: 0},
@@ -270,15 +271,14 @@ func (p *player) chrome() {
 		})
 	})
 
-	bottom := func() float32 { return playerBottom(p.c.Size().Get().Height) }
-	ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
-		s.Height(func() s.Length { return s.Px(panelH + bottom() + 132) }), playerShade(0), vanish(p.showTransport, 0))
+	side := func() s.Length { return s.Px(max(16, (p.c.Size().Get().Width-panelW)/2)) }
 	// IgnoreInput keeps idle controls available to screen readers. Only
 	// end and error screens must also cancel a press already in progress.
-	ui.Column().Label("播放控制").IgnoreInput(func() bool { return !p.showTransport() }).
+	ui.Column().Label("播放控制").Material(glassFor(glass.Toolbar, false)).IgnoreInput(func() bool { return !p.showTransport() }).
 		Disabled(p.statusVisible).DimDisabled(false).AccessHidden(p.statusVisible).Style(
-		s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(inset()) }),
-		s.Right(func() s.Length { return s.Px(inset()) }), s.Bottom(func() s.Length { return s.Px(bottom()) }),
+		s.Position(s.Absolute), s.Left(side), s.Right(side),
+		s.Bottom(func() s.Length { return s.Px(playerBottom(p.c.Size().Get().Height)) }),
+		s.Padding(panelPad, 20), s.Radius(28),
 		s.Gap(controlsGap), s.TextColor(white), vanish(p.showTransport, 16)).Children(func() {
 		p.timeline()
 		// Give the wings equal room so that changing speed or shader names
@@ -289,7 +289,7 @@ func (p *player) chrome() {
 				p.loudness()
 				p.speedMenu()
 			})
-			ui.Row().Style(s.Gap(12), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
 				p.transport("上一集", iconPrevious, 40, ghost, p.previous).Disabled(func() bool {
 					v := p.snap.Get()
 					return v.State == playback.StateOpening || v.Index <= 0
@@ -371,7 +371,7 @@ func (p *player) timeline() {
 				anchor := ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Size(s.Px(1)), s.Left(func() s.Length {
 					return s.Px(float32(max(over.Get(), 0))*max(size.Get().Width-knobW, 1) + knobW/2)
 				}))
-				ui.AttachTo(anchor, ui.Placement{Side: ui.SideTop, Align: s.Center, Offset: 8, EdgeMargin: 16}, func(panel ui.Element) {
+				ui.AttachTo(anchor, ui.Placement{Side: ui.SideTop, Align: s.Center, Offset: panelPad + 8, EdgeMargin: 16}, func(panel ui.Element) {
 					panel.IgnoreInput(true).Style(fade, s.Padding(8, 16), s.Radius(16), s.Background(surface), s.TextColor(ink), s.Shadow(rest))
 					ui.Text(func() string {
 						to := time.Duration(max(over.Get(), 0) * all() * float64(time.Second))
