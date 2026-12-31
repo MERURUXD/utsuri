@@ -77,20 +77,19 @@ func (d *desk) collect(list *ui.Signal[*collected]) {
 	type key struct {
 		text     string
 		sort     domain.SeriesSort
-		revision int
+		shelf    *shelf
+		owner    int
 		follows  *followList
 	}
-	turn := 0
 	ui.Watch(func() key {
-		k := key{text: d.query.Get(), sort: d.sort.Get(), follows: d.follows.list.Get()}
-		if v := d.shelf.Get(); v != nil {
-			k.revision = v.revision
-		}
-		return k
+		return key{d.query.Get(), d.sort.Get(), d.shelf.Get(), d.account.Get().me.ID, d.follows.list.Get()}
 	}, func(k, _ key) {
-		turn++
-		mine := turn
-		d.run(func(ctx context.Context) func() {
+		if k.shelf == nil {
+			return
+		}
+		ctx, cancel := context.WithCancel(app.ForAccount(d.ctx, k.owner))
+		ui.OnCleanup(cancel)
+		d.run(func(context.Context) func() {
 			titles, err := d.App.Collection(ctx, k.text, k.sort)
 			if err != nil {
 				if ctx.Err() == nil {
@@ -99,7 +98,7 @@ func (d *desk) collect(list *ui.Signal[*collected]) {
 				return nil
 			}
 			return func() {
-				if mine != turn {
+				if ctx.Err() != nil || k.owner != d.account.Peek().me.ID {
 					return
 				}
 				if old := list.Peek(); old != nil && old.text != k.text {
@@ -206,9 +205,11 @@ func (d *desk) favorite(v domain.Series) {
 }
 
 func (d *desk) watchAll(id domain.SeriesID, on bool) {
+	owner, loads := d.account.Peek().me.ID, d.loads
 	var changed []domain.EpisodeID
 	started := false
 	d.try("mark series", func(ctx context.Context) error {
+		ctx = app.ForAccount(ctx, owner)
 		eps, err := d.App.Episodes(ctx, id)
 		if err != nil {
 			return err
@@ -226,6 +227,9 @@ func (d *desk) watchAll(id domain.SeriesID, on bool) {
 		}
 		return nil
 	}, func() {
+		if loads != d.loads || owner != d.account.Peek().me.ID {
+			return
+		}
 		d.reload()
 		text := plural(len(changed), "集标记为看过")
 		if !on {
@@ -236,7 +240,7 @@ func (d *desk) watchAll(id domain.SeriesID, on bool) {
 		case started:
 			d.say(text) // the position in an episode does not come back, so there is no undo
 		default:
-			d.undo(text, func() { d.watched(!on, changed...) })
+			d.undo(text, func() { d.watchedFor(owner, !on, changed...) })
 		}
 	})
 }

@@ -12,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"utsuri/internal/app"
 	"utsuri/internal/domain"
 )
 
@@ -124,8 +125,8 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 	ratingTurn := 0
 	ui.OnCleanup(func() { ratingTurn++ })
 	type ratingLoadKey struct {
-		subID    int
-		signedIn bool
+		subID int
+		owner int
 	}
 	ui.Watch(func() ratingLoadKey {
 		subID := 0
@@ -133,8 +134,8 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 			subID = sub.ID
 		}
 		return ratingLoadKey{
-			subID:    subID,
-			signedIn: d.account.Get().me.ID != 0,
+			subID: subID,
+			owner: d.account.Get().me.ID,
 		}
 	}, func(k ratingLoadKey, _ ratingLoadKey) {
 		ratingTurn++
@@ -155,7 +156,7 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 					return
 				}
 				score.Set(rt.Score)
-				if !k.signedIn {
+				if k.owner == 0 {
 					return
 				}
 				d.run(func(ctx context.Context) func() {
@@ -188,15 +189,16 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 		prev := score.Peek()
 		ratingTurn++ // what is still being read is older than this
 		score.Set(next)
+		owner, mine := d.account.Peek().me.ID, ratingTurn
 		d.run(func(ctx context.Context) func() {
-			err := d.calls.rate(ctx, subID, next)
+			err := d.calls.rate(app.ForAccount(ctx, owner), subID, next)
 			return func() {
 				if !alive() {
 					return
 				}
 				if err != nil {
 					d.Logger.Error("rate subject", "subject", subID, "error", err)
-					if cur := activeSubject.Peek(); cur != nil && cur.ID == subID {
+					if cur := activeSubject.Peek(); mine == ratingTurn && cur != nil && cur.ID == subID {
 						score.Set(prev)
 					}
 					d.fail(failure(err))

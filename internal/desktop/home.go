@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"utsuri/internal/app"
 	"utsuri/internal/domain"
 	"utsuri/internal/schedule"
 )
@@ -397,7 +398,15 @@ func playHint() {
 }
 
 func (d *desk) watched(on bool, ids ...domain.EpisodeID) {
+	d.watchedFor(d.account.Peek().me.ID, on, ids...)
+}
+
+func (d *desk) watchedFor(owner int, on bool, ids ...domain.EpisodeID) {
+	if d.account.Peek().me.ID != owner {
+		return
+	}
 	d.change("mark watched", func(ctx context.Context) error {
+		ctx = app.ForAccount(ctx, owner)
 		for _, id := range ids {
 			if err := d.App.SetWatched(ctx, id, on); err != nil {
 				return err

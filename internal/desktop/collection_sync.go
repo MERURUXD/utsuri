@@ -3,35 +3,90 @@ package desktop
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"utsuri/internal/app"
 	"utsuri/internal/domain"
 )
 
 // The worker also collects local watch changes while signed out.
 func (d *desk) watchCollections() {
 	a, ctx, c := d.App, d.ctx, d.c
+	changes := ui.NewSignal(0)
 	d.jobs.Go(func() {
 		a.RunCollectionSync(ctx, func() {
-			if ctx.Err() != nil {
-				return
-			}
 			c.Post(func() {
-				if ctx.Err() != nil {
-					return
+				if ctx.Err() == nil {
+					changes.Set(changes.Peek() + 1)
 				}
-				d.reload()
-				d.refreshSyncSettings()
 			})
 		})
 	})
 	ui.Watch(func() int { return d.account.Get().me.ID }, func(id, previous int) {
-		if id != previous {
-			d.reload()
+		if id == previous {
+			return
 		}
+		d.loads = &guard{}
+		d.savingCollection = nil
+		d.shelf.Set(nil)
+		d.collection.Set(nil)
+		d.showHidden.Set(false)
+		d.front.ahead.Set(nil)
+		d.follows.list.Set(&followList{})
+		clear(d.details)
+		d.trail = slices.DeleteFunc(d.trail, func(r route) bool { return r.fromLibrary })
+		d.back.Set(len(d.trail))
+		if d.at.Peek().fromLibrary {
+			d.goBack()
+		}
+		d.reloadCollections()
 	})
+
+	// A sync may have lost the login. Defer the check during an explicit
+	// account operation, and discard a check overtaken by the next one.
+	handled := 0
+	ui.Watch(func() int {
+		if v := d.account.Get(); v.waiting || v.busy {
+			return 0
+		}
+		return changes.Get()
+	}, func(n, _ int) {
+		if n <= handled {
+			return
+		}
+		check, cancel := context.WithCancel(ctx)
+		ui.OnCleanup(cancel)
+		d.run(func(context.Context) func() {
+			me, _, err := a.Account(check)
+			return func() {
+				if check.Err() != nil || a != d.App {
+					return
+				}
+				handled = n
+				if err != nil {
+					d.Logger.Warn("read sync account", "code", domain.CodeOf(err))
+					return
+				}
+				if me.ID != d.account.Peek().me.ID {
+					d.account.Set(accountView{me: me})
+					d.completeAccount(me)
+					return
+				}
+				d.reloadCollections()
+				d.refreshSyncSettings()
+			}
+		})
+	})
+}
+
+func (d *desk) reloadCollections() {
+	d.reload()
+	if d.App.FollowsAvailable() {
+		d.scheduleFollowReload()
+	}
 }
 
 func (d *desk) refreshSyncSettings() {
@@ -51,7 +106,7 @@ func (d *desk) collectionSettings() {
 		if old.owner != k.owner {
 			state.Set(nil)
 		}
-		ctx, cancel := context.WithCancel(d.ctx)
+		ctx, cancel := context.WithCancel(app.ForAccount(d.ctx, k.owner))
 		ui.OnCleanup(cancel)
 		d.run(func(context.Context) func() {
 			options, err := d.App.SyncOptions(ctx)
@@ -148,15 +203,19 @@ func (d *desk) saveSyncChange(work func(context.Context) error) {
 		return
 	}
 	d.syncBusy.Set(true)
+	owner, loads := d.account.Peek().me.ID, d.loads
 	d.run(func(ctx context.Context) func() {
-		err := work(ctx)
+		err := work(app.ForAccount(ctx, owner))
 		return func() {
 			d.syncBusy.Set(false)
+			if loads != d.loads {
+				return
+			}
 			if err != nil {
 				d.Logger.Warn("save sync settings", "code", domain.CodeOf(err))
 				d.fail(failure(err))
 			} else {
-				d.reload()
+				d.reloadCollections()
 			}
 			d.refreshSyncSettings()
 		}

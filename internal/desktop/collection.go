@@ -127,16 +127,20 @@ func (d *desk) markCollection(sub domain.Subject, kind domain.CollectionType) {
 		d.savingCollection = make(map[int]bool)
 	}
 	d.savingCollection[sub.ID] = true
+	owner, loads := d.account.Peek().me.ID, d.loads
 	d.run(func(ctx context.Context) func() {
-		err := d.App.SetCollection(ctx, sub, kind)
+		err := d.App.SetCollection(app.ForAccount(ctx, owner), sub, kind)
 		return func() {
+			if loads != d.loads || owner != d.account.Peek().me.ID {
+				return
+			}
 			delete(d.savingCollection, sub.ID)
 			if err != nil {
 				d.Logger.Warn("set collection", "code", domain.CodeOf(err))
 				d.fail(failure(err))
 				return
 			}
-			d.reload()
+			d.reloadCollections()
 		}
 	})
 }

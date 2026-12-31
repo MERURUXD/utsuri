@@ -113,7 +113,7 @@ type desk struct {
 	requests sync.WaitGroup // finite work started by run
 	c        *ui.Context
 	gallery  *gallery
-	loads    guard
+	loads    *guard // a new queue for each account, even on a return to the same ID
 	scans    sync.Mutex // one scan at a time
 
 	savingCollection map[int]bool
@@ -173,7 +173,7 @@ func New(h Host) *Desk {
 		h.Logger = slog.Default()
 	}
 	d := &desk{
-		syncBusy: ui.NewSignal(false), syncRevision: ui.NewSignal(0),
+		loads: &guard{}, syncBusy: ui.NewSignal(false), syncRevision: ui.NewSignal(0),
 		account: ui.NewSignal(accountView{}), backdrops: ui.NewSignal(0), artCache: newArtAnalysisCache(), calls: callsOf(h.App), darkHero: ui.NewSignal(domain.SeriesID(0)),
 		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
@@ -261,11 +261,13 @@ func (d *desk) try(op string, work func(context.Context) error, then func()) {
 func (d *desk) change(op string, work func(context.Context) error) { d.try(op, work, d.reload) }
 
 func (d *desk) reload() {
-	if !d.loads.begin() {
+	loads, owner := d.loads, d.account.Peek().me.ID
+	if !loads.begin() {
 		return
 	}
 	sort := d.sort.Peek()
 	d.run(func(ctx context.Context) func() {
+		ctx = app.ForAccount(ctx, owner)
 		for {
 			v, err := d.read(ctx, sort)
 			if err != nil {
@@ -274,18 +276,21 @@ func (d *desk) reload() {
 				}
 			} else if ctx.Err() == nil {
 				d.c.Post(func() {
+					if ctx.Err() != nil || loads != d.loads || owner != d.account.Peek().me.ID {
+						return
+					}
 					if old := d.shelf.Peek(); old != nil {
 						v.revision = old.revision + 1
 					}
 					d.shelf.Set(v)
-					if d.collection.Peek() == nil || d.at.Peek().page != pageLibrary && d.query.Peek() == "" {
+					if d.query.Peek() == "" && (d.collection.Peek() == nil || d.at.Peek().page != pageLibrary) {
 						d.collection.Set(&collected{titles: v.titles})
 					}
 					d.matchWeek()
 					d.matchOpen()
 				})
 			}
-			if !d.loads.again() {
+			if !loads.again() {
 				return nil
 			}
 		}
