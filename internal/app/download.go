@@ -29,7 +29,7 @@ type Downloader interface {
 	Pause(ctx context.Context, hash string) error
 	Resume(ctx context.Context, hash string) error // also after a failure
 	Remove(ctx context.Context, hash string, files bool) error
-	MarkImported(ctx context.Context, hash string) error
+	MarkImported(ctx context.Context, dl domain.Download) error
 	SetLimits(l domain.DownloadLimits)
 	// Subscribe calls fn, on any goroutine, after a download was added, was
 	// removed or changed its state. Progress alone does not count.
@@ -153,7 +153,7 @@ func (a *App) ImportDownload(ctx context.Context, dl domain.Download) error {
 			}
 		}
 	}
-	return a.d.Downloads.MarkImported(ctx, dl.Hash)
+	return a.d.Downloads.MarkImported(ctx, dl)
 }
 
 // placeDownload puts a file the scan was unsure about where the user wanted it.

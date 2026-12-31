@@ -24,6 +24,54 @@ func (s *rejectSave) SaveDownload(ctx context.Context, hash string, data []byte)
 	return s.Store.SaveDownload(ctx, hash, data)
 }
 
+func TestImportAfterReplacement(t *testing.T) {
+	for _, state := range []domain.DownloadState{domain.DownloadRunning, domain.DownloadDone} {
+		t.Run(string(state), func(t *testing.T) {
+			ctx := t.Context()
+			o := options(t)
+			o.Clock = func() time.Time { return time.Unix(100, 0) }
+			m := manager(t, o)
+			dir := t.TempDir()
+			data := []byte("video")
+			i := info("episode.mkv", data)
+			check(t, os.WriteFile(filepath.Join(dir, i.Name), data, 0644))
+			old := wait(t, m, add(t, m, dir, i).Hash, domain.DownloadDone)
+			check(t, m.Remove(ctx, old.Hash, false))
+
+			// Reusing the file can finish before the old scan returns, even
+			// with the same folder and timestamps as the removed download.
+			if state == domain.DownloadRunning {
+				dir = t.TempDir()
+			}
+			add(t, m, dir, i)
+			current := wait(t, m, old.Hash, state)
+			if err := m.MarkImported(ctx, old); domain.CodeOf(err) != domain.CodeInvalidState {
+				t.Errorf("late import of removed download: %v", err)
+			}
+			if state == domain.DownloadRunning {
+				if err := m.MarkImported(ctx, current); domain.CodeOf(err) != domain.CodeInvalidState {
+					t.Errorf("import of unfinished download: %v", err)
+				}
+			}
+			if m.List()[0].Imported {
+				t.Error("replacement already marked imported")
+			}
+			check(t, m.Close())
+			m = manager(t, o)
+			restored := m.List()[0]
+			if restored.Imported {
+				t.Error("stale import persisted across restart")
+			}
+			if state == domain.DownloadDone {
+				check(t, m.MarkImported(ctx, restored))
+				if !m.List()[0].Imported {
+					t.Error("replacement could not complete its own import")
+				}
+			}
+		})
+	}
+}
+
 func TestRetryFailedPreservesPartial(t *testing.T) {
 	ctx := t.Context()
 	o := options(t)

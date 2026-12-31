@@ -171,7 +171,7 @@ func TestTransfer(t *testing.T) {
 	if c, _ := client(m); c != nil {
 		t.Fatal("still listening")
 	}
-	check(t, m.MarkImported(ctx, h))
+	check(t, m.MarkImported(ctx, done))
 	check(t, m.Close())
 	m = manager(t, o)
 	if !m.List()[0].Imported {

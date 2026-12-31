@@ -38,8 +38,8 @@ func (f *fakeDownloads) Add(_ context.Context, r domain.DownloadRequest) (domain
 	return domain.Download{}, nil
 }
 
-func (f *fakeDownloads) MarkImported(_ context.Context, hash string) error {
-	f.imported = append(f.imported, hash)
+func (f *fakeDownloads) MarkImported(_ context.Context, dl domain.Download) error {
+	f.imported = append(f.imported, dl.Hash)
 	return nil
 }
 

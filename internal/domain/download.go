@@ -28,6 +28,7 @@ const (
 
 // Download is one torrent on its way into the library.
 type Download struct {
+	Instance uint64 `json:"-"` // unique within a download manager, even when a hash is reused
 	Hash     string
 	Title    string   // of the release
 	Subject  int      // on Bangumi, 0 when unknown

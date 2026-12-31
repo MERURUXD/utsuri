@@ -60,6 +60,7 @@ type Manager struct {
 	mu         sync.Mutex
 	opt        Options
 	tasks      []*task
+	nextID     uint64
 	client     *torrent.Client
 	upload     *rate.Limiter
 	snapshot   atomic.Pointer[[]domain.Download]
@@ -102,6 +103,8 @@ func New(o Options) (*Manager, error) {
 			t.State = domain.DownloadQueued
 		}
 		t.Down, t.Up, t.Peers = 0, 0, 0
+		m.nextID++
+		t.Instance = m.nextID
 		m.tasks = append(m.tasks, t)
 	}
 	m.publish(false)
@@ -265,6 +268,8 @@ func (m *Manager) Add(ctx context.Context, r domain.DownloadRequest) (domain.Dow
 	if err = m.save(ctx, t); err != nil {
 		return zero, err
 	}
+	m.nextID++
+	t.Instance = m.nextID
 	if k >= 0 {
 		m.tasks[k] = t
 	} else {
@@ -279,7 +284,7 @@ func (m *Manager) Add(ctx context.Context, r domain.DownloadRequest) (domain.Dow
 
 func closed() error { return domain.E(domain.CodeClosed, "downloads", nil) }
 
-func (m *Manager) change(ctx context.Context, hash string, apply func(*task)) error {
+func (m *Manager) change(ctx context.Context, hash string, apply func(*task) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -291,7 +296,9 @@ func (m *Manager) change(ctx context.Context, hash string, apply func(*task)) er
 	}
 	t := m.tasks[k]
 	prev := t.record
-	apply(t)
+	if err := apply(t); err != nil {
+		return err
+	}
 	m.signal()
 	if err := m.save(ctx, t); err != nil {
 		t.record = prev
@@ -309,26 +316,34 @@ func active(s domain.DownloadState) bool {
 }
 
 func (m *Manager) Pause(ctx context.Context, hash string) error {
-	return m.change(ctx, hash, func(t *task) {
+	return m.change(ctx, hash, func(t *task) error {
 		if t.State != domain.DownloadDone {
 			t.drop()
 			t.State, t.Code = domain.DownloadPaused, ""
 			t.RetryAt, t.Retries = time.Time{}, 0
 		}
+		return nil
 	})
 }
 
 func (m *Manager) Resume(ctx context.Context, hash string) error {
-	return m.change(ctx, hash, func(t *task) {
+	return m.change(ctx, hash, func(t *task) error {
 		if t.State == domain.DownloadPaused || t.State == domain.DownloadFailed {
 			t.State, t.Code = domain.DownloadQueued, ""
 			t.RetryAt, t.Retries = time.Time{}, 0
 		}
+		return nil
 	})
 }
 
-func (m *Manager) MarkImported(ctx context.Context, hash string) error {
-	return m.change(ctx, hash, func(t *task) { t.Imported = true })
+func (m *Manager) MarkImported(ctx context.Context, dl domain.Download) error {
+	return m.change(ctx, dl.Hash, func(t *task) error {
+		if t.Instance != dl.Instance || t.State != domain.DownloadDone {
+			return domain.E(domain.CodeInvalidState, "import download", nil)
+		}
+		t.Imported = true
+		return nil
+	})
 }
 
 func (m *Manager) Remove(ctx context.Context, hash string, files bool) error {

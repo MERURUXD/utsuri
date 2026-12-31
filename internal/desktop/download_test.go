@@ -27,6 +27,7 @@ type fakeDownloads struct {
 	limits       domain.DownloadLimits
 	signal       func()
 	reads, marks int
+	lastImport   uint64
 	removed      []bool
 	names        []string
 	search       string
@@ -75,8 +76,9 @@ func (f *fakeDownloads) Remove(ctx context.Context, hash string, files bool) err
 	f.signal()
 	return nil
 }
-func (f *fakeDownloads) MarkImported(ctx context.Context, hash string) error {
+func (f *fakeDownloads) MarkImported(ctx context.Context, dl domain.Download) error {
 	f.marks++
+	f.lastImport = dl.Instance
 	if f.failImport {
 		return domain.E(domain.CodeInternal, "mark", nil)
 	}
@@ -340,7 +342,7 @@ func TestDownloadWaitsForImport(t *testing.T) {
 			r.rest()
 			checkPending("scan")
 		}()
-		r.until("import finished", func() bool { return r.desk.downloads.importing == "" })
+		r.until("import finished", func() bool { return r.desk.downloads.importing == nil })
 		checkPending("library reload")
 		catalog.release <- nil
 		r.until("old snapshot published", func() bool { return r.desk.shelf.Peek() != old })
@@ -379,6 +381,43 @@ func TestDownloadImportEndsOnReloadFailure(t *testing.T) {
 	row, ok = r.AccessByRole(ui.RoleButton, title)
 	if !ok || row.Busy || row.Disabled || f.marks != 1 {
 		t.Fatal("refresh did not recover", r.Texts())
+	}
+}
+
+func TestDownloadReplacedBeforeScan(t *testing.T) {
+	r, f, catalog := downloadImportRig(t, 0)
+	close(catalog.release)
+	func() {
+		r.desk.scans.Lock()
+		defer r.desk.scans.Unlock()
+		f.items[0].State = domain.DownloadDone
+		r.desk.refreshDownloads()
+		// Both notifications were coalesced. The next snapshot already
+		// shows the replacement as finished.
+		f.items[0].Instance++
+		r.desk.refreshDownloads()
+	}()
+	drainDownloads(r)
+	if f.marks != 1 || f.lastImport != f.items[0].Instance {
+		t.Fatalf("expected only the replacement to import: %d marks, last instance %d", f.marks, f.lastImport)
+	}
+}
+
+func TestDownloadReplacedBeforeImportCallback(t *testing.T) {
+	r, f, catalog := downloadImportRig(t, 0)
+	close(catalog.release)
+	f.items[0].State = domain.DownloadDone
+	r.desk.refreshDownloads()
+	// The first mark succeeded, but its UI callback is still queued.
+	r.desk.requests.Wait()
+	if f.marks != 1 {
+		t.Fatal("first import", f.marks)
+	}
+	f.items[0].Instance++
+	f.signal() // delivered after the callback
+	drainDownloads(r)
+	if f.marks != 2 || f.lastImport != f.items[0].Instance || r.desk.downloads.list.Peek().pending[f.items[0].Hash] {
+		t.Fatalf("replacement did not finish its own import: %d marks", f.marks)
 	}
 }
 

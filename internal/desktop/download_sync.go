@@ -21,23 +21,29 @@ type downloadList struct {
 	active  int
 }
 
+type downloadImport struct {
+	hash       string
+	instance   uint64
+	attempts   int
+	refreshing uint64
+	cancel     context.CancelFunc
+}
+
 type downloadView struct {
-	list       *ui.Signal[*downloadList]
-	stop       func()
-	once       sync.Once
-	modal      *editDialog
-	body       func(*editDialog, ui.Element)
-	attempts   map[string]int
-	importing  string
-	importSeq  atomic.Uint64
-	refreshing map[string]uint64
+	list      *ui.Signal[*downloadList]
+	stop      func()
+	once      sync.Once
+	modal     *editDialog
+	body      func(*editDialog, ui.Element)
+	imports   map[string]*downloadImport
+	importing *downloadImport
+	importSeq atomic.Uint64
 }
 
 func (d *desk) watchDownloads() {
 	v := &d.downloads
 	v.modal = d.dialog(func(m *editDialog, p ui.Element) { v.body(m, p) })
-	v.attempts = map[string]int{}
-	v.refreshing = map[string]uint64{}
+	v.imports = map[string]*downloadImport{}
 	ui.Watch(func() domain.DownloadLimits {
 		p := d.prefs.Get()
 		return domain.DownloadLimits{Active: 3, Upload: int64(p.DownloadUpload) * 1024, Seed: p.DownloadSeed}
@@ -72,14 +78,14 @@ func (d *desk) watchDownloads() {
 // A read can only cover imports finished before it began. A failed read
 // ends the same wait without replacing the last usable library.
 func (d *desk) finishDownloadRefresh(through uint64) {
-	waiting := d.downloads.refreshing
-	before := len(waiting)
-	for hash, seq := range waiting {
-		if seq <= through {
-			delete(waiting, hash)
+	changed := false
+	for _, job := range d.downloads.imports {
+		if job.refreshing != 0 && job.refreshing <= through {
+			job.refreshing = 0
+			changed = true
 		}
 	}
-	if len(waiting) < before {
+	if changed {
 		d.refreshDownloads()
 	}
 }
@@ -99,7 +105,12 @@ func (d *desk) refreshDownloads() {
 		case domain.DownloadQueued, domain.DownloadFetching, domain.DownloadChecking, domain.DownloadRunning:
 			next.active++
 		case domain.DownloadDone:
-			if dl.Hash == v.importing || v.refreshing[dl.Hash] != 0 || !dl.Imported && v.attempts[dl.Hash] < 2 {
+			job := v.imports[dl.Hash]
+			if job == nil || job.instance != dl.Instance {
+				job = &downloadImport{hash: dl.Hash, instance: dl.Instance}
+				v.imports[dl.Hash] = job
+			}
+			if job == v.importing || job.refreshing != 0 || !dl.Imported && job.attempts < 2 {
 				next.pending[dl.Hash] = true
 			}
 			if old.states != nil && old.states[dl.Hash] != domain.DownloadDone && d.player.Peek() == nil {
@@ -107,11 +118,13 @@ func (d *desk) refreshDownloads() {
 			}
 		}
 	}
-	for hash := range v.attempts {
+	for hash := range v.imports {
 		if next.states[hash] != domain.DownloadDone {
-			delete(v.attempts, hash)
-			delete(v.refreshing, hash)
+			delete(v.imports, hash)
 		}
+	}
+	if job := v.importing; job != nil && v.imports[job.hash] != job {
+		job.cancel()
 	}
 	v.list.Set(next)
 	d.importNext(next)
@@ -129,16 +142,21 @@ func downloadRoot(roots []domain.LibraryRoot, path string) (domain.LibraryRoot, 
 
 func (d *desk) importNext(list *downloadList) {
 	v := &d.downloads
-	if v.importing != "" {
+	if v.importing != nil {
 		return
 	}
 	for _, dl := range list.items {
-		if !list.pending[dl.Hash] || v.refreshing[dl.Hash] != 0 {
+		job := v.imports[dl.Hash]
+		if !list.pending[dl.Hash] || job.refreshing != 0 {
 			continue
 		}
-		v.importing = dl.Hash
-		v.attempts[dl.Hash]++
-		d.run(func(ctx context.Context) func() {
+		ctx, cancel := context.WithCancel(d.ctx)
+		v.importing = job
+		job.cancel = cancel
+		job.attempts++
+		attempt := job.attempts
+		d.run(func(context.Context) func() {
+			defer cancel()
 			d.scans.Lock()
 			defer d.scans.Unlock()
 			roots, err := d.App.Roots(ctx)
@@ -160,29 +178,35 @@ func (d *desk) importNext(list *downloadList) {
 				}
 			}
 			return func() {
-				v.importing = ""
-				if err == nil && v.list.Peek().states[dl.Hash] == domain.DownloadDone {
+				v.importing = nil
+				job.cancel = nil
+				d.scan.Set(nil)
+				if err == nil {
 					// Offline roots wait until the next launch.
-					v.attempts[dl.Hash] = 2
+					job.attempts = 2
 					if !offline {
-						v.refreshing[dl.Hash] = v.importSeq.Add(1)
+						job.refreshing = v.importSeq.Add(1)
 					}
-					if importedFollow {
-						d.notify("follow-imported-"+dl.Hash, followEpisodeText(importedTitle, importedEp, "已入库"), "")
-					}
-				} else if err != nil && !offline {
+				}
+				// A scan may have changed the library even if the user only
+				// removed the download record. Recheck ownership before notifying.
+				d.reload()
+				d.refreshDownloads()
+				if v.imports[dl.Hash] != job {
+					return
+				}
+				if importedFollow {
+					d.notify("follow-imported-"+dl.Hash, followEpisodeText(importedTitle, importedEp, "已入库"), "")
+				}
+				if err != nil && !offline {
 					d.Logger.Warn("import download", "code", domain.CodeOf(err))
-					if v.attempts[dl.Hash] == 2 {
+					if attempt == 2 {
 						d.fail("未能导入番剧，请重新扫描")
 					}
 				}
-				d.scan.Set(nil)
-				d.reload()
 				if ok && !offline {
 					d.syncMetadata(false)
 				}
-				// MarkImported need not publish a state change.
-				d.refreshDownloads()
 			}
 		})
 		return
