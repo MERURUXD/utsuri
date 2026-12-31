@@ -71,24 +71,27 @@ func TestMetadataTimeoutRecovery(t *testing.T) {
 	wait(t, m, d.Hash, domain.DownloadFetching)
 	seconds.Store(181)
 	m.signal()
-	wait(t, m, d.Hash, domain.DownloadFailed)
+	deadline := o.Clock().Add(time.Minute)
+	if got := wait(t, m, d.Hash, domain.DownloadFailed); !got.RetryAt.Equal(deadline) {
+		t.Fatalf("missing retry deadline: %+v", got)
+	}
 	check(t, m.Close())
 	m = manager(t, o)
 	// No client is left to drive polling while the only task backs off.
 	m.SetLimits(o.Limits)
-	if m.List()[0].State != domain.DownloadFailed {
+	if got := m.List()[0]; got.State != domain.DownloadFailed || !got.RetryAt.Equal(deadline) {
 		t.Fatal("lost retry deadline")
 	}
 	other := add(t, m, t.TempDir(), info("other", []byte("other")))
 	wait(t, m, other.Hash, domain.DownloadRunning)
 	seconds.Add(60)
 	m.SetLimits(o.Limits)
-	if got := m.List(); got[0].State != domain.DownloadRunning || got[1].State != domain.DownloadFailed {
+	if got := m.List(); got[0].State != domain.DownloadRunning || got[1].State != domain.DownloadFailed || !got[1].RetryAt.Equal(deadline) {
 		t.Fatalf("retry displaced active task: %+v", got)
 	}
 	check(t, m.Remove(ctx, other.Hash, false))
 	m.SetLimits(o.Limits)
-	if got := m.List(); len(got) != 1 || got[0].State != domain.DownloadFetching || got[0].Code != "" {
+	if got := m.List(); len(got) != 1 || got[0].State != domain.DownloadFetching || got[0].Code != "" || !got[0].RetryAt.IsZero() {
 		t.Fatalf("did not recover after restart: %+v", got)
 	}
 	seconds.Add(181)
@@ -97,5 +100,7 @@ func TestMetadataTimeoutRecovery(t *testing.T) {
 	check(t, m.Pause(ctx, d.Hash))
 	seconds.Add(3600)
 	m.SetLimits(o.Limits)
-	wait(t, m, d.Hash, domain.DownloadPaused)
+	if got := wait(t, m, d.Hash, domain.DownloadPaused); !got.RetryAt.IsZero() {
+		t.Fatalf("pause kept retry deadline: %+v", got)
+	}
 }

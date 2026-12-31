@@ -41,6 +41,7 @@ type Download struct {
 	Imported bool // the library has it
 	AddedAt  time.Time
 	DoneAt   time.Time
+	RetryAt  time.Time // nonzero while awaiting retry, including a free slot
 
 	// Only while it runs.
 	Down, Up int64 // bytes per second

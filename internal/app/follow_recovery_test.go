@@ -108,6 +108,29 @@ func TestFollowFailedTaskAllowsAlternative(t *testing.T) {
 	}
 }
 
+func TestFollowPendingRetryKeepsReceipt(t *testing.T) {
+	x := newFollowFixture(t)
+	ctx := t.Context()
+	followOK(t, x.SaveFollow(ctx, x.f))
+	followOK(t, x.CheckFollow(ctx, 7))
+	d := &x.dl.list[0]
+	d.State, d.Code, d.RetryAt = domain.DownloadFailed, domain.CodeTimeout, x.now.Add(time.Minute)
+	x.feed.items = append(x.feed.items, releaseFor(1, 2))
+	for _, now := range []time.Time{x.now, d.RetryAt.Add(time.Minute)} {
+		x.now = now // A due retry may still be waiting for a free slot.
+		followOK(t, x.CheckFollow(ctx, 7))
+		e := x.record(t).Episodes[0]
+		if len(x.dl.requests) != 1 || e.State != domain.FollowTaken || e.Hash != d.Hash {
+			t.Fatalf("replaced pending retry at %v: %+v", now, e)
+		}
+	}
+	d.RetryAt = time.Time{} // The manager has exhausted its retries.
+	followOK(t, x.CheckFollow(ctx, 7))
+	if len(x.dl.requests) != 2 || x.record(t).Episodes[0].Version != 2 {
+		t.Fatal(x.record(t))
+	}
+}
+
 func TestFollowSeedingFailureKeepsReceipt(t *testing.T) {
 	x := newFollowFixture(t)
 	ctx := t.Context()

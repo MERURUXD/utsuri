@@ -45,7 +45,6 @@ type record struct {
 	Torrent   []byte
 	Magnet    string
 	AutoTitle bool
-	RetryAt   time.Time
 	Retries   int
 }
 

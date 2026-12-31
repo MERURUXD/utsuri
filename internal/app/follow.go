@@ -551,9 +551,10 @@ func (a *App) withFollow(ctx context.Context, id int, check bool, run func(conte
 	return err
 }
 
-// Seeding can fail after the transfer finished. The file is still complete.
+// Only a terminal failure leaves a gap. The manager may still retry the
+// transfer, or seeding may have failed after the file was complete.
 func failedTransfer(d domain.Download) bool {
-	return d.State == domain.DownloadFailed && d.DoneAt.IsZero()
+	return d.State == domain.DownloadFailed && d.DoneAt.IsZero() && d.RetryAt.IsZero()
 }
 
 func missingReceipt(f domain.Follow, e domain.FollowEpisode, downloads []domain.Download) bool {
