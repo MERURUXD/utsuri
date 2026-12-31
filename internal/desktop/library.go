@@ -21,18 +21,17 @@ type collected struct {
 	text   string
 }
 
-func (v *collected) in(f domain.SeriesFilter) []app.Title {
+func (v *collected) in(f domain.SeriesFilter, showHidden bool) []app.Title {
 	if v == nil {
 		return nil
 	}
-	return slices.DeleteFunc(slices.Clone(v.titles), func(t app.Title) bool { return !t.In(f) })
+	return slices.DeleteFunc(slices.Clone(v.titles), func(t app.Title) bool { return !t.In(f) || !showHidden && v.text == "" && hiddenTitle(t) })
 }
 
 func (d *desk) library() {
 	dlg := d.newEditDialog()
 	list := d.collection
 	d.collect(list)
-	d.wallCovers(list)
 	d.metadataStrip(pageTop + choicesH)
 	// The filter stays as the page leaves for another.
 	filter := ui.NewSignal(d.at.Peek().filter)
@@ -52,7 +51,7 @@ func (d *desk) library() {
 		if l == nil || v == nil {
 			return state{}
 		}
-		if len(l.in(f)) > 0 {
+		if len(l.in(f, d.showHidden.Get())) > 0 {
 			return state{loaded: true, shown: true}
 		}
 		return state{true, false, len(l.titles) > 0, len(v.roots) > 0, f, l.text}
@@ -116,6 +115,8 @@ func (d *desk) collect(list *ui.Signal[*collected]) {
 func (d *desk) unfilled(filter domain.SeriesFilter) blank {
 	browse := func() { accentButton("查看全部", iconGrid, func() { d.open(route{page: pageLibrary}) }) }
 	switch filter {
+	case domain.FilterAll:
+		return blank{duo(duoFilm, 48), "番剧已隐藏", "", func() { plainButton("显示搁置和抛弃", nil, func() { d.showHidden.Set(true) }) }}
 	case domain.FilterWatching:
 		return blank{duo(duoFilm, 48), "没有在看的番剧", "", browse}
 	case domain.FilterWatched:

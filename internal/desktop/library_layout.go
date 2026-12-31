@@ -59,8 +59,8 @@ func wallLookOf(room float32, poster int) wallLook {
 // titleID is the series of a title, or stands for the subject of one without
 // files.
 func titleID(t app.Title) domain.SeriesID {
-	if t.Card.Series.ID == 0 && t.Follow != nil {
-		return listed(t.Follow.Subject.ID)
+	if t.Card.Series.ID == 0 {
+		return listed(t.Subject().ID)
 	}
 	return t.Card.Series.ID
 }

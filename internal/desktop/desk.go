@@ -68,11 +68,12 @@ const (
 func (k pageKind) nested() bool { return k >= pagePending }
 
 type route struct {
-	entry  schedule.Entry
-	page   pageKind
-	filter domain.SeriesFilter
-	series domain.SeriesID // or listed(entry.ID), when the library does not have it
-	shelf  string          // where the cover of series was opened
+	entry       schedule.Entry
+	fromLibrary bool
+	page        pageKind
+	filter      domain.SeriesFilter
+	series      domain.SeriesID // or listed(entry.ID), when the library does not have it
+	shelf       string          // where the cover of series was opened
 }
 
 // shelf is one reading of the library. It is replaced, never changed.
@@ -80,6 +81,7 @@ type shelf struct {
 	cards    []domain.SeriesCard // most recently watched first
 	added    []domain.SeriesCard
 	titles   []app.Title
+	hidden   map[domain.SeriesID]bool
 	next     []domain.ContinueItem // what to go on with, as the home page orders it
 	pending  []domain.AssetView
 	roots    []domain.LibraryRoot
@@ -153,6 +155,7 @@ type desk struct {
 
 	// What a page needs to look as it was left, when it is shown again.
 	scrolls    map[string]*ui.ScrollState
+	showHidden *ui.Signal[bool]
 	collection *ui.Signal[*collected] // of the library page
 	details    map[domain.SeriesID]*detail
 	find       func() // moves the focus to the search field
@@ -170,7 +173,7 @@ func New(h Host) *Desk {
 		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
 		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), day: ui.NewSignal(0), covers: map[string]*ui.Signal[calendarCover]{}, pictures: map[domain.SeriesID]*ui.Signal[*domain.Artwork]{}, player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade, front: newFront(),
-		scrolls: map[string]*ui.ScrollState{}, collection: ui.NewSignal[*collected](nil), details: map[domain.SeriesID]*detail{},
+		scrolls: map[string]*ui.ScrollState{}, showHidden: ui.NewSignal(false), collection: ui.NewSignal[*collected](nil), details: map[domain.SeriesID]*detail{},
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	d.downloads.list = ui.NewSignal(&downloadList{})
@@ -301,6 +304,7 @@ func (d *desk) read(ctx context.Context, sort domain.SeriesSort) (*shelf, error)
 	if v.next, err = d.App.UpNext(ctx, leadMax); err != nil {
 		return nil, err
 	}
+	v.hideInactive()
 	if v.pending, err = d.App.Pending(ctx); err != nil {
 		return nil, err
 	}

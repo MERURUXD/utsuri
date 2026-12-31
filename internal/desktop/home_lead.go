@@ -200,7 +200,9 @@ func (d *desk) leads() []lead {
 	}
 	cards := map[domain.SeriesID]domain.SeriesCard{}
 	for _, c := range v.cards {
-		cards[c.Series.ID] = c
+		if !v.hidden[c.Series.ID] {
+			cards[c.Series.ID] = c
+		}
 	}
 	of := func(c domain.SeriesCard, kind leadKind) lead {
 		return lead{key: leadKey{series: c.Series.ID}, kind: kind, title: c.Series.Title, cover: c.Series.CoverPath}
@@ -242,7 +244,13 @@ func (d *desk) leads() []lead {
 	if len(out) > 0 {
 		return out
 	}
-	for _, c := range v.cards[:min(len(v.cards), leadMax)] {
+	for _, c := range v.cards {
+		if len(out) == leadMax {
+			break
+		}
+		if v.hidden[c.Series.ID] {
+			continue
+		}
 		l := of(c, leadSeen)
 		l.name, l.sub = seen(c.Watched, c.Episodes), plural(c.Episodes, "集")
 		l.note = l.name

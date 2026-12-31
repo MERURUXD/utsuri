@@ -240,22 +240,8 @@ func (d *desk) seriesPage(r route) {
 		d.resolveLogo(art.Peek().Logos, k.darkHero, k.wash, k.hue, k.hasHue, k.scale, logoSig, alive)
 	})
 
-	if r.series < 0 {
-		d.loadListed(r, view, art, alive)
-	}
-	// Load series, episodes, metadata, seasons and local artwork on open and library changes.
-	ui.Watch(func() int {
-		if r.series < 0 {
-			return 0
-		}
-		if v := d.shelf.Get(); v != nil {
-			return v.revision + 1
-		}
-		return 0
-	}, func(_, _ int) {
-		if r.series < 0 {
-			return
-		}
+	// Load series, episodes, metadata, seasons and local artwork on library changes.
+	loadSeries := func(_, _ *shelf) {
 		turn++
 		mine := turn
 		d.run(func(ctx context.Context) func() {
@@ -347,7 +333,12 @@ func (d *desk) seriesPage(r route) {
 				view.Set(det)
 			}
 		})
-	})
+	}
+	if r.series < 0 {
+		d.loadListed(r, view, art, alive)
+	} else {
+		ui.Watch(d.shelf.Get, loadSeries)
+	}
 
 	// Track active season number across reloads.
 	ui.Watch(tab.Get, func(i, _ int) {

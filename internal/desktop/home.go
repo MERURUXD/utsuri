@@ -21,13 +21,14 @@ func (d *desk) home() {
 	if hold.Peek() {
 		ui.OnCleanup(d.c.After(300*time.Millisecond, func() { hold.Set(false) }))
 	}
-	type state struct{ loaded, roots, items, busy, gone bool }
+	type state struct{ loaded, roots, items, busy, gone, hidden bool }
 	ui.DynamicOn(func() state {
 		v := d.shelf.Get()
 		if v == nil || len(v.next) == 0 && len(v.cards) > 0 && hold.Get() && d.front.ahead.Get() == nil {
 			return state{}
 		}
 		st := state{loaded: true, roots: len(v.roots) > 0, items: len(v.cards)+len(v.pending) > 0}
+		st.hidden = len(v.hidden) > 0 && len(v.hidden) == len(v.cards) && len(v.pending) == 0 && len(v.next) == 0
 		st.gone = st.roots && len(v.offline()) == len(v.roots)
 		st.busy = !st.items && d.scan.Get() != nil
 		return st
@@ -40,6 +41,10 @@ func (d *desk) home() {
 			d.firstScan()
 		case v.gone:
 			d.allGone()
+		case v.hidden:
+			d.blankPage(blank{duo(duoFilm, 48), "番剧已隐藏", "", func() {
+				plainButton("显示搁置和抛弃", nil, func() { d.showHidden.Set(true); d.open(route{page: pageLibrary}) })
+			}})
 		case !v.items:
 			d.nothingFound()
 		default:
