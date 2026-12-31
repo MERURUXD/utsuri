@@ -669,17 +669,19 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 					}
 					ui.DynamicOn(c.Scale().Get, func(scale float32) {
 						px := int(math.Ceil(float64(w * scale)))
-						img := d.gallery.hold(picture{st.File, px})
-						ui.Show(func() bool { return img.Get() != nil }, func() {
-							ui.Image(func() ui.ImageSource { return img.Get() }).Fit(ui.Cover).AccessHidden(true).Style(cover, s.Width(s.Fill), s.Height(s.Fill))
-						})
 						unseen := !watched && resume.at == 0
 						if unseen && st.Veiled != "" {
-							veiled := d.gallery.hold(picture{st.Veiled, px})
-							ui.Show(func() bool { return d.prefs.Get().BlurStills && veiled.Get() != nil }, func() {
-								ui.Image(func() ui.ImageSource { return veiled.Get() }).Fit(ui.Cover).AccessHidden(true).Style(cover, s.Width(s.Fill), s.Height(s.Fill), fade)
-							})
+							showImage(d.gallery.hold(picture{st.Veiled, px}), .5, fade)
 						}
+						// Fade the original in on reveal, but remove it immediately
+						// on hiding, even if the veil has not decoded yet.
+						img := d.gallery.hold(picture{st.File, px})
+						ui.Show(func() bool {
+							return (!unseen || !d.prefs.Get().BlurStills) && img.Get() != nil
+						}, func() {
+							ui.Image(func() ui.ImageSource { return img.Get() }).Fit(ui.Cover).AccessHidden(true).Style(
+								cover, s.Width(s.Fill), s.Height(s.Fill), s.When(unseen, fadeOpacity, s.Enter(s.Opacity(0))))
+						})
 					})
 				})
 				if k > 0 {

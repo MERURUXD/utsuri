@@ -207,3 +207,99 @@ func TestStillRowFetchesAfterResize(t *testing.T) {
 		t.Fatal(w.Untracked(), w.StaticEffects())
 	}
 }
+
+func TestStillCardKeepsUnseenVeiled(t *testing.T) {
+	const width = 160
+	dir := t.TempDir()
+	original := color.RGBA{R: 240, G: 20, B: 20, A: 255}
+	blur := color.RGBA{R: 20, G: 20, B: 220, A: 255}
+	st := domain.Still{
+		File:   writeSolidPNG(t, dir, "clear.png", width, 90, color.NRGBA(original)),
+		Veiled: writeSolidPNG(t, dir, "veiled.png", width, 90, color.NRGBA(blur)),
+	}
+	art := ui.NewSignal(&domain.Artwork{Stills: map[domain.EpisodeID]domain.Still{1: st, 2: st, 3: st}})
+	var jobs []func(context.Context) func()
+	d := &desk{Host: Host{App: app.New(app.Deps{})}, prefs: ui.NewSignal(settings.Default())}
+	d.gallery = newGallery(func(job func(context.Context) func()) { jobs = append(jobs, job) })
+	w := ui.NewTester(func() {
+		eps := make([]domain.EpisodeView, 3)
+		eps[0].Watch.Watched = true
+		eps[2].Assets = []domain.AssetView{{Path: "three", Progress: &domain.PlaybackProgress{
+			Position: 8 * time.Minute, Duration: 24 * time.Minute,
+		}}}
+		ui.Row().Children(func() {
+			for i := range eps {
+				eps[i].Episode = domain.Episode{ID: domain.EpisodeID(i + 1), Number: new(float64(i + 1))}
+				d.stillCard(app.SeasonEpisode{Local: &eps[i], Aired: true}, &detail{}, art, width, nil)
+			}
+		})
+	}, 3*width, 160)
+	defer w.Close()
+
+	revealed := settings.Default()
+	revealed.BlurStills = false
+	for _, scale := range []int{1, 2} {
+		w.SetScale(float32(scale))
+		if len(jobs) != 2 {
+			t.Fatalf("expected original and veil at %dx, got %d decodes", scale, len(jobs))
+		}
+		// The watched card requests the shared original first.
+		jobs[0](t.Context())()
+		w.Frame()
+		pixel := func(i int) color.RGBA { return w.Image().RGBAAt((i*width+40)*scale, 40*scale) }
+		if pixel(0) != original || pixel(2) != original {
+			t.Errorf("%dx: watched or in-progress still hidden: %v, %v", scale, pixel(0), pixel(2))
+		}
+		if got := pixel(1); got.R > got.G {
+			t.Errorf("%dx: original visible before veil: %v", scale, got)
+		}
+		jobs[1](t.Context())()
+		jobs = nil
+		for i := range 12 {
+			w.Frame()
+			if got := pixel(1); got.R > got.G {
+				t.Errorf("%dx: original visible during veil on frame %d: %v", scale, i, got)
+				break
+			}
+		}
+		w.Advance(time.Second)
+		if got := pixel(1); got != blur {
+			t.Errorf("%dx: missing veil: %v", scale, got)
+		}
+		d.prefs.Set(revealed)
+		w.Advance(time.Second)
+		if got := pixel(1); got != original {
+			t.Errorf("%dx: explicit reveal did not show original: %v", scale, got)
+		}
+		d.prefs.Set(settings.Default())
+		w.Frame()
+		if got := pixel(1); got != blur {
+			t.Errorf("%dx: restoring blur did not hide the original immediately: %v", scale, got)
+		}
+		d.prefs.Set(revealed)
+		w.Frame()
+		d.prefs.Set(settings.Default())
+		w.Frame()
+		if got := pixel(1); got != blur {
+			t.Errorf("%dx: interrupted reveal left the original visible: %v", scale, got)
+		}
+	}
+
+	// Even an absent or unreadable veil cannot authorize the cached original.
+	w.SetScale(1)
+	for _, path := range []string{"", st.Veiled + ".missing"} {
+		art.Set(&domain.Artwork{Stills: map[domain.EpisodeID]domain.Still{2: {File: st.File, Veiled: path}}})
+		w.Frame()
+		for _, job := range jobs {
+			job(t.Context())()
+		}
+		jobs = nil
+		w.Advance(time.Second)
+		if got := w.Image().RGBAAt(width+40, 40); got.R > got.G {
+			t.Errorf("original visible with unavailable veil %q: %v", path, got)
+		}
+	}
+	if len(w.Untracked())+len(w.StaticEffects()) != 0 {
+		t.Fatal(w.Untracked(), w.StaticEffects())
+	}
+}
