@@ -175,9 +175,9 @@ func (p *wallPage) cell(row *ui.Store[wallSection], it *ui.Store[wallItem]) {
 		}
 		return out
 	}).OnClick(func() { d.openTitle(it.Peek().title, "library") })
-	keepCardVisible(b, p.scroll, ui.Vertical, func() (float32, float32, float32) {
+	keepCardVisible(b, func() cardSpan {
 		v := it.Get()
-		return row.Get().top + v.y, v.size.h + wallText, p.view.Get().Height
+		return cardSpan{p.scroll, ui.Vertical, row.Get().top + v.y, v.size.h + wallText, p.view.Get().Height}
 	})
 	over := hovering(b)
 	p.cells[id] = b

@@ -809,3 +809,48 @@ func TestHomeRevealsScrolledAwayChoice(t *testing.T) {
 		t.Fatal("Enter should reveal the focused card before playing it")
 	}
 }
+
+func TestHomeRevealsBothAxesBeforePlaying(t *testing.T) {
+	names := []string{"海雾与口琴", "铁皮花园", "初夏列车", "浮岛来信", "蓝色星群", "白昼与海", "风之声", "夜航笔记"}
+	r := newRig(t, names...)
+	r.Resize(900, 600)
+	r.see("新添加")
+	for _, name := range names[:6] {
+		saveProgress(t, r, app.PlayRequest{SeriesID: seriesByTitle(t, r.app, name).Series.ID}, time.Minute)
+	}
+	w := schedule.Week{FetchedAt: time.Now()}
+	w.Days[time.Wednesday] = []schedule.Entry{{ID: 43, Title: "花间", Weekday: time.Wednesday}}
+	r.desk.set(func(p *settings.Settings) { p.Schedule = true })
+	r.desk.week.Set(&week{Week: w})
+	r.reload()
+	r.see("当季热门")
+	r.rest()
+	x, y := r.desk.scroll("home/leads"), r.desk.scroll("home")
+	x.ScrollTo(0, 0)
+	r.rest()
+	for _, a := range r.AccessAll() {
+		if a.Role == ui.RoleRadio && a.Bounds.W > 0 {
+			r.pick(a.Name)
+			break
+		}
+	}
+	name := r.chosen()
+	if err := r.Focus(name); err != nil {
+		t.Fatal(err)
+	}
+	x.ScrollTo(x.MaxX(), 0)
+	y.ScrollTo(0, y.MaxY())
+	r.rest()
+	a, ok := r.AccessNamed(name)
+	if !ok || !a.Focused || a.UnclippedBounds.X+a.UnclippedBounds.W > sideWidth || a.UnclippedBounds.Y+a.UnclippedBounds.H > pageTop {
+		t.Fatalf("expected focus off screen in both directions: %+v, offset %v,%v", a, x.X(), y.Y())
+	}
+	r.Key(0, ui.KeyEnter)
+	r.rest()
+	a, ok = r.AccessNamed(name)
+	if !ok || !a.Focused || a.Bounds.X < sideWidth || a.Bounds.Y < pageTop-1 || a.Bounds.W+1 < a.UnclippedBounds.W || a.Bounds.H+1 < a.UnclippedBounds.H || r.desk.player.Peek() != nil {
+		t.Fatalf("first press should reveal the card on both axes: %+v, offset %v,%v", a, x.X(), y.Y())
+	}
+	r.Key(0, ui.KeyEnter)
+	r.until("focused card played", func() bool { return r.desk.player.Peek() != nil })
+}

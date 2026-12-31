@@ -308,15 +308,14 @@ func (d *desk) leadRow(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *ui.
 			s.Overflow(s.ScrollX), s.Align(s.Start), s.Width(s.Fill), s.NoShrink(true), s.PaddingTop(above), s.PaddingBottom(12), s.PaddingRight(edge), s.PaddingLeft(d.edge), place,
 		).Children(func() {
 			follow := func(card ui.Element, index func() int) {
-				keepCardVisible(card, rs, ui.Horizontal, func() (float32, float32, float32) {
-					return float32(index()) * (w + gap), w, d.room()
-				})
-				keepCardVisible(card, d.scroll("home"), ui.Vertical, func() (float32, float32, float32) {
+				keepCardVisible(card, func() cardSpan {
+					return cardSpan{rs, ui.Horizontal, float32(index()) * (w + gap), w, d.room()}
+				}, func() cardSpan {
 					top := sizes.Get().row
 					if len(leads.Get()) == 0 {
 						top = pageTop
 					}
-					return top + above, h + 48, d.c.Size().Get().Height
+					return cardSpan{d.scroll("home"), ui.Vertical, top + above - pageTop, h + 48, d.c.Size().Get().Height - pageTop}
 				})
 			}
 			// One chosen while it stands half outside comes in whole.

@@ -559,3 +559,43 @@ func TestHistoryDeleteIsKeyboardAccessible(t *testing.T) {
 	h.see("已删除观看记录")
 	h.until("record removed", func() bool { return len(h.rows()) == 0 })
 }
+
+func TestHistoryRevealsScrolledAwayAction(t *testing.T) {
+	for _, action := range []string{"删除记录", "播放 海雾与口琴 第 1 集", "海雾与口琴"} {
+		t.Run(action, func(t *testing.T) {
+			h := newHistoryRig(t)
+			h.Resize(900, 600)
+			for i := range 6 {
+				h.watched(i, noon(i), time.Minute)
+			}
+			h.open()
+			if err := h.Focus(action); err != nil {
+				t.Fatal(err)
+			}
+			h.rest()
+			s := h.desk.scroll("history")
+			s.ScrollTo(0, 260)
+			h.rest()
+			a, ok := h.AccessNamed(action)
+			if !ok || !a.Focused || !a.Offscreen {
+				t.Fatalf("expected retained focus above the viewport: %+v", a)
+			}
+			h.Key(0, ui.KeyEnter)
+			drainDownloads(h.rig)
+			a, ok = h.AccessNamed(action)
+			if !ok || !a.Focused || a.Bounds.Y < pageTop-1 || a.Bounds.H+1 < a.UnclippedBounds.H || len(h.rows()) != 6 || h.desk.at.Peek().page != pageHistory || h.desk.player.Peek() != nil {
+				t.Fatalf("first press should only reveal the focused action: y=%v, rows=%d, focus=%+v", s.Y(), len(h.rows()), a)
+			}
+			h.Key(0, ui.KeySpace)
+			switch action {
+			case "删除记录":
+				h.see("已删除观看记录")
+				h.until("only the focused item deleted", func() bool { return len(h.rows()) == 5 })
+			case "海雾与口琴":
+				h.until("series opened", func() bool { return h.desk.at.Peek().page == pageSeries })
+			default:
+				h.until("playback started", func() bool { return h.desk.player.Peek() != nil })
+			}
+		})
+	}
+}

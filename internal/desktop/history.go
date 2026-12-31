@@ -791,9 +791,11 @@ func (d *diary) dayRow(v *ui.Store[diaryDay]) {
 						return s.Regular
 					}), s.TextColor(color(muted)))
 				ui.Box().Style(s.Position(s.Absolute), s.Left(size(func(g diarySizes) float32 { return g.label })), s.Right(0), s.Top(0), s.Bottom(0)).Children(func() {
-					ui.ForStore(func() []diaryTitle { return v.Get().titles }, func(t diaryTitle) runKey { return t.key }, d.runTitle)
+					ui.ForStore(func() []diaryTitle { return v.Get().titles }, func(t diaryTitle) runKey { return t.key }, func(t *ui.Store[diaryTitle]) {
+						d.runTitle(v, t)
+					})
 					ui.ForStore(func() []diaryCard { return v.Get().cards }, func(c diaryCard) playedKey { return c.key }, func(c *ui.Store[diaryCard]) {
-						d.card(c, func() { d.forget(v.Peek().ids[c.Peek().key]) })
+						d.card(v, c, func() { d.forget(v.Peek().ids[c.Peek().key]) })
 					})
 				})
 			})
@@ -801,23 +803,27 @@ func (d *diary) dayRow(v *ui.Store[diaryDay]) {
 	})
 }
 
-func (d *diary) runTitle(t *ui.Store[diaryTitle]) {
+func (d *diary) runTitle(day *ui.Store[diaryDay], t *ui.Store[diaryTitle]) {
 	place := s.Of(s.Position(s.Absolute), s.Left(func() float32 { return t.Get().x }), s.Top(func() float32 { return t.Get().y }), s.MaxWidth(func() s.Length { return s.Px(t.Get().w) }), s.Height(24), settle)
 	text := func() ui.Element {
 		return ui.Text(func() string { return t.Get().text }).Style(s.FontSize(func() float32 { return d.diarySizes().title }), s.FixedLineHeight(24), s.FontWeight(s.Semibold), cut, s.MinWidth(0)).TooltipTruncated()
 	}
 	if id := t.Peek().series; id != 0 {
-		ui.ButtonBase().Label(func() string { return t.Get().text }).OnClick(func() { d.openSeries(id, "") }).Style(place, s.Radius(4), s.TextColor(ink), s.Hover(s.TextColor(accent))).Children(func() { text() })
+		b := ui.ButtonBase().Label(func() string { return t.Get().text }).OnClick(func() { d.openSeries(id, "") }).Style(place, s.Radius(4), s.TextColor(ink), s.Hover(s.TextColor(accent)))
+		keepCardVisible(b, func() cardSpan {
+			return cardSpan{d.scroll, ui.Vertical, day.Get().y + t.Get().y, 24, d.height()}
+		})
+		b.Children(func() { text() })
 		return
 	}
 	ui.Box().Style(place, s.TextColor(ink)).Children(func() { text() })
 }
 
-func (d *diary) card(v *ui.Store[diaryCard], forget func()) {
+func (d *diary) card(day *ui.Store[diaryDay], v *ui.Store[diaryCard], forget func()) {
 	place := func(f func(diaryCard) float32) func() float32 { return func() float32 { return f(v.Get()) } }
 	wide := func() s.Length { return s.Px(d.diarySizes().card) }
 	ui.Column().Style(s.Position(s.Absolute), s.Left(place(func(c diaryCard) float32 { return c.x })), s.Top(place(func(c diaryCard) float32 { return c.y })), s.Width(wide), settle).Children(func() {
-		d.cardPicture(v, wide, forget)
+		d.cardPicture(day, v, wide, forget)
 		ui.Row().Style(s.Gap(8), s.MarginTop(8), s.Height(20), s.FontFeatures("tnum")).Children(func() {
 			ui.Text(func() string { return v.Get().name }).Style(strong, cut, s.MinWidth(0)).TooltipTruncated()
 			ui.Show(func() bool { return v.Get().again }, func() {
@@ -842,7 +848,7 @@ func (d *diary) card(v *ui.Store[diaryCard], forget func()) {
 	})
 }
 
-func (d *diary) cardPicture(v *ui.Store[diaryCard], wide func() s.Length, forget func()) {
+func (d *diary) cardPicture(day *ui.Store[diaryDay], v *ui.Store[diaryCard], wide func() s.Length, forget func()) {
 	// The key is of the day, so it stays while the card does.
 	key := v.Peek().picture()
 	ready := func() bool { return v.Get().file == domain.FileReady }
@@ -887,20 +893,27 @@ func (d *diary) cardPicture(v *ui.Store[diaryCard], wide func() s.Length, forget
 		})
 		hint := s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1)), fadeOpacity)
 		ui.Show(ready, func() {
-			ui.ButtonBase().Label(func() string { c := v.Get(); return "播放 " + c.title + " " + c.name }).OnClick(func() {
+			play := ui.ButtonBase().Label(func() string { c := v.Get(); return "播放 " + c.title + " " + c.name }).OnClick(func() {
 				if c := v.Peek(); c.key.episode != 0 {
 					d.history.covered = true
 					d.play(app.PlayRequest{EpisodeID: c.key.episode}, key)
 				} else {
 					d.playAsset(c.asset, key)
 				}
-			}).Style(cover, center, s.Radius(diaryRadius), s.Background(onWhite.Alpha(0.32)), hint).Children(func() {
+			}).Style(cover, center, s.Radius(diaryRadius), s.Background(onWhite.Alpha(0.32)), hint)
+			keepCardVisible(play, func() cardSpan {
+				return cardSpan{d.scroll, ui.Vertical, day.Get().y + v.Get().y, d.diarySizes().picture, d.height()}
+			})
+			play.Children(func() {
 				ui.Row().Style(center, s.Size(s.Px(36)), s.Radius(18), s.Background(white), s.TextColor(onWhite)).Children(func() { glyph(iconPlay, 16).Style(s.X(1)) })
 			})
 		})
 		inside := hovering(box)
 		opacity, hidden := revealAction(func() bool { return inside() || box.FocusWithin() })
 		trash := ui.ButtonBase().PassThrough(hidden).Label("删除记录").Tooltip("删除记录").Description(func() string { c := v.Get(); return c.title + " " + c.name }).OnClick(forget)
+		keepCardVisible(trash, func() cardSpan {
+			return cardSpan{d.scroll, ui.Vertical, day.Get().y + v.Get().y + 8, 32, d.height()}
+		})
 		over := hovering(trash)
 		trash.Style(s.Position(s.Absolute), s.Right(8), s.Top(8), s.Size(s.Px(32)), center, s.Radius(16),
 			s.Background(onWhite.Alpha(0.68)), s.TextColor(white), s.Hover(s.Background(onWhite)), opacity,

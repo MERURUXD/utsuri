@@ -459,49 +459,57 @@ func (d *desk) scroll(name string) *ui.ScrollState {
 	return v
 }
 
-// keepCardVisible follows keyboard focus through reflow. Use layout
-// destinations, not animated positions. On the home row only the area
-// beyond the sidebar counts as visible. Scrolling alone never moves focus.
-func keepCardVisible(card ui.Element, scroll *ui.ScrollState, axis ui.Orientation, measure func() (start, length, room float32)) {
-	type span struct{ start, length, room float32 }
-	bounds := func() span {
-		start, length, room := measure()
-		return span{start, length, room}
+// A card can move in two scroll views at once. Use layout destinations,
+// excluding the sidebar and toolbar, rather than the animated positions.
+type cardSpan struct {
+	scroll              *ui.ScrollState
+	axis                ui.Orientation
+	start, length, room float32
+}
+
+func (v cardSpan) reveal(onlyHidden bool) bool {
+	if v.scroll == nil || v.room <= 0 || v.start < 0 {
+		return false
 	}
-	offset := scroll.X
-	if axis == ui.Vertical {
-		offset = scroll.Y
+	offset := v.scroll.X
+	if v.axis == ui.Vertical {
+		offset = v.scroll.Y
 	}
-	reveal := func(v span) {
-		if v.room <= 0 || v.start < 0 {
-			return
-		}
-		to := min(v.start, max(offset(), v.start+v.length-v.room))
-		if axis == ui.Horizontal {
-			scroll.ScrollTo(to, 0)
-		} else {
-			scroll.ScrollTo(0, to)
-		}
+	at := offset()
+	if mid := v.start + v.length/2 - at; onlyHidden && mid >= 0 && mid <= v.room {
+		return false
 	}
-	ui.Watch(func() span {
-		if card.FocusVisible() {
-			return bounds()
-		}
-		return span{}
-	}, func(v, _ span) { reveal(v) })
-	// A trackpad scroll can leave a focused card out of sight. Let the
-	// first press show it, and the next one actually open or play it.
+	to := min(v.start, max(at, v.start+v.length-v.room))
+	if v.axis == ui.Horizontal {
+		v.scroll.ScrollTo(to, 0)
+	} else {
+		v.scroll.ScrollTo(0, to)
+	}
+	return true
+}
+
+// Follow keyboard focus through reflow. Manual scrolling leaves focus
+// alone. The first press brings a hidden action back on both axes.
+func keepCardVisible(card ui.Element, axes ...func() cardSpan) {
+	for _, measure := range axes {
+		ui.Watch(func() cardSpan {
+			if card.FocusVisible() {
+				return measure()
+			}
+			return cardSpan{}
+		}, func(v, _ cardSpan) { v.reveal(false) })
+	}
 	card.OnKey(func(e ui.KeyEvent) bool {
 		if e.Key != ui.KeyEnter && e.Key != ui.KeySpace {
 			return false
 		}
-		v := ui.Untrack(bounds)
-		mid := v.start + v.length/2 - offset()
-		if mid >= 0 && mid <= v.room {
-			return false
+		revealed := false
+		for _, measure := range axes {
+			if ui.Untrack(measure).reveal(true) {
+				revealed = true
+			}
 		}
-		reveal(v)
-		return true
+		return revealed || e.Repeat
 	})
 }
 
