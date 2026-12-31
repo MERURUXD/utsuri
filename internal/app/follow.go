@@ -59,6 +59,11 @@ func (a *App) Follows(ctx context.Context) ([]domain.Follow, error) {
 // FollowComplete says that nothing more is expected.
 func (a *App) FollowComplete(f domain.Follow) bool { return follow.Complete(f, a.d.Clock()) }
 
+// FollowWatched reports whether the active strategy skips this episode.
+func (a *App) FollowWatched(f domain.Follow, e domain.FollowEpisode) bool {
+	return follow.Watched(f, e)
+}
+
 // FollowLate says that an episode is overdue.
 func (a *App) FollowLate(e domain.FollowEpisode) bool { return follow.Late(e, a.d.Clock()) }
 

@@ -546,6 +546,9 @@ type followStatus struct {
 }
 
 func (d *desk) followStatus(f domain.Follow, v *shelf) followStatus {
+	if f.SyncPaused {
+		return followStatus{text: "已随收藏状态暂停"}
+	}
 	if f.Paused {
 		return followStatus{text: "已暂停"}
 	}
@@ -561,7 +564,7 @@ func (d *desk) followStatus(f domain.Follow, v *shelf) followStatus {
 		return followStatus{text: text, problem: true}
 	}
 	if ep, ok := firstFollowEpisode(f.Episodes, func(e domain.FollowEpisode) bool {
-		return e.State == domain.FollowOffered && len(e.Candidates) > 0
+		return e.State == domain.FollowOffered && !d.App.FollowWatched(f, e) && len(e.Candidates) > 0
 	}); ok {
 		return followStatus{
 			text:  fmt.Sprintf("第 %s 集待选择", number(ep.Number)),
@@ -583,17 +586,17 @@ func (d *desk) followStatus(f domain.Follow, v *shelf) followStatus {
 		}
 	}
 	if ep, ok := firstFollowEpisode(f.Episodes, func(e domain.FollowEpisode) bool {
-		return e.State == domain.FollowWaiting && d.App.FollowLate(e)
+		return e.State == domain.FollowWaiting && !d.App.FollowWatched(f, e) && d.App.FollowLate(e)
 	}); ok {
 		return followStatus{text: fmt.Sprintf("第 %s 集迟迟未更新", number(ep.Number))}
 	}
 	if ep, ok := firstFollowEpisode(f.Episodes, func(e domain.FollowEpisode) bool {
-		return e.State == domain.FollowWaiting && d.App.FollowAired(e)
+		return e.State == domain.FollowWaiting && !d.App.FollowWatched(f, e) && d.App.FollowAired(e)
 	}); ok {
 		return followStatus{text: fmt.Sprintf("等待字幕组发布第 %s 集", number(ep.Number))}
 	}
 	if ep, ok := firstFollowEpisode(f.Episodes, func(e domain.FollowEpisode) bool {
-		return e.State == domain.FollowWaiting && !d.App.FollowAired(e) && followAirDate(e.AirDate) != ""
+		return e.State == domain.FollowWaiting && !d.App.FollowWatched(f, e) && !d.App.FollowAired(e) && followAirDate(e.AirDate) != ""
 	}); ok {
 		return followStatus{text: fmt.Sprintf("第 %s 集 %s播出", number(ep.Number), followAirDate(ep.AirDate))}
 	}

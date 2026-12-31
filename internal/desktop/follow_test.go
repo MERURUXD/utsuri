@@ -1067,3 +1067,22 @@ func TestFollowEditExplicitModeOverridesLegacyFlag(t *testing.T) {
 		t.Fatal(fr.Untracked(), fr.StaticEffects())
 	}
 }
+
+func TestFollowStatusUsesCollection(t *testing.T) {
+	r := newFollowRig(t, followRigOpts{})
+	f := domain.Follow{Strategy: domain.FollowNormal, SyncPaused: true, Episodes: []domain.FollowEpisode{
+		{ID: 11, Number: 1, State: domain.FollowWaiting, RemoteWatched: true, AirDate: "2020-01-01"},
+		{ID: 12, Number: 2, State: domain.FollowWaiting, AirDate: "2020-01-02"},
+	}}
+	status := func(want string) {
+		t.Helper()
+		if got := r.desk.followStatus(f, nil); got.text != want {
+			t.Fatalf("%v, want %s", got, want)
+		}
+	}
+	status("已随收藏状态暂停")
+	f.SyncPaused = false
+	status("第 2 集迟迟未更新")
+	f.Strategy = domain.FollowCollect
+	status("第 1 集迟迟未更新")
+}
