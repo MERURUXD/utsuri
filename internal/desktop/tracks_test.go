@@ -192,7 +192,7 @@ func TestTrackMenuSubtitlePickerEdges(t *testing.T) {
 	// no broken track is added.
 	failNext = domain.E(domain.CodeOpenFailed, "bad subtitle", nil)
 	_, m2 := startMedia(r, h)
-	r.rest()
+	wakePlayerControls(r)
 	r.press("字幕和音轨")
 	r.Advance(menuTime)
 	r.press("添加字幕文件…")
@@ -320,7 +320,7 @@ func TestPlayerListMenuJumpAndSwitchVersion(t *testing.T) {
 	r.press("第 2 集")
 	m := <-r.mocks
 	r.until("playing ep 2", func() bool { return h.info.Artist == "第 2 集" })
-	r.rest()
+	wakePlayerControls(r)
 
 	// Jump forward to episode 3 via 选集 (in-playlist jump reuses the same engine).
 	r.press("选集")
@@ -335,8 +335,10 @@ func TestPlayerListMenuJumpAndSwitchVersion(t *testing.T) {
 	r.Advance(menuTime)
 	r.press("第 1 集")
 	m2 := nextMock(r)
-	r.until("restarted on ep 1", func() bool { return h.info.Artist == "第 1 集" && len(m2.State().Opens) == 1 })
-	r.rest()
+	r.until("restarted on ep 1", func() bool {
+		return h.info.Artist == "第 1 集" && len(m2.State().Opens) == 1 && r.desk.player.Peek().playing()
+	})
+	wakePlayerControls(r)
 
 	// Episode 1 has two versions; switch between them inside 选集.
 	firstPath := m2.State().Opens[0].Path
@@ -360,7 +362,7 @@ func TestPlayerListMenuJumpAndSwitchVersion(t *testing.T) {
 	p.c.Post(func() { p.restart(app.PlayRequest{Path: filepath.Join(r.dir, "unknown.mkv")}) })
 	nextMock(r)
 	r.until("playing pending file", func() bool { return h.info.Title == "unknown.mkv" })
-	r.rest()
+	wakePlayerControls(r)
 	r.press("选集")
 	r.Advance(menuTime)
 	r.see("文件待确认")

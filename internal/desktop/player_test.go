@@ -27,6 +27,7 @@ func heldPlayer(t *testing.T) (*rig, *player, *playback.Mock) {
 	r.until("first open", func() bool { return len(m.State().Opens) == 1 })
 	emitPlayerEvent(t, m, playback.EventLoaded, playback.OutcomeNone)
 	r.until("playing episode one", func() bool { return p.playing() && p.bill.Peek() != nil })
+	r.until("picture covers the page", r.desk.under.Peek)
 	return r, p, m
 }
 
@@ -122,7 +123,7 @@ func TestPlayerRetryFailedVersion(t *testing.T) {
 		b := p.bill.Peek()
 		return p.playing() && b != nil && len(b.ep.Assets) == 2
 	})
-	r.Advance(openTime)
+	wakePlayerControls(r)
 	r.press("选集")
 	r.Advance(menuTime)
 	group := "乙组"
@@ -156,7 +157,8 @@ func TestPlayerRetryBeforeFirstOpen(t *testing.T) {
 	r.see("开始播放")
 	r.press("开始播放")
 	r.see("重试")
-	r.Advance(openTime)
+	r.until("picture covers the page", r.desk.under.Peek)
+	r.Advance(enterTime)
 	r.press("重试")
 	r.until("initial request playing", func() bool {
 		p := r.desk.player.Peek()

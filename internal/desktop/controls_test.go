@@ -200,6 +200,16 @@ func TestPlayerSpeedMenu(t *testing.T) {
 	r.until("speed set to 0.75", func() bool { return m.State().Speed == 0.75 })
 }
 
+func wakePlayerControls(r *rig) {
+	r.Helper()
+	// Playback can start before the picture has landed, and waiting for
+	// episode metadata can outlast the idle timer.
+	p := r.desk.player.Peek()
+	r.until("player arrival", func() bool { return p.grown.Peek() && r.desk.under.Peek() })
+	r.MoveTo(ui.Point{X: 400, Y: 300})
+	r.Advance(enterTime)
+}
+
 func TestPlayerFullscreenAndEscape(t *testing.T) {
 	r := newRig(t, "海雾与口琴")
 	// ControlsLeft > 0 represents a windowed macOS title bar (not fullscreen).
@@ -246,7 +256,7 @@ func TestPlayerFullscreenAndEscape(t *testing.T) {
 	r.until("auto fullscreen saved", func() bool { return r.prefs.Get().AutoFullscreen })
 
 	_, m2 := startMedia(r, h)
-	r.rest()
+	wakePlayerControls(r)
 	if !fullscreen || toggles != 3 {
 		t.Fatalf("AutoFullscreen did not enter fullscreen: full=%v toggles=%d", fullscreen, toggles)
 	}
@@ -371,6 +381,7 @@ func TestPlayerPreviewSkipsOfflineEpisode(t *testing.T) {
 	}, nil)
 	offlineSecondEpisode(r)
 	p, m := startMedia(r, listen(r))
+	r.until("picture covers the page", r.desk.under.Peek)
 	emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeEOF)
 	r.see("立即播放")
 	r.Advance(enterTime)
