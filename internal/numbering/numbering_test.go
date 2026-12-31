@@ -170,6 +170,7 @@ func TestSplitPart(t *testing.T) {
 		name, rest string
 		part       int
 	}{
+		{"Sky Part-I", "Sky", 1}, {"Sky 前半クール", "Sky", 1}, {"Sky 上半部分", "Sky", 1},
 		{"间谍过家家 第2部分", "间谍过家家", 2}, {"SPY×FAMILY 第2クール", "SPY×FAMILY", 2},
 		{"Re：从零开始的异世界生活 第二季 后半部分", "Re：从零开始的异世界生活 第二季", 2},
 		{"Re:ゼロから始める異世界生活 2nd season 後半クール", "Re:ゼロから始める異世界生活 2nd season", 2},
@@ -180,6 +181,108 @@ func TestSplitPart(t *testing.T) {
 		want, _ := SplitPart(v.rest)
 		if key, n := SplitPart(v.name); key != want || n != v.part {
 			t.Errorf("%s: %q %d", v.name, key, n)
+		}
+	}
+}
+
+func TestExplicitNumbersAndEvidence(t *testing.T) {
+	m := series(2, link(2, 2, 4, 3, ""))
+	local, overlap, last := episode(1, 2, 3), episode(2, 2, 4), episode(3, 2, 6)
+	local.Episode.Absolute = new(5.0)
+	places := New(m, []domain.EpisodeView{local, overlap, last})
+	if p, ok := places.FindEpisode(local); !ok || p.Doubt || p.Number != 3 {
+		t.Fatalf("explicit local and absolute: %+v %t", p, ok)
+	}
+	if p, ok := places.FindEpisode(overlap); !ok || !p.Doubt || p.Number != 4 {
+		t.Fatalf("counterexample to continuous numbering: %+v %t", p, ok)
+	}
+	if _, ok := places.Find(2, 99, 3); ok {
+		t.Fatal("contradictory number ignored")
+	}
+	last.Episode.Absolute = new(7.0)
+	if p, ok := New(m, []domain.EpisodeView{overlap, last}).FindEpisode(overlap); !ok || !p.Doubt {
+		t.Fatalf("contradiction used to settle another episode: %+v", p)
+	}
+}
+
+func TestUncertainOffsets(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		first []domain.SubjectEpisode
+	}{
+		{"hole", []domain.SubjectEpisode{{Kind: domain.EpisodeRegular, Number: 1}, {Kind: domain.EpisodeRegular, Number: 3}}},
+		{"duplicate", []domain.SubjectEpisode{list(1, 1)[0], list(1, 1)[0]}},
+	} {
+		m := series(2, link(2, 2, 2, 1, ""))
+		m.Episodes = tc.first
+		if got := New(m, nil).Whole(2, 1); got != 0 {
+			t.Errorf("%s: inferred %g", tc.name, got)
+		}
+	}
+	m := series(2, link(2, 2, 2, 7, ""), link(3, 3, 2, 1, ""))
+	if p, ok := New(m, nil).Find(0, 5, 0); ok {
+		t.Fatalf("counted across a gap in Sort: %+v", p)
+	}
+}
+
+func TestSplitOrderAndExtras(t *testing.T) {
+	m := series(2, link(1, 2, 2, 1, ""))
+	m.More[0].Episodes[0].Sort, m.More[0].Episodes[1].Sort = 0, 0
+	if p, ok := New(m, nil).Find(1, 3, 0); ok {
+		t.Fatalf("missing sort was treated as latest: %+v", p)
+	}
+	m.More[0].Subject.AirDate = "2021-01-01"
+	m.Episodes = append(m.Episodes, domain.SubjectEpisode{ID: 100, Kind: domain.EpisodeSpecial, Sort: 3, Number: 3})
+	if p, ok := New(m, nil).Find(1, 3, 0); !ok || p.Subject != 2 || p.Number != 1 {
+		t.Fatalf("split with special: %+v", p)
+	}
+	extra := episode(1, 3, 1)
+	extra.Episode.Kind = domain.EpisodeOVA
+	if got := LocalSeason([]domain.EpisodeView{extra}); got != 1 {
+		t.Fatalf("extra determined the main season: %d", got)
+	}
+}
+
+func TestManualSeasonStaysPut(t *testing.T) {
+	m := series(2)
+	m.Origin = domain.OriginManual
+	eps := []domain.EpisodeView{episode(1, 2, 1)}
+	if s := Season(m, eps); s != 1 || Missing(m, eps) != 2 {
+		t.Fatalf("moved manual subject to %d", s)
+	}
+	m.Origin = domain.OriginAuto
+	m.More = []domain.SeasonSubject{{Season: 2, Origin: domain.OriginManual}}
+	if s := Season(m, eps); s != 1 {
+		t.Fatalf("moved subject onto a refused season: %d", s)
+	}
+}
+
+func TestPartialSortOnlyList(t *testing.T) {
+	m := series(12, link(2, 2, 24, 13, ""))
+	m.More[0].Episodes = m.More[0].Episodes[:2]
+	for i := range m.More[0].Episodes {
+		m.More[0].Episodes[i].Number = 0
+	}
+	places := New(m, nil)
+	if got := places.Whole(2, 13); got != 13 {
+		t.Fatalf("explicit Sort counted twice: %g", got)
+	}
+	if p, ok := places.Find(0, 13, 0); !ok || p.Subject != 2 || p.Episode.ID != 1 {
+		t.Fatalf("lost explicit continuous number: %+v", p)
+	}
+	if got := places.SeasonNumber(2, 1); got != 0 {
+		t.Fatalf("guessed an offset from a partial list: %g", got)
+	}
+}
+
+func TestPartIsNotASeason(t *testing.T) {
+	if _, n := SplitSeason("Sky Part II"); n != 0 {
+		t.Fatalf("read a part as season %d", n)
+	}
+	for _, name := range []string{"Sky 第二季 前半部分", "Sky Season 2 Part I"} {
+		key, season := SplitSeason(name)
+		if season != 2 || key != "sky" || TrimSeason(name) != "Sky" {
+			t.Errorf("%s: %s, %d, %s", name, key, season, TrimSeason(name))
 		}
 	}
 }

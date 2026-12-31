@@ -22,6 +22,13 @@ var seasonSuffix = regexp.MustCompile(`(?i)(?:第\s*([0-9一二三四五六七�
 // season: 0 when it names none, -1 when it cannot be read.
 func SplitSeason(name string) (string, int) {
 	name = strings.TrimSpace(norm.NFKC.String(name))
+	// A first part can name the season. A later part by itself cannot,
+	// and its Roman numeral is not a season suffix.
+	if base, part := splitPart(name); part == 1 {
+		name = base
+	} else if part > 1 {
+		return parser.MatchKey(name), 0
+	}
 	m := seasonSuffix.FindStringSubmatch(name)
 	if m == nil || m[0] == name {
 		return parser.MatchKey(name), 0
@@ -34,21 +41,27 @@ func SplitSeason(name string) (string, int) {
 	return parser.MatchKey(strings.TrimSpace(strings.TrimSuffix(name, m[0]))), n
 }
 
-var partSuffix = regexp.MustCompile(`(?i)(?:第\s*([0-9一二三四五六七八九十]+)\s*(?:部分|クール)|\bpart[ ._]*([0-9]+|I{1,3}|IV)|((?:[后後]半|下半)(?:部分|クール)?))\s*$`)
+var partSuffix = regexp.MustCompile(`(?i)(?:第\s*([0-9一二三四五六七八九十]+)\s*(?:部分|クール)|\bpart[ ._-]*([0-9]+|I{1,3}|IV)|([前上后後下]半(?:部分|クール)?))\s*$`)
 
 // SplitPart returns the match key of a name without the part of a season it
 // ends in, and that part: 0 when it names none.
 func SplitPart(name string) (string, int) {
-	name = strings.TrimSpace(norm.NFKC.String(name))
+	base, n := splitPart(strings.TrimSpace(norm.NFKC.String(name)))
+	return parser.MatchKey(base), n
+}
+
+func splitPart(name string) (string, int) {
 	m := partSuffix.FindStringSubmatch(name)
 	if m == nil || m[0] == name {
-		return parser.MatchKey(name), 0
+		return name, 0
 	}
 	n := 2 // the later half
 	if token := strings.ToUpper(cmp.Or(m[1], m[2])); token != "" {
 		n = numeral(token)
+	} else if strings.HasPrefix(m[3], "前") || strings.HasPrefix(m[3], "上") {
+		n = 1
 	}
-	return parser.MatchKey(strings.TrimSpace(strings.TrimSuffix(name, m[0]))), n
+	return strings.TrimSpace(strings.TrimSuffix(name, m[0])), n
 }
 
 func numeral(token string) int {
@@ -68,6 +81,9 @@ func numeral(token string) int {
 func TrimSeason(name string) string {
 	if _, n := SplitSeason(name); n <= 0 {
 		return name
+	}
+	if base, part := splitPart(strings.TrimSpace(norm.NFKC.String(name))); part == 1 {
+		name = base
 	}
 	m := seasonSuffix.FindString(name)
 	if m == "" { // full-width digits, one-letter numerals
@@ -92,9 +108,7 @@ func regular(eps []domain.EpisodeView) []domain.EpisodeView {
 // LocalSeason is the season of a series known by nothing but its episodes: the
 // later one that all of them belong to, else the first.
 func LocalSeason(eps []domain.EpisodeView) int {
-	if list := regular(eps); len(list) > 0 {
-		eps = list
-	}
+	eps = regular(eps)
 	season := 1
 	for i, v := range eps {
 		n := SeasonOf(v)
@@ -106,15 +120,15 @@ func LocalSeason(eps []domain.EpisodeView) int {
 	return season
 }
 
-// Season tells which season m.Subject covers. What was recorded holds for as
-// long as the library has that season, because episodes may be moved by hand.
+// Season tells which season m.Subject covers. Only automatic links follow
+// local episodes when they are moved to another season.
 // It is m.Season, possibly 0, when there are no episodes to go by.
 func Season(m domain.Metadata, eps []domain.EpisodeView) int {
 	local := map[int]bool{}
 	for _, v := range regular(eps) {
 		local[SeasonOf(v)] = true
 	}
-	if len(local) == 0 || m.Season > 0 && (local[m.Season] || m.Season == 1 && local[0]) {
+	if len(local) == 0 || m.Season > 0 && (m.Origin == domain.OriginManual || local[m.Season] || m.Season == 1 && local[0]) {
 		return m.Season
 	}
 	guess := LocalSeason(eps)
@@ -126,7 +140,9 @@ func Season(m domain.Metadata, eps []domain.EpisodeView) int {
 			break
 		}
 	}
-	if m.Season > 0 && slices.ContainsFunc(m.More, func(l domain.SeasonSubject) bool { return l.Season == guess && l.Subject.ID > 0 }) {
+	if m.Season > 0 && slices.ContainsFunc(m.More, func(l domain.SeasonSubject) bool {
+		return l.Season == guess && (l.Subject.ID > 0 || l.Origin == domain.OriginManual)
+	}) {
 		return m.Season
 	}
 	return guess
