@@ -9,7 +9,6 @@ import (
 
 const (
 	stripRadius = 16
-	tileRadius  = 12
 	tileText    = 72 // two lines of title and one of facts below the cover
 	cardHeight  = 76
 	coverSide   = 240 // read the small covers at the size they grow to
@@ -39,6 +38,12 @@ func (d *desk) showColumns(bare bool) ui.Element {
 		g := showGrid(d.room(), bare)
 		return s.Of(s.Columns(s.Repeat(g.cols, s.Fr(1))), s.GapX(g.gapX), s.GapY(g.gapY))
 	}))
+}
+
+// posterFrame keeps the hit area still while the cover lifts.
+func posterFrame() ui.Element {
+	return ui.Box().Style(s.Width(s.Fill), s.AspectRatio(2.0/3), s.NoShrink(true), s.Radius(tileRadius),
+		raise, s.GroupHover(s.Shadow(lift), s.Y(-3)), s.GroupPressed(s.Shadow(s.BoxShadow{}), s.Y(-1)))
 }
 
 // showWall uses the same entries in Explore and below the day's episodes.
@@ -86,8 +91,7 @@ func (w showWall) cell(v *ui.Store[show], bare bool, in s.Attr) {
 			return
 		}
 		b.Style(s.Justify(s.Start)).Children(func() {
-			ui.Box().Style(s.Width(s.Fill), s.AspectRatio(2.0/3), s.NoShrink(true), s.Radius(tileRadius),
-				raise, s.GroupHover(s.Shadow(lift), s.Y(-3)), s.GroupPressed(s.Shadow(s.BoxShadow{}), s.Y(-1))).Children(func() {
+			posterFrame().Children(func() {
 				w.showPicture(v.Get, w.key, 152, 228, tileRadius, nil, s.Insets(0))
 			})
 			ui.Column().Style(s.Height(tileText), s.PaddingTop(8), s.Gap(4), s.NoShrink(true)).Children(caption)

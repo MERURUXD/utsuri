@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strconv"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
@@ -253,65 +251,6 @@ func status(c domain.SeriesCard) string {
 		return "未看"
 	}
 	return fmt.Sprintf("%d / %d", c.Watched, c.Episodes)
-}
-
-func (d *desk) poster(c domain.SeriesCard, w, h float32, shelf string) {
-	d.posterWith(c, w, h, shelf, d.newEditDialog())
-}
-
-func (d *desk) posterWith(c domain.SeriesCard, w, h float32, shelf string, dlg *editDialog) {
-	v := c.Series
-	key := coverKey{v.ID, shelf}
-	missing := c.Playable == 0 && c.Episodes > 0
-	card := ui.ButtonBase().Group().Label(v.Title + "，" + status(c)).OnClick(func() { d.openSeries(v.ID, shelf) })
-	card.Style(s.Width(w), s.Height(h), s.Radius(12), s.Overflow(s.Clip), s.NoShrink(true), s.Shadow(rest), raise, s.Hover(s.Shadow(lift), s.Y(-3)), s.Pressed(s.Y(-1)))
-	card.ContextMenu(d.seriesMenu(c, dlg)).Children(func() {
-		d.art(toneOf(v.ID), v.CoverPath, w, h).Style(cover, s.Radius(12), carry(key, true))
-		text, sub, pictured := ink, muted, v.CoverPath != ""
-		if pictured {
-			text, sub = white, white
-			ui.Box().Style(cover, ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: s.RGBA(0, 0, 0, 0), At: 0.55}, {Color: s.RGBA(0, 0, 0, 0.8), At: 1}}}))
-		}
-		if missing {
-			text, sub = white, white
-			ui.Box().Style(cover, s.Background(s.RGBA(12, 12, 12, 0.62)))
-			ui.Row().Style(s.Position(s.Absolute), s.Left(10), s.Top(10), s.Height(24), s.Padding(0, 9, 0, 7), s.Gap(5), s.Radius(6), s.Background(s.RGBA(10, 10, 10, 0.9)), s.TextColor(white), s.FontSize(11), s.FontWeight(s.Semibold)).Children(func() {
-				glyph(iconUnplugged, 14)
-				ui.Text(d.missingWord())
-			})
-		} else {
-			label := ""
-			if c.Next != nil {
-				label = episodeName(*c.Next)
-			}
-			play := ui.ButtonBase().TabStop(false).Label("播放" + label).OnClick(func() { d.play(app.PlayRequest{SeriesID: v.ID}, key) })
-			play.Style(s.Position(s.Absolute), s.Left(w/2-54), s.Top(h*0.42-22), s.Width(108), s.Height(44), s.Gap(7), s.Radius(12), s.Background(white), s.TextColor(onWhite), s.FontSize(14), s.FontWeight(s.Semibold), s.Shadow(lift),
-				s.Opacity(0), s.GroupHover(s.Opacity(1)), s.Hover(s.Background(s.Hex("#E6E6E6"))), ui.Animate(&ui.Transition{Opacity: true, Colors: true, Animation: ui.Animation{Duration: hoverTime}}))
-			play.Children(func() {
-				glyph(iconPlay, 17)
-				if label == "" {
-					label = "重看"
-				}
-				ui.Text(label).Style(cut)
-			})
-		}
-		ui.Column().PassThrough(true).Style(s.Position(s.Absolute), s.Left(14), s.Right(14), s.Bottom(13), s.TextColor(text), s.Gap(3)).Children(func() {
-			size := float32(16)
-			if len([]rune(v.Title)) > 11 {
-				size = 14
-			}
-			ui.Text(v.Title).Style(s.FontSize(size), s.FontWeight(s.Semibold), s.LineHeight(1.4), s.MaxLines(2))
-			ui.Row().Style(s.FontSize(12), s.FontWeight(s.Medium), s.FixedLineHeight(17), s.TextColor(sub)).Children(func() {
-				ui.Text(status(c)).Style(s.Grow(1))
-				if v.Year > 0 {
-					ui.Text(strconv.Itoa(v.Year))
-				}
-			})
-			if c.Watched < c.Episodes && c.Watched > 0 {
-				done(float64(c.Watched)/float64(c.Episodes), 3, pictured || missing).Style(s.MarginTop(4))
-			}
-		})
-	})
 }
 
 func (d *desk) missingWord() string {

@@ -80,6 +80,7 @@ const (
 	railWidth   = 80  // the distance of its icons' centers from the window
 	choicesH    = 48  // of the row of choices some pages have there
 	edge        = 24  // room at the right of a page
+	tileRadius  = 12  // of a standard cover
 	gridGap     = 20
 	contentStep = 8
 )

@@ -13,14 +13,9 @@ import (
 	"utsuri/internal/domain"
 )
 
-const (
-	posterMin = 125 // of a shelf that fills the width
-	posterGap = 16
-)
-
 func (d *desk) homeShelves(leads *ui.Memo[[]lead], row func() bool) {
 	table := ui.NewMemoFunc(d.timetable, timetable.equal)
-	columns := func() int { return fits(d.room(), posterMin, posterGap) }
+	columns := func() int { return showGrid(d.room(), false).cols }
 	kind := func() leadKind {
 		if v := leads.Get(); len(v) > 0 {
 			return v[0].kind
@@ -69,7 +64,7 @@ func (d *desk) homeShelves(leads *ui.Memo[[]lead], row func() bool) {
 			const shelf = "最近添加"
 			shelfHead(shelf, "全部", func() { d.open(route{page: pageLibrary}) })
 			dlg := d.newEditDialog()
-			posterShelf(columns, func() []domain.SeriesCard {
+			posterShelf(d, func() []domain.SeriesCard {
 				list := d.shelf.Get().added
 				return list[:min(len(list), columns())]
 			}, func(c domain.SeriesCard) domain.SeriesID { return c.Series.ID }, func(v *ui.Store[domain.SeriesCard]) {
@@ -79,7 +74,7 @@ func (d *desk) homeShelves(leads *ui.Memo[[]lead], row func() bool) {
 						sub = d.missingWord()
 					}
 					posterTile(c.Series.Title+"，"+status(c), c.Series.Title, sub, func() {
-						d.artAt(toneOf(id), c.Series.CoverPath, 133, 200, coverSide).Style(cover, s.Radius(12), carry(coverKey{id, shelf}, true))
+						d.artAt(toneOf(id), c.Series.CoverPath, 152, 228, coverSide).Style(cover, s.Radius(tileRadius), s.Shadow(rest), carry(coverKey{id, shelf}, true))
 					}, func() { d.openSeries(id, shelf) }).ContextMenu(d.seriesMenu(c, dlg))
 				}, sameCard)
 			})
@@ -88,9 +83,9 @@ func (d *desk) homeShelves(leads *ui.Memo[[]lead], row func() bool) {
 	ui.Show(func() bool { return len(popular.Get()) > 0 }, func() {
 		ui.Column().Style(settle).Children(func() {
 			shelfHead("当季热门", "探索", func() { d.open(route{page: pageExplore}) })
-			posterShelf(columns, popular.Get, func(v show) int { return v.entry.ID }, func(v *ui.Store[show]) {
+			posterShelf(d, popular.Get, func(v show) int { return v.entry.ID }, func(v *ui.Store[show]) {
 				ui.DynamicOn(v.Get, func(v show) {
-					posterTile(v.entry.Title, v.entry.Title, people(v.entry.Doing)+"在看", func() { d.showCover(v, 133, 200, 12) }, func() { (&calendar{desk: d}).openShow(v) })
+					posterTile(v.entry.Title, v.entry.Title, people(v.entry.Doing)+"在看", func() { d.showCover(v, 152, 228, tileRadius) }, func() { (&calendar{desk: d}).openShow(v) })
 				})
 			})
 		})
@@ -110,8 +105,8 @@ func shelfHead(title, more string, do func()) {
 }
 
 // posterShelf is a single line of covers as wide as the page.
-func posterShelf[T any, K comparable](columns func() int, items func() []T, key func(T) K, tile func(*ui.Store[T])) {
-	ui.Box().Style(s.Columns(func() s.TrackList { return s.Repeat(columns(), s.Fr(1)) }), s.GapX(posterGap), s.PaddingTop(8), s.PaddingBottom(12)).Children(func() {
+func posterShelf[T any, K comparable](d *desk, items func() []T, key func(T) K, tile func(*ui.Store[T])) {
+	d.showColumns(false).Style(s.PaddingTop(8), s.PaddingBottom(12)).Children(func() {
 		ui.ForStore(items, key, func(v *ui.Store[T]) {
 			ui.Box().Style(s.MinWidth(0), settle).Children(func() { tile(v) })
 		})
@@ -120,28 +115,17 @@ func posterShelf[T any, K comparable](columns func() int, items func() []T, key 
 
 func posterTile(label, title, sub string, picture func(), do func()) ui.Element {
 	return ui.ButtonBase().Group().Label(label).OnClick(do).Style(
-		s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(s.Fill), s.Radius(12),
+		s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(s.Fill), s.Radius(tileRadius),
 	).Children(func() {
-		ui.Box().Style(s.Width(s.Fill), s.AspectRatio(2.0/3), s.NoShrink(true), s.Radius(12), raise, s.GroupHover(s.Shadow(lift), s.Y(-3))).Children(picture)
-		ui.Text(title).Style(strong, cut, s.MarginTop(9), s.TextAlign(s.Start)).TooltipTruncated()
-		ui.Text(sub).Style(small, cut, s.TextAlign(s.Start))
+		posterFrame().Children(picture)
+		ui.Text(title).Style(strong, cut, s.MarginTop(8), s.TextAlign(s.Start)).TooltipTruncated()
+		ui.Text(sub).Style(small, cut, s.MarginTop(2), s.TextAlign(s.Start), s.FontFeatures("tnum")).TooltipTruncated()
 	})
 }
 
 // showCover is the cover of an entry, which flies to its page.
 func (d *desk) showCover(v show, w, h, radius float32) {
-	ui.DynamicOn(func() calendarCover { return d.coverOf(v) }, func(c calendarCover) {
-		var el ui.Element
-		switch {
-		case c.file != "":
-			el = d.artAt(v.tone(), c.file, w, h, coverSide)
-		case c.missing:
-			el = sleeve(v.tone(), w, h, nil)
-		default:
-			el = sleeve(v.tone(), w, h, func() {})
-		}
-		el.Style(cover, s.Radius(radius), carry(v.key(), true))
-	})
+	d.showPicture(func() show { return v }, show.key, w, h, radius, nil, s.Insets(0))
 }
 
 // followShelfCovers fetches the covers of what the library does not have.

@@ -8,8 +8,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"utsuri/internal/desktop/glass"
 )
 
 var duoSearch = duotone("search")
@@ -344,15 +342,15 @@ func (d *desk) exploreTools() {
 func (d *desk) exploreSearch() {
 	x := d.explore
 	var in ui.Element
-	ui.Row().Material(glassFor(glass.Clear, false)).Style(s.Height(barHeight), s.Radius(barHeight/2), s.MinWidth(150), s.TextColor(ink), s.Padding(0, 6, 0, 13), s.Gap(8), s.Width(func() s.Length {
+	searchBox().Style(s.Width(func() s.Length {
 		if d.room() < smallRoom {
 			return s.Px(200)
 		}
 		return s.Px(260)
 	})).Children(func() {
-		glyph(iconSearch, 16)
+		glyph(iconSearch, 16).Style(s.TextColor(muted))
 		f := ui.TextInputBase(x.text).Placeholder("在 Bangumi 找番")
-		f.Label("搜索").Ref(&in).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13), s.TextColor(ink), s.PlaceholderColor(muted), s.Height(barHeight))
+		f.Label("搜索").Ref(&in).FocusRing(false).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13), s.TextColor(ink), s.PlaceholderColor(muted), s.Height(barHeight))
 		f.OnKey(func(e ui.KeyEvent) bool {
 			if e.Key == ui.KeyEscape && x.text.Peek() != "" {
 				x.seek("")
