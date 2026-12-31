@@ -31,6 +31,7 @@ func (d *desk) watchCollections() {
 		}
 		d.loads = &guard{}
 		d.savingCollection = nil
+		d.importProblem.Set("")
 		d.shelf.Set(nil)
 		d.collection.Set(nil)
 		d.showHidden.Set(false)
@@ -102,13 +103,9 @@ func (d *desk) collectionSettings() {
 		revision              int
 	}
 	state := ui.NewSignal[*result](nil)
-	// A failed confirmation refreshes the preview. Keep its notice until
-	// the user chooses again, the offer ends or the account changes.
-	importProblem := ui.NewSignal("")
 	ui.Watch(func() key { return key{d.account.Get().me.ID, d.syncRevision.Get()} }, func(k, old key) {
 		if old.owner != k.owner {
 			state.Set(nil)
-			importProblem.Set("")
 		}
 		ctx, cancel := context.WithCancel(app.ForAccount(d.ctx, k.owner))
 		ui.OnCleanup(cancel)
@@ -126,7 +123,7 @@ func (d *desk) collectionSettings() {
 				if err != nil {
 					d.Logger.Warn("read sync settings", "code", domain.CodeOf(err))
 				} else if !hasImportChoice(v.preview) {
-					importProblem.Set("")
+					d.importProblem.Set("")
 				}
 				state.Set(v)
 			}
@@ -174,7 +171,7 @@ func (d *desk) collectionSettings() {
 		}
 		p := v.preview
 		if p.Account == d.account.Peek().me.ID && hasImportChoice(p) {
-			d.importChoice(p, locked, importProblem)
+			d.importChoice(p, locked, d.importProblem)
 		}
 	})
 }

@@ -119,6 +119,7 @@ type desk struct {
 	savingCollection map[int]bool
 	syncBusy         *ui.Signal[bool]
 	syncRevision     *ui.Signal[int]
+	importProblem    *ui.Signal[string] // confirmation may finish while the settings tab is closed
 	account          *ui.Signal[accountView]
 	expireLogin      func()
 	metadata         metadataSync
@@ -173,7 +174,7 @@ func New(h Host) *Desk {
 		h.Logger = slog.Default()
 	}
 	d := &desk{
-		loads: &guard{}, syncBusy: ui.NewSignal(false), syncRevision: ui.NewSignal(0),
+		loads: &guard{}, syncBusy: ui.NewSignal(false), syncRevision: ui.NewSignal(0), importProblem: ui.NewSignal(""),
 		account: ui.NewSignal(accountView{}), backdrops: ui.NewSignal(0), artCache: newArtAnalysisCache(), calls: callsOf(h.App), darkHero: ui.NewSignal(domain.SeriesID(0)),
 		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),

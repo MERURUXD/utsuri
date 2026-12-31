@@ -43,7 +43,17 @@ func TestSettingsImportPreviewChanged(t *testing.T) {
 		}
 	}
 	draw()
-	click := func(name string) {
+	tab := func(name string) {
+		t.Helper()
+		if err := w.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		draw()
+		if _, ok := w.AccessByRole(ui.RoleTabPanel, name); !ok {
+			t.Fatalf("missing settings tab %q", name)
+		}
+	}
+	choose := func(name string) {
 		t.Helper()
 		button, ok := w.AccessByRole(ui.RoleButton, name)
 		if !ok || button.Disabled {
@@ -54,10 +64,10 @@ func TestSettingsImportPreviewChanged(t *testing.T) {
 		if err := w.Click(name); err != nil {
 			t.Fatal(err)
 		}
-		draw()
 	}
 	add(53, "星空")
-	click("合并")
+	choose("合并")
+	draw()
 	const changed = "本机记录已变化，请重新确认"
 	alert, ok := w.AccessByRole(ui.RoleAlert, changed)
 	keep, _ := w.AccessByRole(ui.RoleButton, "保留在本机")
@@ -70,18 +80,27 @@ func TestSettingsImportPreviewChanged(t *testing.T) {
 	if !w.HasText(changed) {
 		t.Fatal("refresh lost the request for confirmation")
 	}
+	tab("播放")
 	f.data = []byte(`{"Account":{"ID":43,"Name":"月光"},"Access":"test","Refresh":"test"}`)
 	d.loadAccount(true)
 	draw()
+	tab("通用")
 	if w.HasText(changed) || !w.HasText("月光") || !w.HasText("2 部收藏") {
 		t.Fatalf("import feedback crossed accounts: %v", w.Texts())
 	}
 	add(54, "山谷")
-	click("保留在本机")
+	choose("保留在本机")
+	// Leave before the main window delivers the failed confirmation.
+	tab("播放")
+	tab("通用")
 	if !w.HasText(changed) || !w.HasText("3 部收藏") {
 		t.Fatalf("stale decline discarded the new choice: %v", w.Texts())
 	}
-	click("合并")
+	choose("合并")
+	if w.HasText(changed) {
+		t.Fatal("retry kept the previous import error")
+	}
+	draw()
 	if w.HasText(changed) || w.HasText("保留在本机") || d.collectedAs(54) != domain.Wish || f.calls != 0 {
 		t.Fatalf("reconfirmation did not apply just the new preview: %v", w.Texts())
 	}
