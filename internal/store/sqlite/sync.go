@@ -109,11 +109,14 @@ func (s *Store) EditSync(ctx context.Context, owner int, ids []int, receipt int6
 				return err
 			}
 			for _, ep := range r.Episodes {
-				if ep.Local == 0 || !ep.Known && !ep.Dirty {
+				if ep.Local == 0 || !ep.Project && ep.Value != 2 {
 					continue
 				}
 				if _, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO sync_projection
- SELECT ?,?,id,?,? FROM episodes WHERE id=? AND NOT EXISTS(SELECT 1 FROM sync_watch WHERE owner=? AND sync_watch.episode=episodes.id)`, owner, id, ep.Value == 2, ep.Changed.UnixMilli(), ep.Local, owner); err != nil {
+ SELECT ?,?,id,?,? FROM episodes WHERE id=? AND ? IN (
+ SELECT subject_id FROM series_metadata WHERE series_id=episodes.series_id
+ UNION SELECT subject_id FROM season_subjects WHERE series_id=episodes.series_id)
+ AND NOT EXISTS(SELECT 1 FROM sync_watch WHERE owner=? AND sync_watch.episode=episodes.id)`, owner, id, ep.Value == 2, ep.Changed.UnixMilli(), ep.Local, id, owner); err != nil {
 					return err
 				}
 			}

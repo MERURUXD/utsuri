@@ -122,6 +122,18 @@ func (s *Store) SeriesOfSubjects(ctx context.Context, ids []int) (map[int]domain
 	return result, fail(rows.Err())
 }
 
+// Old projected watches belong to the previous numbering. The next
+// successful check rebuilds them from exact episode IDs.
+func clearChangedLinks(ctx context.Context, tx *sql.Tx, old, m domain.Metadata) error {
+	if old.Subject.ID == m.Subject.ID && old.Season == m.Season && slices.EqualFunc(old.More, m.More, func(a, b domain.SeasonSubject) bool {
+		return a.Subject.ID == b.Subject.ID && a.Season == b.Season
+	}) {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM sync_projection WHERE episode_id IN (SELECT id FROM episodes WHERE series_id=?)", m.SeriesID)
+	return err
+}
+
 // SaveMetadata replaces all that is known, m.More included. With expected it
 // saves only if the links are still those the caller started with.
 func (s *Store) SaveMetadata(ctx context.Context, m domain.Metadata, cover string, expected *domain.Metadata) (bool, error) {
@@ -141,7 +153,7 @@ func (s *Store) SaveMetadata(ctx context.Context, m domain.Metadata, cover strin
 			return err
 		}
 		saved = true
-		return nil
+		return clearChangedLinks(ctx, tx, old, m)
 	})
 	return saved && err == nil, err
 }
@@ -164,7 +176,7 @@ func (s *Store) SaveSeasons(ctx context.Context, m, expected domain.Metadata) (b
 			return err
 		}
 		saved = true
-		return nil
+		return clearChangedLinks(ctx, tx, old, m)
 	})
 	return saved && err == nil, err
 }

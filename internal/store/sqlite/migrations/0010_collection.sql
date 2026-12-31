@@ -12,7 +12,7 @@ CREATE TABLE sync_status (owner INTEGER PRIMARY KEY, state TEXT NOT NULL);
 INSERT INTO sync_subjects(owner,subject,pending,record) SELECT 0,subject_id,pending,
   json_object('Subject',json_object('ID',subject_id),'Score',
     json_object('Value',score,'Dirty',json(CASE WHEN pending THEN 'true' ELSE 'false' END),
-    'Changed',strftime('%Y-%m-%dT%H:%M:%fZ',updated_at/1000000000.0,'unixepoch')))
+    'Changed',strftime('%Y-%m-%dT%H:%M:%S',updated_at/1000000000,'unixepoch') || printf('.%09dZ',updated_at%1000000000)))
   FROM ratings;
 DROP TABLE ratings;
 

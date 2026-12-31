@@ -31,6 +31,8 @@ type SyncValue struct {
 type SyncedEpisode struct {
 	SyncValue
 	Local EpisodeID
+	// Project a remote clear only after an actual watch or a local edit.
+	Project bool
 }
 
 // SyncRecord is the merge unit. Keeping the outbox, last confirmed values and
