@@ -76,7 +76,7 @@ func TestDetailEpisodeControls(t *testing.T) {
 			}, 1280, 460)
 			defer w.Close()
 			w.Advance(time.Second)
-			for _, name := range []string{"第 2 集", "第 4 集", "第 5 集"} {
+			for _, name := range []string{"第 4 集", "第 5 集"} {
 				if name == "第 5 集" && layout == "still" {
 					name += " 尚未播出"
 				}
@@ -90,7 +90,7 @@ func TestDetailEpisodeControls(t *testing.T) {
 			if err := w.RightClick("第 2 集"); err != nil || !slices.Contains(w.Menu(), "标记为看过") || !slices.Contains(w.Menu(), "更正识别…") {
 				t.Fatalf("offline episode lost its context menu: %v %q", err, w.Menu())
 			}
-			w.Key(0, ui.KeyEscape)
+			w.CloseMenu()
 			if a, ok := w.AccessNamed("2 个版本"); !ok || !a.Focusable || a.Disabled || a.Description != "第 1 集" {
 				t.Errorf("version trigger must be accessible for its episode: found=%v focusable=%v description=%q", ok, a.Focusable, a.Description)
 			}
@@ -117,8 +117,23 @@ func TestDetailEpisodeControls(t *testing.T) {
 				t.Error("Escape did not restore version focus")
 			}
 			w.Key(0, ui.KeyTab)
+			if a, ok := w.AccessNamed("第 2 集"); !ok || !a.Focused || !a.Disabled || a.Description != "文件缺失" {
+				t.Fatalf("Tab must reach the offline episode with playback disabled: %+v", a)
+			}
+			w.Key(0, ui.KeyEnter)
+			w.Key(ui.Shift, ui.KeyF10)
+			for _, label := range []string{"标记为看过", "更正识别…"} {
+				if i := slices.Index(w.Menu(), label); i < 0 || !w.SystemMenu().Items[i].Enabled {
+					t.Fatalf("Shift+F10 did not offer %q: %q", label, w.Menu())
+				}
+			}
+			if err := w.ChooseMenuItem("从头播放"); err == nil || d.player.Peek() != nil {
+				t.Fatal("offline episode allowed keyboard playback")
+			}
+			w.CloseMenu()
+			w.Key(0, ui.KeyTab)
 			if !w.Focused("第 3 集 " + title) {
-				t.Error("Tab stopped on an unavailable episode")
+				t.Error("Tab stopped on a read-only episode")
 			}
 			w.Advance(time.Second)
 			if tip, ok := w.AccessByRole(ui.RoleTooltip, ""); !ok || !strings.Contains(tip.Name, title) {

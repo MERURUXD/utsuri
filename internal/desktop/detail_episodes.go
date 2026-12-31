@@ -561,11 +561,15 @@ func moreEpisodes(n int, expanded *ui.Signal[bool]) {
 
 // Playback and the versions popover are siblings. MyGo presents a button's
 // descendants as its label, so a nested version picker would be unreachable.
-// An unavailable episode has no input handler or tab stop. Keep the context
-// menu on the enclosing card so local files can still be managed offline.
+// A single offline file needs its own tab stop for the card's context menu.
+// With several files the version picker already provides one.
 func (d *desk) episodeAction(ep app.SeasonEpisode, a *domain.AssetView, key any, label, sub string) ui.Element {
 	if a == nil {
-		return ui.Box().Role(ui.RoleButton).AccessDisabled(true).Label(label).Description(cmp.Or(sub, "无文件")).Style(cover)
+		action := ui.Box().Role(ui.RoleButton).AccessDisabled(true).Label(label).Description(cmp.Or(sub, "无文件")).Style(cover)
+		if ep.Local != nil && len(ep.Local.Assets) == 1 {
+			action.Focusable()
+		}
+		return action
 	}
 	return ui.ButtonBase().Label(label).Description(sub).Style(cover).OnClick(func() {
 		d.play(app.PlayRequest{EpisodeID: ep.Local.Episode.ID}, key)
