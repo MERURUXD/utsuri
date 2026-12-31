@@ -99,13 +99,23 @@ type waiting struct {
 	app.Coming
 }
 
+// Keep the local shelves in place while an old calendar could still be
+// replaced by one with no matches. A manual refresh keeps the week on show.
+func (d *desk) homeWeek() *week {
+	w := d.week.Get()
+	if w == nil || w.provisional || !d.prefs.Get().Schedule {
+		return nil
+	}
+	return w
+}
+
 // followAhead reads the coming days again as the library or the week changes.
 func (d *desk) followAhead() {
 	type source struct {
 		week  *week
 		shelf *shelf
 	}
-	ui.Watch(func() source { return source{d.week.Get(), d.shelf.Get()} }, func(v, _ source) {
+	ui.Watch(func() source { return source{d.homeWeek(), d.shelf.Get()} }, func(v, _ source) {
 		if v.week == nil || v.shelf == nil || v.week.FetchedAt.IsZero() {
 			if v.week == nil {
 				d.front.ahead.Set(nil)

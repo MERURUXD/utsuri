@@ -143,7 +143,9 @@ type desk struct {
 	filter domain.SeriesFilter // of the library, when it showed last
 	shelf  *ui.Signal[*shelf]
 	scan   *ui.Signal[*scanning]
-	week   *ui.Signal[*week]
+
+	week     *ui.Signal[*week]
+	stopWeek context.CancelFunc
 	// day is the one the calendar shows, from Monday. unfolded says that it has
 	// come in once with all its motion.
 	day      *ui.Signal[int]
@@ -605,45 +607,73 @@ func (d *desk) scanRoot(ctx context.Context, root domain.LibraryRoot) (library.R
 // week is the online schedule next to what the library has of it.
 type week struct {
 	schedule.Week
-	owned  map[int]domain.SeriesID
-	airing map[int]app.SeasonEpisode // this week's, of what is owned
-	failed error
-	busy   bool
+	owned       map[int]domain.SeriesID
+	airing      map[int]app.SeasonEpisode // this week's, of what is owned
+	failed      error
+	busy        bool
+	provisional bool // disk cache during the first refresh, before it can place a shelf on Home
 }
 
 func (d *desk) loadWeek(force bool) {
 	if !d.prefs.Peek().Schedule {
+		if d.stopWeek != nil {
+			d.stopWeek()
+			d.stopWeek = nil
+		}
 		d.week.Set(nil)
 		return
 	}
-	if old := d.week.Peek(); old != nil && old.busy {
-		return
-	} else if old != nil {
-		v := *old
-		v.busy = true
-		d.week.Set(&v)
-	} else {
-		d.week.Set(&week{busy: true})
+	var current week
+	if old := d.week.Peek(); old != nil {
+		if old.busy {
+			return
+		}
+		current = *old
 	}
-	d.run(func(ctx context.Context) func() {
-		w, ok := d.Schedule.Cached()
-		v := &week{Week: w}
+	current.busy = true
+	d.week.Set(&current)
+	ctx, cancel := context.WithCancel(d.ctx)
+	d.stopWeek = cancel
+	d.run(func(context.Context) func() {
+		w := current.Week
+		if w.FetchedAt.IsZero() {
+			w, _ = d.Schedule.Cached()
+		}
+		var failure error
 		fetched := false
-		if force || !ok || !w.Complete() || time.Since(w.FetchedAt) > 12*time.Hour {
-			if fresh, err := d.Schedule.Fetch(ctx); err == nil {
-				v.Week, fetched = fresh, true
+		if force || !w.Complete() || time.Since(w.FetchedAt) > 12*time.Hour {
+			// Keep the last usable calendar on screen while the network catches up.
+			if current.FetchedAt.IsZero() && !w.FetchedAt.IsZero() {
+				cached := d.libraryWeek(ctx, w)
+				cached.busy, cached.provisional = true, true
+				files := d.cachedCovers(w)
+				d.c.Post(func() {
+					if ctx.Err() == nil {
+						d.takeCovers(files, false)
+						d.week.Set(cached)
+					}
+				})
+			}
+			fresh, err := d.Schedule.Fetch(ctx)
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err == nil {
+				w, fetched = fresh, true
 			} else {
 				d.Logger.Warn("schedule", "error", err)
-				v.failed = err
+				failure = err
 			}
 		}
-		v.owned = d.owned(ctx, v.Week)
-		v.airing = d.airings(ctx, v.Week, v.owned)
-		files := d.cachedCovers(v.Week)
+		v := d.libraryWeek(ctx, w)
+		v.failed = failure
+		files := d.cachedCovers(w)
 		return func() {
-			if !d.prefs.Peek().Schedule {
+			if ctx.Err() != nil {
 				return
 			}
+			cancel()
+			d.stopWeek = nil
 			d.takeCovers(files, fetched)
 			d.week.Set(v)
 			if force && v.failed != nil && !v.FetchedAt.IsZero() { // else the page itself says so
@@ -651,6 +681,11 @@ func (d *desk) loadWeek(force bool) {
 			}
 		}
 	})
+}
+
+func (d *desk) libraryWeek(ctx context.Context, w schedule.Week) *week {
+	owned := d.owned(ctx, w)
+	return &week{Week: w, owned: owned, airing: d.airings(ctx, w, owned)}
 }
 
 func (d *desk) owned(ctx context.Context, w schedule.Week) map[int]domain.SeriesID {

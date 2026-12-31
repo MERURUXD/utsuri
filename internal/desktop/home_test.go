@@ -373,6 +373,46 @@ func TestHomeOfOneSeriesHasNoRow(t *testing.T) {
 	r.see("播放第 1 集")
 }
 
+func TestHomeWaitsForAnActualWeeklyShelf(t *testing.T) {
+	r := newRig(t, "海雾与口琴")
+	r.see("最近添加")
+	r.rest()
+	top := r.at("最近添加").Y
+	r.desk.set(func(v *settings.Settings) { v.Schedule = true })
+	r.desk.week.Set(&week{busy: true})
+	for _, delay := range []time.Duration{100 * time.Millisecond, time.Second} {
+		r.Advance(delay)
+		if r.HasText("本周更新") || r.at("最近添加").Y != top {
+			t.Fatal("an unconfirmed weekly shelf displaced local titles")
+		}
+	}
+	r.desk.week.Set(&week{Week: schedule.Week{FetchedAt: time.Now()}})
+	r.rest()
+	if r.at("最近添加").Y != top {
+		t.Fatal("a quiet week moved the local shelf")
+	}
+	openWeek(t, r, schedule.Week{}, map[string]int{"海雾与口琴": 0})
+	full := *r.desk.week.Peek()
+	cached := full
+	cached.busy, cached.provisional = true, true
+	r.desk.week.Set(&cached)
+	r.press("首页")
+	r.see("最近添加")
+	r.rest()
+	if r.HasText("本周更新") || r.at("最近添加").Y != top {
+		t.Fatal("the last season displaced local titles")
+	}
+	r.desk.week.Set(&full)
+	r.see("本周更新")
+	refresh := full
+	refresh.busy = true
+	r.desk.week.Set(&refresh)
+	r.rest()
+	if !r.HasText("本周更新") {
+		t.Fatal("a refresh hid an existing shelf")
+	}
+}
+
 func TestHomeWaitsForBroadcast(t *testing.T) {
 	r := newRig(t, "海雾与口琴", "铁皮花园")
 	r.see("新添加")

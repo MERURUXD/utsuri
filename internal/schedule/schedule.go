@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"utsuri/internal/domain"
@@ -63,6 +64,7 @@ type Client struct {
 	http    *http.Client
 	baseURL string
 	now     func() time.Time
+	cacheMu sync.Mutex
 }
 
 // New returns a Client that caches in dir. A nil http.Client uses a 15 s timeout.
@@ -154,7 +156,10 @@ func (c *Client) Fetch(ctx context.Context) (Week, error) {
 	}
 
 	if c.dir != "" {
-		if err := c.writeCache(week); err != nil {
+		if err := c.writeCache(ctx, week); err != nil {
+			if ctx.Err() != nil {
+				return Week{}, classifyError(ctx, op, "write cache", err)
+			}
 			return Week{}, domain.E(domain.CodeInternal, op, fmt.Errorf("write cache: %w", err))
 		}
 	}
@@ -165,7 +170,7 @@ func (c *Client) cachePath() string {
 	return filepath.Join(c.dir, cacheFileName)
 }
 
-func (c *Client) writeCache(week Week) error {
+func (c *Client) writeCache(ctx context.Context, week Week) error {
 	if err := os.MkdirAll(c.dir, 0o700); err != nil {
 		return fmt.Errorf("create cache dir: %w", err)
 	}
@@ -200,6 +205,12 @@ func (c *Client) writeCache(week Week) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp cache: %w", err)
+	}
+	// A new request can finish while the canceled one is flushing its file.
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := os.Rename(tmpName, c.cachePath()); err != nil {
 		return fmt.Errorf("rename temp cache: %w", err)

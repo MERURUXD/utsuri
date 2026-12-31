@@ -23,8 +23,8 @@ func (d *desk) homeShelves(leads *ui.Memo[[]lead], row func() bool) {
 		return leadStarted
 	}
 	popular := ui.NewMemoFunc(func() []show {
-		w := d.week.Get()
-		if w == nil || !d.prefs.Get().Schedule {
+		w := d.homeWeek()
+		if w == nil {
 			return nil
 		}
 		mine := map[int]bool{}
@@ -45,17 +45,11 @@ func (d *desk) homeShelves(leads *ui.Memo[[]lead], row func() bool) {
 
 	// The row already says when each of them comes.
 	ui.Show(func() bool {
-		return kind() != leadWaiting && d.prefs.Get().Schedule && (d.weekComing() || !table.Get().quiet())
+		return kind() != leadWaiting && d.homeWeek() != nil && !table.Get().quiet()
 	}, func() {
 		ui.Column().Style(settle).Children(func() {
 			shelfHead("本周更新", "放送日历", func() { d.open(route{page: pageSchedule}) })
-			ui.DynamicOn(d.weekComing, func(coming bool) {
-				if coming {
-					d.waiting(d.weekShape)
-				} else {
-					d.comingWeek(table.Get)
-				}
-			})
+			d.comingWeek(table.Get)
 		})
 	})
 	// Of a library that nobody has begun, the row shows what came last.
@@ -136,9 +130,11 @@ func (d *desk) followShelfCovers(table func() timetable, popular func() []show) 
 	}
 	ui.WatchFunc(func() need {
 		var n need
-		if w := d.week.Get(); w != nil {
-			n.week = w.FetchedAt
+		w := d.homeWeek()
+		if w == nil {
+			return n
 		}
+		n.week = w.FetchedAt
 		mine := table().mine
 		for _, list := range append(mine[:], popular()) {
 			for _, v := range list {
@@ -155,12 +151,6 @@ func (d *desk) followShelfCovers(table func() timetable, popular func() []show) 
 			return d.calendarCover(address).Peek() != calendarCover{}
 		}))
 	}, func(a, b need) bool { return a.week.Equal(b.week) && slices.Equal(a.addresses, b.addresses) })
-}
-
-// weekComing reports whether the first download of the calendar is on its way.
-func (d *desk) weekComing() bool {
-	w := d.week.Get()
-	return w != nil && w.busy && w.FetchedAt.IsZero()
 }
 
 type weekSizes struct{ w, h, gap float32 }
@@ -288,20 +278,4 @@ func (d *desk) weekWord(w weekly, today bool) (word string, urgent bool) {
 		return "第 " + number(w.number) + " 集", false
 	}
 	return "", false
-}
-
-// weekShape is the week before anything of it is known.
-func (d *desk) weekShape() {
-	now := time.Now()
-	dates := make([]time.Time, 5)
-	for i := range dates {
-		dates[i] = now.AddDate(0, 0, i)
-	}
-	ui.Box().AccessHidden(true).Style(fade).Children(func() {
-		d.weekDays(dates, func(i int) int { return []int{3, 1, 2, 2, 1}[i] }, func(i int, z weekSizes) {
-			for range []int{3, 1, 2, 2, 1}[i] {
-				ui.Box().Style(s.Width(z.w), s.Height(z.h), s.Radius(10), s.NoShrink(true), s.Background(raised), s.MarginBottom(43))
-			}
-		})
-	})
 }

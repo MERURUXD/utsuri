@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -228,6 +230,88 @@ func TestCalendarCovers(t *testing.T) {
 	}
 	if missed := r.Untracked(); len(missed) > 0 {
 		t.Errorf("untracked reads: %q", missed)
+	}
+}
+
+func TestCalendarShowsCacheWhileRefreshing(t *testing.T) {
+	var started atomic.Bool
+	answer := make(chan struct{})
+	r := newFollowRig(t, followRigOpts{
+		names: []string{"纸船"},
+		bangumiFn: func(req *http.Request) (int, string) {
+			if req.URL.Path != "/calendar" {
+				return 404, ""
+			}
+			started.Store(true)
+			select {
+			case <-answer:
+				return 200, `[{"weekday":{"id":1},"items":[{"id":8,"name":"新来的番"}]}]`
+			case <-req.Context().Done():
+				return 503, ""
+			}
+		},
+	}).rig
+	w := schedule.Week{FetchedAt: time.Now().Add(-24 * time.Hour)}
+	w.Days[time.Monday] = []schedule.Entry{{ID: 7, Title: "上次的番", Weekday: time.Monday}}
+	data, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "schedule.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.desk.set(func(p *settings.Settings) { p.Schedule = true })
+	r.desk.loadWeek(false)
+	r.until("refresh started", started.Load)
+	r.press("放送日历")
+	r.desk.day.Set(0)
+	r.rest()
+	if !r.HasText("上次的番") || !r.desk.week.Peek().busy {
+		t.Fatal("refresh left the calendar empty despite a cached schedule")
+	}
+	close(answer)
+	r.see("新来的番")
+	r.rest()
+	if r.desk.week.Peek().busy || r.HasText("上次的番") || r.desk.day.Peek() != 0 {
+		t.Fatal("refresh did not replace the data in place")
+	}
+}
+
+func TestCalendarIgnoresCanceledRefreshAfterReopening(t *testing.T) {
+	var count atomic.Int32
+	reply := make(chan struct{})
+	release := sync.OnceFunc(func() { close(reply) })
+	defer release()
+	r := newFollowRig(t, followRigOpts{bangumiFn: func(req *http.Request) (int, string) {
+		if req.URL.Path != "/calendar" {
+			return 404, ""
+		}
+		if count.Add(1) == 1 {
+			<-reply // The server already sent the old answer when we turned it off.
+			return 200, `[{"weekday":{"id":1},"items":[{"id":7,"name":"旧一季"}]}]`
+		}
+		return 200, `[{"weekday":{"id":1},"items":[{"id":8,"name":"新一季"}]}]`
+	}}).rig
+	enable := func(on bool) {
+		r.desk.set(func(p *settings.Settings) { p.Schedule = on })
+		r.desk.loadWeek(false)
+	}
+	enable(true)
+	r.until("first refresh", func() bool { return count.Load() == 1 })
+	enable(false)
+	enable(true)
+	r.until("second refresh", func() bool { return count.Load() == 2 && !r.desk.week.Peek().busy })
+	release()
+	r.desk.requests.Wait()
+	r.rest()
+	latest := func(w schedule.Week) bool {
+		return len(w.Days[time.Monday]) == 1 && w.Days[time.Monday][0].ID == 8
+	}
+	if !latest(r.desk.week.Peek().Week) {
+		t.Error("a canceled refresh replaced the new season")
+	}
+	if cached, ok := r.desk.Schedule.Cached(); !ok || !latest(cached) {
+		t.Error("a canceled refresh replaced the new season on disk")
 	}
 }
 
