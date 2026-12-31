@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -508,6 +509,11 @@ func TestFollowOptionsFailureRetryEmptyAndNoNext(t *testing.T) {
 	if !fr.Checked("补齐已播出的") {
 		t.Fatalf("disabled 从下一集开始 should not be selectable")
 	}
+	if err := fr.Focus("补齐已播出的"); err != nil {
+		t.Fatal(err)
+	}
+	fr.Key(0, ui.KeyUp)
+	checkFocusedRadio(t, fr.rig, "补齐已播出的")
 	fr.press("取消")
 	fr.rest()
 
@@ -857,6 +863,63 @@ func TestFollowNotificationOnImport(t *testing.T) {
 	got := fr.recordedNotices()
 	if len(got) != 1 || got[0].title != "《春风》第 2 集已入库" {
 		t.Fatalf("expected single follow import notification, got %+v", got)
+	}
+}
+
+func TestFollowRadioNavigation(t *testing.T) {
+	var groups []domain.FollowGroup
+	var offers []domain.TorrentRelease
+	for i := range 14 {
+		groups = append(groups, domain.FollowGroup{Name: fmt.Sprintf("夏日字幕组 %02d", i)})
+		offers = append(offers, domain.TorrentRelease{Hash: fmt.Sprint(i), Title: fmt.Sprintf("候选 %02d", i)})
+	}
+	fr := newFollowRig(t, followRigOpts{hooks: followHooks{
+		options: func(context.Context, domain.Subject) (domain.FollowOptions, error) {
+			return domain.FollowOptions{Next: 2, Aired: 1, Groups: groups}, nil
+		},
+	}})
+	r := fr.rig
+	r.Resize(900, 600)
+	sub := domain.Subject{ID: 21, Title: "月光"}
+	r.desk.showFollow(sub)
+	drainDownloads(r)
+	if err := r.Focus(groups[0].Name); err != nil {
+		t.Fatal(err)
+	}
+	r.Key(0, ui.KeyUp)
+	checkFocusedRadio(t, r, groups[len(groups)-1].Name)
+	r.Key(0, ui.KeyDown)
+	checkFocusedRadio(t, r, groups[0].Name)
+	if err := r.Focus("从下一集开始"); err != nil {
+		t.Fatal(err)
+	}
+	r.Key(0, ui.KeyDown)
+	checkFocusedRadio(t, r, "补齐已播出的")
+	r.Key(0, ui.KeyEscape)
+	r.rest()
+	if r.shows("取消") || len(fr.store.snapshot()) != 0 {
+		t.Fatal("keyboard selection saved a follow or blocked cancellation")
+	}
+
+	r.desk.showFollowOffer(domain.Follow{Subject: sub}, followOffer{episode: 2, candidates: offers})
+	r.rest()
+	if err := r.Focus(offers[0].Title); err != nil {
+		t.Fatal(err)
+	}
+	r.Key(0, ui.KeyEnd)
+	checkFocusedRadio(t, r, offers[len(offers)-1].Title)
+	r.Key(0, ui.KeyTab)
+	if !r.Focused("跳过这一集") {
+		t.Fatal("Tab did not leave the candidate list")
+	}
+	r.Key(ui.Shift, ui.KeyTab)
+	checkFocusedRadio(t, r, offers[len(offers)-1].Title)
+	r.Key(0, ui.KeyLeft)
+	checkFocusedRadio(t, r, offers[len(offers)-2].Title)
+	r.Key(0, ui.KeyEscape)
+	r.rest()
+	if r.shows("取消") {
+		t.Fatal("Escape did not close the offer")
 	}
 }
 

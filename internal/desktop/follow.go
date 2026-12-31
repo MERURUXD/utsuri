@@ -449,16 +449,17 @@ func (d *desk) showFollow(sub domain.Subject) {
 				}
 				ui.Column().Style(s.Gap(8), s.MinHeight(0), s.Shrink(1)).Children(func() {
 					ui.Text("字幕组").Style(small, s.FontWeight(s.Medium), s.NoShrink(true))
-					ui.Column().Role(ui.RoleRadioGroup).Label("字幕组").Style(s.Gap(4), s.MaxHeight(5*36+4*4), s.MinHeight(0), s.Shrink(1), s.Overflow(s.Scroll)).Children(func() {
+					releaseRadioGroup("字幕组", func() {
 						for _, g := range st.opts.Groups {
 							meta := followGroupMeta(g)
 							var more func()
 							if meta != "" {
 								more = func() { ui.Text(meta).Style(small, s.NoShrink(true), s.FontFeatures("tnum")) }
 							}
-							option(g.Name, func() bool { return group.Get() == g.Name }, func() { selectGroup(g) }, more).Label(followGroupLabel(g)).Disabled(m.busy.Get)
+							option(g.Name, func() bool { return group.Get() == g.Name }, func() { selectGroup(g) }, more).
+								Label(followGroupLabel(g)).FocusRingOffset(releaseRingOffset).Disabled(m.busy.Get)
 						}
-					})
+					}).Style(s.Gap(4), s.MaxHeight(5*36+4*4), s.MinHeight(0), s.Shrink(1), s.Overflow(s.Scroll))
 				})
 				resOpts := func() []string {
 					return followResolutionOptions(findFollowGroup(st.opts.Groups, group.Peek()).Resolutions)
@@ -476,7 +477,7 @@ func (d *desk) showFollow(sub domain.Subject) {
 						ui.SelectNamed(lang, langOpts, followLangName).Label("字幕").Style(selectStyle).Disabled(m.busy.Get)
 					})
 				})
-				ui.Column().Role(ui.RoleRadioGroup).Label("开始集数").Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+				releaseRadioGroup("开始集数", func() {
 					var nextMore func()
 					if st.opts.Next > 0 {
 						nextMore = func() {
@@ -491,7 +492,7 @@ func (d *desk) showFollow(sub domain.Subject) {
 						startTouched = true
 						startAll.Set(true)
 					}, nil).Label("补齐已播出的").Disabled(m.busy.Get)
-				})
+				}).Style(s.Gap(4), s.NoShrink(true))
 				ui.Column().Style(s.NoShrink(true)).Children(func() {
 					row := s.Of(s.Height(40), s.Gap(12))
 					off := func() bool { return !auto.Get() }
@@ -754,7 +755,7 @@ func (d *desk) showFollowOffer(f domain.Follow, offer followOffer) {
 				ui.Text(suffix).Style(h3, s.NoShrink(true), s.TextColor(muted), s.FontFeatures("tnum"))
 			}
 		})
-		ui.Column().Role(ui.RoleRadioGroup).Label("候选资源").Style(s.Gap(4), s.MaxHeight(6*64+5*4), s.MinHeight(0), s.Shrink(1), s.Overflow(s.Scroll)).Children(func() {
+		releaseRadioGroup("候选资源", func() {
 			for _, r := range offer.candidates {
 				info := candidateInfo(r)
 				on := func() bool { return chosen.Get() == r.Hash }
@@ -762,14 +763,14 @@ func (d *desk) showFollowOffer(f domain.Follow, offer followOffer) {
 				if info != "" {
 					label += "，" + strings.ReplaceAll(info, "　", "，")
 				}
-				ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(label).Disabled(m.busy.Get).OnClick(func() { chosen.Set(r.Hash) }).Style(
+				ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(label).FocusRingOffset(releaseRingOffset).Disabled(m.busy.Get).OnClick(func() { chosen.Set(r.Hash) }).Style(
 					releaseChoice, s.MinHeight(64), s.TextColor(ink),
 				).Children(func() {
 					ring(on)
 					releaseDetails(r, nil)
 				})
 			}
-		})
+		}).Style(s.Gap(4), s.MaxHeight(6*64+5*4), s.MinHeight(0), s.Shrink(1), s.Overflow(s.Scroll))
 		ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
 			if offer.episode > 0 && !offer.corrected {
 				button("跳过这一集", dressing{dress: ghost}, skip).Disabled(m.busy.Get)

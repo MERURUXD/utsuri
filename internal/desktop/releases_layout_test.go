@@ -11,6 +11,56 @@ import (
 	"utsuri/internal/domain"
 )
 
+func checkFocusedRadio(t *testing.T, r *rig, name string) {
+	t.Helper()
+	r.rest()
+	a, ok := r.AccessByRole(ui.RoleRadio, name)
+	if !ok || !a.Focused || !a.Checked || a.Disabled || a.Offscreen ||
+		a.Bounds.W+0.5 < a.UnclippedBounds.W || a.Bounds.H+0.5 < a.UnclippedBounds.H {
+		t.Fatalf("expected %q focused, selected and fully visible: %+v", name, a)
+	}
+}
+
+func TestReleaseFilterKeyboardNavigation(t *testing.T) {
+	f := &fakeDownloads{}
+	for i := range 14 {
+		res := []string{"1080p", "720p"}[i%2]
+		f.releases = append(f.releases, domain.TorrentRelease{
+			Hash: fmt.Sprint(i), Group: fmt.Sprintf("青空字幕组 %02d", i), Title: fmt.Sprintf("候选 %02d [%s]", i, res),
+		})
+	}
+	r := downloadRig(t, f)
+	r.Resize(900, 600)
+	r.desk.showReleases(domain.Subject{ID: 42, Title: "春风"})
+	drainDownloads(r)
+	first, last := f.releases[0], f.releases[len(f.releases)-1]
+	r.press(first.Group)
+	if err := r.Focus(first.Group); err != nil {
+		t.Fatal(err)
+	}
+	r.Key(0, ui.KeyRight)
+	checkFocusedRadio(t, r, f.releases[1].Group)
+	r.Key(0, ui.KeyEnd)
+	checkFocusedRadio(t, r, last.Group)
+	if !r.HasText(last.Title) || r.HasText(first.Title) {
+		t.Fatal("moving the focus did not apply the group filter")
+	}
+	r.Key(0, ui.KeyTab)
+	r.Key(0, ui.KeyRight)
+	checkFocusedRadio(t, r, "1080p")
+	if !r.HasText("未找到资源") {
+		t.Fatal("resolution and group filters did not combine")
+	}
+	r.Key(ui.Shift, ui.KeyTab)
+	checkFocusedRadio(t, r, last.Group)
+	r.Key(0, ui.KeyHome)
+	r.Key(0, ui.KeyRight)
+	checkFocusedRadio(t, r, first.Group)
+	if !r.HasText(first.Title) || r.Checked(first.Title) {
+		t.Fatal("filter navigation changed the download selection")
+	}
+}
+
 func TestReleaseFiltersAtMinimumSize(t *testing.T) {
 	f := &fakeDownloads{items: []domain.Download{{Hash: "0", State: domain.DownloadPaused}}}
 	for i := range 12 {

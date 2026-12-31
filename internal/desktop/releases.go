@@ -227,9 +227,18 @@ func releaseEdge(more func() bool, edge s.Attr, angle float32) {
 	})
 }
 
+// Keep the focus ring inside choices that meet a scroll viewport's edge.
+const releaseRingOffset = -2
+
+// RadioGroup activates the next choice on arrow keys. FocusGroup makes
+// Tab return to the checked custom button, as it would to a RadioBase.
+func releaseRadioGroup(name string, choices func()) ui.Element {
+	return ui.RadioGroup(choices).Label(name).FocusGroup(ui.Horizontal | ui.Vertical)
+}
+
 func releaseFilter(name string, values []string) *ui.Signal[int] {
 	active := ui.NewSignal(0)
-	ui.Row().Role(ui.RoleRadioGroup).Label(name).Style(s.Gap(12), s.NoShrink(true)).Children(func() {
+	releaseRadioGroup(name, func() {
 		ui.Text(name).Style(small, s.NoShrink(true))
 		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(32)).Children(func() {
 			scroll := ui.NewScrollState()
@@ -237,7 +246,7 @@ func releaseFilter(name string, values []string) *ui.Signal[int] {
 				for i, value := range append([]string{"全部"}, values...) {
 					label := cmp.Or(value, "其他")
 					on := func() bool { return active.Get() == i }
-					item := ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(label)
+					item := ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(label).FocusRingOffset(releaseRingOffset)
 					item.OnClick(func() {
 						active.Set(i)
 						item.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
@@ -250,7 +259,7 @@ func releaseFilter(name string, values []string) *ui.Signal[int] {
 			releaseEdge(func() bool { return scroll.X() > 1 }, s.Of(s.Left(0), s.Top(0), s.Bottom(0), s.Width(20)), 270)
 			releaseEdge(func() bool { return scroll.X() < scroll.MaxX()-1 }, s.Of(s.Right(0), s.Top(0), s.Bottom(0), s.Width(20)), 90)
 		})
-	})
+	}).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12), s.NoShrink(true))
 	return active
 }
 
