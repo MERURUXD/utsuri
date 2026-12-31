@@ -18,7 +18,7 @@ func air(e domain.FollowEpisode) time.Time {
 
 // Next says when f is due, zero when never: it is paused or complete.
 func Next(f domain.Follow, now time.Time) time.Time {
-	if f.Paused || Complete(f, now) {
+	if f.Paused || f.SyncPaused || Complete(f, now) {
 		return time.Time{}
 	}
 	offset := time.Duration(uint(f.Subject.ID)*73%181) * time.Second
@@ -26,7 +26,7 @@ func Next(f domain.Follow, now time.Time) time.Time {
 	var nextNumber float64
 	var unknown bool
 	for _, e := range f.Episodes {
-		if !pending(e) {
+		if !pending(e) || Watched(f, e) {
 			continue
 		}
 		start := air(e)
@@ -66,11 +66,10 @@ func Next(f domain.Follow, now time.Time) time.Time {
 		due = at // nothing can be told apart without the episode list
 	}
 	due = due.Add(offset)
-	if f.TriedAt.After(f.CheckedAt) {
-		retry := f.TriedAt.Add(30*time.Minute + offset)
-		if retry.After(due) {
-			due = retry
-		}
+	// The lookup can succeed and the handoff still fail. In that case
+	// CheckedAt equals TriedAt and an old episode would wait an entire day.
+	if f.TriedAt.After(f.CheckedAt) || f.Code != "" && !f.TriedAt.IsZero() {
+		due = f.TriedAt.Add(30*time.Minute + offset)
 	}
 	if due.Before(now) {
 		return now
@@ -89,13 +88,15 @@ func Complete(f domain.Follow, now time.Time) bool {
 		return false
 	}
 	for _, e := range f.Episodes {
+		if !Aired(e, now) {
+			return false
+		}
 		switch e.State {
 		case domain.FollowOwned, domain.FollowTaken, domain.FollowEarly, domain.FollowSkipped:
-			if !Aired(e, now) {
+		default:
+			if !Watched(f, e) {
 				return false
 			}
-		default:
-			return false
 		}
 	}
 	return true

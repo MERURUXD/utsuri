@@ -235,3 +235,27 @@ func TestUpcoming(t *testing.T) {
 		}
 	}
 }
+
+func TestFollowRefreshAmbiguousID(t *testing.T) {
+	f := followOne()
+	m := domain.Metadata{Episodes: []domain.SubjectEpisode{
+		{ID: 10, Kind: domain.EpisodeRegular, Number: 5},
+		{ID: 11, Kind: domain.EpisodeRegular, Number: 5},
+		{ID: 12, Kind: domain.EpisodeRegular, Number: 6},
+	}}
+	Refresh(&f, m, midnight())
+	if f.Episodes[0].ID != 0 || f.Episodes[1].ID != 12 {
+		t.Fatal(f)
+	}
+}
+
+func TestFollowHandoffRetry(t *testing.T) {
+	f := followOne()
+	now := midnight()
+	f.Episodes[0].AirDate = "2025-04-01"
+	f.CheckedAt, f.TriedAt, f.RefreshedAt = now, now, now
+	f.Code = domain.CodeUnavailable
+	if d := Next(f, now).Sub(now); d != 30*time.Minute {
+		t.Fatal("failed handoff delayed", d)
+	}
+}
