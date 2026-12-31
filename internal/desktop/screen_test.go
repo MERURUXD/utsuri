@@ -16,7 +16,7 @@ import (
 
 func TestPlayerControlLayout(t *testing.T) {
 	r, p := danmakuPlayer(t, "")
-	r.SetTitleBar(ui.TitleBar{ControlsLeft: 78})
+	r.SetTitleBar(ui.TitleBar{Height: 52, Left: 74, ControlsLeft: 14, Bottom: 33})
 	snap := p.snap.Peek()
 	snap.State = playback.StatePaused
 	snap.Duration = 12*time.Hour + 18*time.Minute
@@ -183,7 +183,7 @@ func TestPlayerHiddenControlsGivePressToPicture(t *testing.T) {
 			r, p := danmakuPlayer(t, "")
 			m := <-r.mocks
 			r.Resize(900, 600)
-			r.SetTitleBar(ui.TitleBar{ControlsLeft: 78})
+			r.SetTitleBar(ui.TitleBar{Height: 52, Left: 74, ControlsLeft: 14, Bottom: 33})
 			r.Advance(time.Second)
 			at := r.middle(label)
 			if label == "播放位置" {
@@ -210,7 +210,7 @@ func TestPlayerHiddenControlsGivePressToPicture(t *testing.T) {
 
 func TestPlayerHiddenControlsReleaseKeys(t *testing.T) {
 	r, p := danmakuPlayer(t, "")
-	r.SetTitleBar(ui.TitleBar{ControlsLeft: 78})
+	r.SetTitleBar(ui.TitleBar{Height: 52, Left: 74, ControlsLeft: 14, Bottom: 33})
 	r.Advance(12 * time.Second)
 	r.Key(0, ui.KeyTab)
 	if !r.Focused("返回") || !p.bar.Peek() {
@@ -233,7 +233,7 @@ func TestPlayerHiddenControlsReleaseKeys(t *testing.T) {
 
 func TestPlayerHiddenTooltipReleasesEscape(t *testing.T) {
 	r, p := danmakuPlayer(t, "")
-	r.SetTitleBar(ui.TitleBar{ControlsLeft: 78})
+	r.SetTitleBar(ui.TitleBar{Height: 52, Left: 74, ControlsLeft: 14, Bottom: 33})
 	r.MoveTo(r.middle("全屏"))
 	r.Advance(time.Second)
 	if _, ok := r.AccessByRole(ui.RoleTooltip, ""); !ok {
@@ -600,5 +600,25 @@ func TestPlayerReducedMotionHasNoEntranceDelay(t *testing.T) {
 	r.Frame()
 	if r.desk.player.Peek() != nil || r.desk.under.Peek() {
 		t.Fatal("Back did not immediately restore the page")
+	}
+}
+
+func TestPlayerBackButtonClearsWindowButtons(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.Resize(900, 600)
+	snap := p.snap.Peek()
+	snap.State = playback.StatePaused
+	p.snap.Set(snap)
+	for _, bar := range []ui.TitleBar{
+		{Height: 52, Left: 74, ControlsLeft: 14, Bottom: 33},
+		{},
+		{Height: 52, Left: 68, ControlsLeft: 14, Bottom: 33},
+	} {
+		r.SetTitleBar(bar)
+		r.Advance(enterTime)
+		back := r.at("返回")
+		if bar.Left > 0 && back.X < bar.Left+12 || bar.Left == 0 && back.X > 40 {
+			t.Fatalf("back button %+v misplaced for title bar %+v", back, bar)
+		}
 	}
 }

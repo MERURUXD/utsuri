@@ -246,7 +246,7 @@ func (p *player) chrome() {
 	ui.Row().DragWindow().IgnoreInput(func() bool { return !p.controls() }).Style(
 		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(80), s.PaddingRight(inset), vanish(p.controls, -10)).Children(func() {
 		ui.Row().Style(s.Gap(16), s.MinWidth(0), s.MaxWidth(s.Percent(68)), s.Height(s.Fill),
-			s.PaddingLeft(func() float32 { return max(inset(), frame.Get().ControlsLeft+16) })).Children(func() {
+			s.PaddingLeft(func() float32 { return max(inset(), frame.Get().Left+16) })).Children(func() {
 			// Shade only the title end. Comments crossing the open part of
 			// the picture keep their color while the controls are visible.
 			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Percent(192)), s.MinWidth(460), s.Height(160), playerShade(180)).

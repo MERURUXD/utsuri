@@ -215,14 +215,14 @@ func TestPlayerFullscreenAndEscape(t *testing.T) {
 	// ControlsLeft > 0 represents a windowed macOS title bar (not fullscreen).
 	fullscreen := false
 	toggles := 0
-	r.SetTitleBar(ui.TitleBar{ControlsLeft: 78})
+	r.SetTitleBar(ui.TitleBar{Height: 52, Left: 74, ControlsLeft: 14, Bottom: 33})
 	r.desk.ToggleFullScreen = func() {
 		toggles++
 		fullscreen = !fullscreen
 		if fullscreen {
-			r.SetTitleBar(ui.TitleBar{ControlsLeft: 0})
+			r.SetTitleBar(ui.TitleBar{})
 		} else {
-			r.SetTitleBar(ui.TitleBar{ControlsLeft: 78})
+			r.SetTitleBar(ui.TitleBar{Height: 52, Left: 74, ControlsLeft: 14, Bottom: 33})
 		}
 	}
 
