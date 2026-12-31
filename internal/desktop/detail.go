@@ -398,6 +398,7 @@ func (d *desk) seriesPage(r route) {
 		leave, fetcher.ctx = cancel, ctx
 		fetcher.again()
 		meta := view.Peek().meta
+		missingBackdrop := art.Peek().Backdrop == ""
 		d.run(func(context.Context) func() {
 			fetch := func() (bool, error) { return d.calls.fetchArtwork(ctx, r.series) }
 			read := func() (domain.Artwork, error) { return d.calls.artwork(ctx, r.series) }
@@ -405,15 +406,20 @@ func (d *desk) seriesPage(r route) {
 				fetch = func() (bool, error) { return d.calls.fetchSubjectArt(ctx, meta) }
 				read = func() (domain.Artwork, error) { return d.calls.subjectArtwork(ctx, meta) }
 			}
-			changed, err := fetch()
-			var fresh domain.Artwork
-			if err == nil && changed {
-				fresh, err = read()
+			changed, fetchErr := fetch()
+			if fetchErr != nil && ctx.Err() == nil {
+				d.Logger.Warn("fetch artwork", "series", r.series, "code", domain.CodeOf(fetchErr))
 			}
-			if err != nil && ctx.Err() == nil {
-				d.Logger.Warn("fetch artwork", "series", r.series, "code", domain.CodeOf(err))
+			// An earlier request may have saved the backdrop before the episode
+			// list canceled its callback. A failed logo can leave it on disk too.
+			if ctx.Err() != nil || !changed && !missingBackdrop {
+				return nil
 			}
-			if err != nil || !changed {
+			fresh, err := read()
+			if err != nil {
+				if ctx.Err() == nil {
+					d.Logger.Warn("read artwork", "series", r.series, "code", domain.CodeOf(err))
+				}
 				return nil
 			}
 			return func() {
@@ -421,6 +427,13 @@ func (d *desk) seriesPage(r route) {
 					return
 				}
 				prev := art.Peek()
+				if !changed || fetchErr != nil {
+					if fresh.Backdrop == "" || !changed && prev.Backdrop != "" {
+						return
+					}
+					// Keep stills that arrived while recovering the backdrop.
+					fresh.Stills, fresh.Listed = prev.Stills, prev.Listed
+				}
 				if prev.Backdrop == "" && fresh.Backdrop != "" {
 					lateBackdrop.Set(true)
 				}
