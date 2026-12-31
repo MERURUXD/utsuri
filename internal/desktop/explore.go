@@ -268,7 +268,7 @@ func (p *explorePage) load(c *ui.Context, a ask, force bool) {
 	}
 	put := func(list domain.SubjectList) {
 		v := next
-		if now := p.on.Peek(); now != nil && now.phase == phaseShape && now.ask == a {
+		if now := p.on.Peek(); now != nil && now.phase == phaseShape {
 			v.turn, v.way, v.cascade = now.turn+1, 0, true
 		}
 		v.list = list
@@ -279,15 +279,18 @@ func (p *explorePage) load(c *ui.Context, a ask, force bool) {
 	late := func() {}
 	if known {
 		put(list)
-	} else {
-		wait := next
-		wait.phase = phaseWaiting
-		if !stays && a.text == "" || old == nil || old.phase != phaseShown {
+	} else if old == nil || old.phase != phaseShape {
+		// Keep a populated wall until we have its replacement. A second
+		// choice made over placeholders should leave them in place too.
+		if old == nil || old.phase != phaseShown || !stays && len(p.items.Peek()) == 0 {
+			wait := next
+			wait.phase = phaseWaiting
 			p.on.Set(&wait)
-		} // else what differs little stays until the answer is there
+		}
 		late = c.After(findWait, func() {
-			wait.phase = phaseShape
-			p.on.Set(&wait)
+			shape := next
+			shape.phase = phaseShape
+			p.on.Set(&shape)
 		})
 		ui.OnCleanup(late)
 	}

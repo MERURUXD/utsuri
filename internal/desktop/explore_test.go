@@ -272,6 +272,41 @@ func TestExploreTags(t *testing.T) {
 	r.until("no tags", func() bool { return r.desk.explore.tags.Peek() == 0 })
 }
 
+func TestExploreKeepsCardsUntilTheNextSeasonCanReplaceThem(t *testing.T) {
+	answer := make(chan struct{})
+	r := newExploreRig(t, func(v searched) (int, []searchHit, int) {
+		select {
+		case <-answer:
+			return 1, []searchHit{{8, "雪原", ""}}, 200
+		case <-v.gone:
+			return 0, nil, 503
+		}
+	})
+	var w schedule.Week
+	w.Days[time.Monday] = []schedule.Entry{{ID: 7, Title: "深海"}}
+	r.open(w)
+	r.wait("深海")
+	r.rest()
+	first := r.at("深海")
+	for _, back := range []int{1, 2} {
+		r.press(seasonLabel(back))
+		r.Advance(100 * time.Millisecond)
+		card, ok := r.AccessNamed("深海")
+		if !ok || card.Bounds.Y != first.Y || !card.Disabled {
+			t.Fatal("a quick season switch cleared the wall or left the old card actionable")
+		}
+	}
+	r.Advance(findWait)
+	if r.named("深海") || !r.named(seasonLabel(1)) {
+		t.Fatal("a slow load should replace only the cards with placeholders")
+	}
+	close(answer)
+	r.wait("雪原")
+	if card, _ := r.AccessNamed("雪原"); card.Disabled {
+		t.Error("the new season cannot be opened")
+	}
+}
+
 func TestExploreSearch(t *testing.T) {
 	release := make(chan struct{})
 	r := newExploreRig(t, func(v searched) (int, []searchHit, int) {

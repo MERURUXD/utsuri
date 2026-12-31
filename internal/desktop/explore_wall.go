@@ -202,7 +202,7 @@ func (p *explorePage) wall(g exploreSizes) {
 	}
 	waiting := func() bool {
 		state := p.phase()
-		return state == phaseWaiting || state == phaseShape
+		return state == phaseWaiting || state == phaseShape || p.holding()
 	}
 	ui.ScrollView().TrackScroll(p.scroll(scrollExplore)).Busy(waiting).Style(
 		s.Grow(1), s.Basis(0), s.MinHeight(0), s.Margin(0, 0, 0, -bleed), s.Padding(g.above, 0, 40, bleed),
@@ -272,12 +272,19 @@ func (p *explorePage) notice(v blank) {
 	})
 }
 
+// The previous cards stay visible for a short wait but no longer belong
+// to the selected season, search or filters. Keep filter actions available.
+func (p *explorePage) holding() bool {
+	v := p.on.Get()
+	return v != nil && v.ask != p.ask()
+}
+
 func (p *explorePage) series(on *findings, bare bool) {
 	in := s.Of()
 	if on.turn > 0 && !on.cascade {
 		in = arriving(on.way, 0, 0)
 	}
-	ui.Column().Style(in).Children(func() {
+	ui.Column().Disabled(p.holding).DimDisabled(false).Style(in).Children(func() {
 		cascade, cols, n := on.cascade, showGrid(ui.Untrack(p.room), bare).cols, 0
 		wait := tileWait
 		if on.turn > 0 {
