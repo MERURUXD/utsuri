@@ -2,7 +2,9 @@ package desktop
 
 import (
 	"context"
+	"image"
 	"image/color"
+	"image/draw"
 	"os"
 	"path/filepath"
 	"slices"
@@ -764,6 +766,47 @@ func TestDeskMenuCommandsAndDragDrop(t *testing.T) {
 	}
 	if r.desk.player.Peek() == nil {
 		t.Fatal("Back closed player")
+	}
+}
+
+func TestHomeLateLogoDoesNotOverprintTitle(t *testing.T) {
+	const title = "海雾与口琴"
+	r := newRig(t, title)
+	file := writeSolidPNG(t, r.dir, "night.png", 320, 180, color.NRGBA{8, 12, 40, 255})
+	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
+		return domain.Artwork{Backdrop: file}, nil
+	}
+	r.SetDark(true)
+	r.see("开始播放")
+	id := r.desk.shelf.Peek().cards[0].Series.ID
+	r.until("dark backdrop", func() bool { return r.desk.sceneLook(id).backdrop.Peek().darkLeft })
+	r.rest()
+	b := r.at(title)
+	// Look for both white type and a red wordmark in the title area.
+	ink := func() (text, mark bool) {
+		img := r.Image()
+		for y := int(b.Y); y < int(b.Y+b.H); y++ {
+			for x := int(b.X); x < int(b.X+b.W); x++ {
+				c := img.RGBAAt(x, y)
+				text = text || c.G > 160 && c.B > 160
+				mark = mark || c.R > 100 && c.G < 80 && c.B < 80
+			}
+		}
+		return text, mark
+	}
+	if text, mark := ink(); !text || mark {
+		t.Fatal("expected the text title before the artwork arrives")
+	}
+	logo := image.NewRGBA(image.Rect(0, 0, 320, 96))
+	draw.Draw(logo, image.Rect(0, 0, 80, 96), image.NewUniform(color.RGBA{R: 255, A: 255}), image.Point{}, draw.Src)
+	r.desk.sceneLook(id).logo.Set(&chosenLogo{bitmap: ui.NewBitmap(logo), w: 320, h: 96})
+	r.Advance(32 * time.Millisecond)
+	if text, mark := ink(); text && mark {
+		t.Error("the incoming wordmark covers the outgoing title")
+	}
+	r.rest()
+	if text, mark := ink(); text || !mark {
+		t.Fatalf("after loading, text = %t, wordmark = %t", text, mark)
 	}
 }
 

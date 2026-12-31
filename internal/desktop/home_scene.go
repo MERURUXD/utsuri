@@ -267,6 +267,8 @@ func paintScene(p *ui.Painter, r ui.Rect, m heroMetrics, wash s.Color, pictured,
 // sceneText is the title, the episode and the buttons over the picture.
 func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 	id := v.key.series
+	// A late wordmark replaces the title. Let the old lettering clear
+	// before the new one appears in the same space.
 	ui.DynamicOn(func() *chosenLogo {
 		if id == 0 || d.artOf(id).Backdrop == "" {
 			return nil
@@ -284,7 +286,7 @@ func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 			room := func() float32 { return min(h, sizes.Get().bottom-pageTop-d.stripSpace()-controls-8) }
 			ui.Image(logo.bitmap).Fit(ui.Contain).Role(ui.RoleHeading).Label(v.title).Style(
 				s.Width(func() s.Length { return s.Px(w * room() / h) }), s.Height(func() s.Length { return s.Px(room()) }),
-				s.MarginLeft(-2), s.NoShrink(true), fade)
+				s.MarginLeft(-2), s.NoShrink(true), clearing)
 			return
 		}
 		size := float32(52)
@@ -294,7 +296,7 @@ func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 		if small {
 			size = float32(math.Round(float64(size * 0.7)))
 		}
-		ui.Text(v.title).Role(ui.RoleHeading).Style(s.FontSize(size), s.FontWeight(s.Bold), s.TextColor(heroFill), s.LineHeight(1.22), s.MaxLines(2), s.LetterSpacing(-.6), fade).TooltipTruncated()
+		ui.Text(v.title).Role(ui.RoleHeading).Style(s.FontSize(size), s.FontWeight(s.Bold), s.TextColor(heroFill), s.LineHeight(1.22), s.MaxLines(2), s.LetterSpacing(-.6), clearing).TooltipTruncated()
 	})
 	gap, font, z, icon := float32(20), float32(16), huge52, float32(44)
 	if small {
