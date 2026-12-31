@@ -22,7 +22,8 @@ func (f delayedReleases) Find(ctx context.Context, _ int, _ []string) ([]domain.
 	return f.Search(ctx, "")
 }
 
-func (f delayedReleases) Search(ctx context.Context, _ string) ([]domain.TorrentRelease, error) {
+func (f delayedReleases) Search(ctx context.Context, text string) ([]domain.TorrentRelease, error) {
+	f.search = text
 	select {
 	case rows := <-f.results:
 		if rows == nil {
@@ -31,6 +32,25 @@ func (f delayedReleases) Search(ctx context.Context, _ string) ([]domain.Torrent
 		return rows, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+func TestReleaseRetryUsesEditedQuery(t *testing.T) {
+	f := delayedReleases{&fakeDownloads{}, make(chan []domain.TorrentRelease, 1)}
+	r := newRigWith(t, func(d *app.Deps, _ string) { d.Downloads, d.Releases = f, f })
+	drainDownloads(r)
+	f.results <- nil
+	r.desk.showReleases(domain.Subject{ID: 42, Title: "春风"})
+	drainDownloads(r)
+	r.press("手动搜索")
+	r.rest()
+	clearAndType(r, "番名", "春风 第二季")
+	f.results <- []domain.TorrentRelease{{Hash: "b", Title: "第二季第一集"}}
+	r.press("重试")
+	drainDownloads(r)
+	row, ok := r.AccessByRole(ui.RoleCheckBox, "第二季第一集")
+	if f.search != "春风 第二季" || !ok || row.Disabled {
+		t.Fatalf("retry searched %q, available result=%v", f.search, ok && !row.Disabled)
 	}
 }
 

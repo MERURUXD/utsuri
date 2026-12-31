@@ -178,6 +178,7 @@ func (d *desk) showReleases(sub domain.Subject) {
 				find(text)
 			}
 		}
+		cannotSearch := func() bool { return m.busy.Get() || strings.TrimSpace(query.Get()) == "" }
 		ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
 			ui.Text(sub.Title).Role(ui.RoleHeading).Style(h2, cut, s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 			ui.Show(func() bool { return !manual.Get() }, func() {
@@ -189,7 +190,7 @@ func (d *desk) showReleases(sub domain.Subject) {
 				in := ui.TextInput(query).OnSubmit(search)
 				look(in.Element).Label("番名").Style(s.Grow(1), s.MinWidth(0), s.Focused(s.BorderColor(accent))).Disabled(m.busy.Get)
 				in.Focus()
-				plainButton("搜索", iconSearch, search).Disabled(func() bool { return m.busy.Get() || strings.TrimSpace(query.Get()) == "" })
+				plainButton("搜索", iconSearch, search).Disabled(cannotSearch)
 			})
 		})
 		ui.DynamicOn(result.Get, func(found *releaseResults) {
@@ -197,7 +198,15 @@ func (d *desk) showReleases(sub domain.Subject) {
 			case found == nil:
 				releaseShape()
 			case found.err != nil:
-				releaseMessage("查找资源失败", func() { find(found.query) })
+				releaseMessage("查找资源失败", func() {
+					button("重试", dressing{dress: link}, func() {
+						if manual.Peek() && strings.TrimSpace(query.Peek()) != key(found.query) {
+							search()
+						} else {
+							find(found.query)
+						}
+					}).Disabled(func() bool { return manual.Get() && cannotSearch() })
+				})
 			case len(found.rows) == 0:
 				releaseMessage("未找到资源", nil)
 			default:
@@ -270,11 +279,11 @@ func releaseShape() {
 	})
 }
 
-func releaseMessage(text string, retry func()) {
+func releaseMessage(text string, action func()) {
 	ui.Row().Style(center, s.Grow(1), s.Gap(8)).Children(func() {
 		ui.Text(text).Style(body, s.TextColor(muted))
-		if retry != nil {
-			button("重试", dressing{dress: link}, retry)
+		if action != nil {
+			action()
 		}
 	})
 }
