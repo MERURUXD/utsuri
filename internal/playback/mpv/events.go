@@ -97,23 +97,25 @@ func (b *Backend) translate(e *event) playback.Event {
 		v.Position = b.position()
 	case 6: // START_FILE
 		id := *(*int64)(e.Data)
-		b.current, b.started = b.entries[id]
+		item, ok := b.entries[id]
+		b.current, b.started = item.generation, ok
 		// A rapid replacement can remove an entry before it ever starts,
 		// so no END_FILE will come for those earlier playlist IDs.
 		for old := range b.entries {
 			if old < id {
-				delete(b.entries, old)
+				b.releaseEntry(old)
 			}
 		}
 		b.requested = false
 		b.seeking = false
 	case 7: // END_FILE
 		end := (*endFile)(e.Data)
-		gen, ok := b.entries[end.ID]
+		item, ok := b.entries[end.ID]
 		if !ok {
 			return v
 		}
-		delete(b.entries, end.ID)
+		b.releaseEntry(end.ID)
+		gen := item.generation
 		v.Generation = gen
 		v.Kind = playback.EventEnded
 		if b.current == gen {

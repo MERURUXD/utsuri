@@ -50,15 +50,21 @@ type Info struct {
 	APIVersion    uint32
 }
 
+type entry struct {
+	generation playback.Generation
+	fonts      string
+}
+
 type Backend struct {
 	a       *api
 	h       uintptr
 	info    Info
 	options Options
+	fontDir bool
 	// gate covers native calls and entry attribution. wait_event alone runs
 	// outside it, so a START_FILE cannot outrun the command's returned ID.
 	gate                        chan struct{}
-	entries                     map[int64]playback.Generation
+	entries                     map[int64]entry
 	current, latest             playback.Generation
 	started, requested, seeking bool
 	events, in                  chan playback.Event
@@ -108,7 +114,7 @@ func Open(o Options) (*Backend, error) {
 		options: o,
 		upscale: playback.UpscaleOff,
 		gate:    make(chan struct{}, 1),
-		entries: make(map[int64]playback.Generation),
+		entries: make(map[int64]entry),
 		events:  make(chan playback.Event, 64),
 		in:      make(chan playback.Event),
 		closing: make(chan struct{}),
@@ -171,6 +177,7 @@ func (b *Backend) init() error {
 		return err
 	}
 	b.info.Version = b.str("mpv-version")
+	b.fontDir = b.str("option-info/sub-fonts-dir/type") != ""
 	if b.options.Video == VideoSurface {
 		if err := b.startSurface(); err != nil {
 			return err
@@ -204,8 +211,11 @@ func (b *Backend) Close() error {
 		// The library stays loaded: it registers Objective-C classes and starts
 		// framework threads that cannot survive being unmapped.
 		b.a.destroy(b.h)
+		for id := range b.entries {
+			b.releaseEntry(id)
+		}
 		if b.shaders != "" {
-			b.closeErr = os.RemoveAll(b.shaders)
+			b.closeErr = errors.Join(b.closeErr, os.RemoveAll(b.shaders))
 		}
 	})
 	return b.closeErr
@@ -272,19 +282,49 @@ func indexed(version string) bool {
 	return err != nil || major > 0 || minor >= 38
 }
 
-func (b *Backend) Open(ctx context.Context, r playback.OpenRequest) error {
-	return b.with(ctx, func() error {
-		path, err := local(r.Path)
-		if err != nil {
-			return err
+// releaseEntry runs under the gate after the decoder has released the file.
+func (b *Backend) releaseEntry(id int64) {
+	if dir := b.entries[id].fonts; dir != "" {
+		if err := os.RemoveAll(dir); err != nil {
+			b.closeErr = errors.Join(b.closeErr, err)
 		}
+	}
+	delete(b.entries, id)
+}
+
+func (b *Backend) Open(ctx context.Context, r playback.OpenRequest) error {
+	path, err := local(r.Path)
+	if err != nil {
+		return err
+	}
+	// File I/O must not hold up event attribution for the previous entry.
+	var fonts string
+	if b.fontDir && ctx.Err() == nil {
+		select {
+		case <-b.closing:
+			return domain.E(domain.CodeClosed, "engine", nil)
+		default:
+			fonts = stageFonts(ctx, path)
+		}
+	}
+	defer func() {
+		if fonts != "" {
+			os.RemoveAll(fonts)
+		}
+	}()
+	return b.with(ctx, func() error {
 		args := []string{"loadfile", path, "replace"}
 		if indexed(b.info.Version) {
 			args = append(args, "-1")
 		}
 		// Options given here are local to the file: mpv discards later changes to
 		// them when it ends, so choices made for one episode never reach the next.
-		args = append(args, "start="+decimal(max(0, r.Start.Seconds()))+",pause="+yes(r.Paused)+",vid=auto,aid=auto,sid=auto,sub-delay=0")
+		opts := "start=" + decimal(max(0, r.Start.Seconds())) + ",pause=" + yes(r.Paused) + ",vid=auto,aid=auto,sid=auto,sub-delay=0"
+		if fonts != "" {
+			// mpv length quoting keeps punctuation in temporary paths literal.
+			opts += fmt.Sprintf(",sub-fonts-dir=%%%d%%%s", len(fonts), fonts)
+		}
+		args = append(args, opts)
 		n, err := b.command(args...)
 		if err != nil {
 			return err
@@ -292,7 +332,8 @@ func (b *Backend) Open(ctx context.Context, r playback.OpenRequest) error {
 		if n.Format != formatInt64 {
 			return domain.E(domain.CodeOpenFailed, "loadfile", fmt.Errorf("expected entry id, got format %d", n.Format))
 		}
-		b.entries[n.Value] = r.Generation
+		b.entries[n.Value] = entry{generation: r.Generation, fonts: fonts}
+		fonts = ""
 		b.latest = r.Generation
 		return nil
 	})
