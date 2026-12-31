@@ -37,6 +37,28 @@ func TestSyncTarget(t *testing.T) {
 	checkTarget(t, New(m, []domain.EpisodeView{v}), v, 7, 1)
 }
 
+func TestSyncTargetUnknownSeasonLength(t *testing.T) {
+	m := series(3, link(2, 7, 2, 1, "2021-01-01"))
+	m.Subject.Episodes = 0 // Only the first three episodes are listed so far.
+	v := episode(4, 0, 4)
+	places := New(m, []domain.EpisodeView{v})
+	checkTarget(t, places, v, 0, 0)
+	if got := places.Whole(7, 1); got != 0 {
+		t.Fatalf("inferred season two starts at %v", got)
+	}
+
+	first := m
+	first.More = nil
+	if got := Missing(first, []domain.EpisodeView{v}); got != 0 {
+		t.Fatalf("inferred missing season %d", got)
+	}
+
+	local := episode(5, 2, 1)
+	checkTarget(t, New(m, []domain.EpisodeView{local}), local, 7, 1)
+	m.More[0].Episodes = list(2, 4) // Explicit series numbering is still usable.
+	checkTarget(t, New(m, []domain.EpisodeView{v}), v, 7, 1)
+}
+
 func TestSyncTargetRejectsSharedClaims(t *testing.T) {
 	m := series(2, link(2, 7, 2, 3, ""))
 	for _, other := range []domain.EpisodeView{episode(2, 2, 1), episode(2, 2, 3), episode(2, 0, 3)} {

@@ -58,7 +58,8 @@ func (p part) number(e domain.SubjectEpisode) float64 {
 	return cmp.Or(e.Number, e.Sort) // some subjects only fill in one
 }
 
-// count is sure only when the subject and its list agree.
+// A contiguous list can order the known parts within a season even when
+// the subject has no declared total.
 func (p part) count() (n float64, sure bool) {
 	seen := map[float64]bool{}
 	first, last := math.Inf(1), 0.0
@@ -152,20 +153,24 @@ func parts(m domain.Metadata, eps []domain.EpisodeView) []part {
 func New(m domain.Metadata, eps []domain.EpisodeView) Map {
 	out := Map{counts: map[int]float64{}, sure: map[int]bool{}, onward: map[int]bool{}}
 	list := parts(m, eps)
+	listed := map[int]bool{}
 	offset, inOrder := 0.0, true
 	for i, p := range list {
 		if i == 0 || list[i-1].season != p.season {
 			offset, inOrder = 0, !p.unordered
-			out.sure[p.season] = true
+			listed[p.season], out.sure[p.season] = true, true
 		}
 		n, sure, consistent := out.add(p, offset, inOrder)
 		offset += n
 		inOrder = inOrder && sure
 		out.counts[p.season] = offset
-		out.sure[p.season] = out.sure[p.season] && sure && consistent
+		listed[p.season] = listed[p.season] && sure && consistent
+		// A list can still grow. Never carry its length into a later season
+		// unless every part declares a matching total.
+		out.sure[p.season] = out.sure[p.season] && listed[p.season] && p.subject.Episodes > 0
 	}
 	out.index()
-	out.settle(eps)
+	out.settle(eps, listed)
 	out.targets = out.syncTargets(m, eps)
 	return out
 }
@@ -243,7 +248,7 @@ func (m Map) end() (int, float64) {
 
 // settle looks at a season as a whole. "13" may be the thirteenth of a season
 // or its first, but not the former beside numbers beyond the season's end.
-func (m Map) settle(eps []domain.EpisodeView) {
+func (m Map) settle(eps []domain.EpisodeView, listed map[int]bool) {
 	beyond, against := map[int]bool{}, map[int]bool{}
 	for _, v := range regular(eps) {
 		n, absolute := numbers(v.Episode)
@@ -254,7 +259,7 @@ func (m Map) settle(eps []domain.EpisodeView) {
 		local, whole := m.local(s, n), m.whole(s, n)
 		if absolute > 0 && absolute != n || len(whole) == 0 && len(local) > 0 {
 			against[s] = true
-		} else if len(whole) == 1 && len(local) == 0 && m.sure[max(1, s)] && n > m.counts[max(1, s)] {
+		} else if len(whole) == 1 && len(local) == 0 && listed[max(1, s)] && n > m.counts[max(1, s)] {
 			beyond[s] = true
 		}
 	}
