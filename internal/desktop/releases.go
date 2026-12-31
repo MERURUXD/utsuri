@@ -99,11 +99,23 @@ func describeReleases(items []domain.TorrentRelease) *releaseResults {
 func (d *desk) showReleases(sub domain.Subject) {
 	d.downloads.body = func(m *editDialog, p ui.Element) {
 		d.downloadDialog(p, "下载资源", 760)
+		// Reserve the list and filters even for a short result or a retry.
+		// downloadDialog caps this to the window, leaving the rows to scroll.
+		p.Style(s.Height(680))
 		msg := ui.NewSignal("")
 		query := ui.NewSignal(sub.Title)
 		manual := ui.NewSignal(false)
 		result := ui.NewSignal[*releaseResults](nil)
+		pending := ui.NewSignal(true)
 		selected := ui.NewSet[string]()
+		// An automatic lookup has no query string. Searching the prefilled
+		// title can return the same releases through a different provider.
+		key := func(text string) string { return cmp.Or(text, strings.TrimSpace(sub.Title)) }
+		last := key("")
+		inactive := func() bool {
+			v := result.Get()
+			return pending.Get() || v == nil || v.err != nil || strings.TrimSpace(query.Get()) != key(v.query)
+		}
 		cancel := func() {}
 		ui.OnCleanup(func() { cancel() })
 		find := func(text string) {
@@ -113,11 +125,18 @@ func (d *desk) showReleases(sub domain.Subject) {
 			cancel()
 			ctx, stop := context.WithCancel(d.ctx)
 			cancel = stop
-			if result.Peek() != nil { // the first search runs while the dialog is built
-				result.Set(nil)
+			next := key(text)
+			if next != last {
 				selected.Clear()
+			}
+			if v := result.Peek(); v != nil {
+				pending.Set(true)
+				if next != last || v.err != nil || len(v.rows) == 0 {
+					result.Set(nil)
+				}
 				msg.Set("")
 			}
+			last = next
 			d.run(func(context.Context) func() {
 				var releases []domain.TorrentRelease
 				var err error
@@ -135,7 +154,19 @@ func (d *desk) showReleases(sub domain.Subject) {
 					if ctx.Err() != nil || !m.open.Peek() {
 						return
 					}
+					// Only carry selections through successful, overlapping
+					// results. A failed request may still be retried.
+					if err == nil && selected.PeekLen() > 0 {
+						var kept []string
+						for _, r := range found.rows {
+							if selected.PeekHas(r.Hash) && d.downloads.list.Peek().states[r.Hash] == "" {
+								kept = append(kept, r.Hash)
+							}
+						}
+						selected.Replace(kept...)
+					}
 					result.Set(found)
+					pending.Set(false)
 					if err == nil && len(found.rows) == 0 {
 						manual.Set(true)
 					}
@@ -164,23 +195,26 @@ func (d *desk) showReleases(sub domain.Subject) {
 		ui.DynamicOn(result.Get, func(found *releaseResults) {
 			switch {
 			case found == nil:
-				releaseMessage("搜索中…", nil)
+				releaseShape()
 			case found.err != nil:
 				releaseMessage("查找资源失败", func() { find(found.query) })
 			case len(found.rows) == 0:
 				releaseMessage("未找到资源", nil)
 			default:
-				d.releaseList(found, selected, m)
+				ui.Column().Disabled(inactive).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(16)).Children(func() {
+					d.releaseList(found, selected, m)
+				})
 			}
 		})
 		chosen := func() []domain.TorrentRelease {
 			var items []domain.TorrentRelease
-			if found := result.Get(); found != nil {
-				states := d.downloads.list.Get().states
-				for _, r := range found.rows {
-					if selected.Has(r.Hash) && states[r.Hash] == "" {
-						items = append(items, r.TorrentRelease)
-					}
+			if inactive() {
+				return nil
+			}
+			states := d.downloads.list.Get().states
+			for _, r := range result.Get().rows {
+				if selected.Has(r.Hash) && states[r.Hash] == "" {
+					items = append(items, r.TorrentRelease)
 				}
 			}
 			return items
@@ -201,17 +235,43 @@ func (d *desk) showReleases(sub domain.Subject) {
 			return text + " · " + dataSize(total)
 		}
 		ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
+			ui.Show(pending.Get, func() {
+				ui.Spinner().Style(s.Size(s.Px(16)), s.TextColor(muted))
+				ui.Text("搜索中…").Style(body, s.TextColor(muted))
+			})
 			downloadFeedback(msg)
 			plainButton("取消", nil, m.close).Disabled(m.busy.Get)
-			accentButton(label, nil, func() { d.startDownloads(m, msg, sub, chosen(), "") }).Style(s.FontFeatures("tnum")).Disabled(func() bool { return m.busy.Get() || len(chosen()) == 0 })
+			accentButton(label, nil, func() { d.startDownloads(m, msg, sub, chosen(), "") }).Style(s.MinWidth(176), s.FontFeatures("tnum")).Disabled(func() bool { return m.busy.Get() || len(chosen()) == 0 })
 		})
 		find("")
 	}
 	d.downloads.modal.open.Set(true)
 }
 
+const releaseRowHeight = 76
+
+func releaseShape() {
+	ui.Column().AccessHidden(true).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+		ui.Row().Style(s.Height(32), s.Gap(12), s.MarginBottom(16), s.NoShrink(true)).Children(func() {
+			for _, w := range []float32{48, 56, 96, 80, 92} {
+				showBar(s.Px(w), 16)
+			}
+		})
+		for _, width := range []float32{86, 68, 80, 94, 72, 88, 76} {
+			ui.Row().Style(s.Height(releaseRowHeight), s.Padding(0, 12), s.NoShrink(true), s.Gap(12)).Children(func() {
+				showBar(s.Px(20), 20)
+				ui.Column().Style(s.Grow(1), s.Basis(0), s.Gap(10)).Children(func() {
+					showBar(s.Percent(width), 14)
+					showBar(s.Px(128), 10)
+				})
+				showBar(s.Px(68), 12)
+			})
+		}
+	})
+}
+
 func releaseMessage(text string, retry func()) {
-	ui.Row().Style(center, s.Height(96), s.Gap(8)).Children(func() {
+	ui.Row().Style(center, s.Grow(1), s.Gap(8)).Children(func() {
 		ui.Text(text).Style(body, s.TextColor(muted))
 		if retry != nil {
 			button("重试", dressing{dress: link}, retry)
@@ -307,8 +367,7 @@ func (d *desk) releaseList(found *releaseResults, selected *ui.Set[string], m *e
 		}
 		return rows
 	}, slices.Equal[[]releaseRow])
-	const rowHeight = 76
-	ui.Column().Style(s.Height(min(len(found.rows), 6)*rowHeight), s.MinHeight(0), s.Shrink(1)).Children(func() {
+	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinHeight(0)).Children(func() {
 		ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
 			ui.Row().Style(cover, center).Children(func() { ui.Text("未找到资源").Style(body, s.TextColor(muted)) })
 		})
@@ -325,7 +384,7 @@ func (d *desk) releaseList(found *releaseResults, selected *ui.Set[string], m *e
 				Description(func() string { return describe(r.info) }).
 				Disabled(func() bool { return m.busy.Get() || state() != "" }).
 				OnClick(func() { selected.Toggle(r.Hash) }).Style(
-				releaseChoice, s.Height(rowHeight-4), s.TextColor(ink), s.Disabled(s.Opacity(1), s.TextColor(muted)),
+				releaseChoice, s.Height(releaseRowHeight-4), s.TextColor(ink), s.Disabled(s.Opacity(1), s.TextColor(muted)),
 			).Children(func() {
 				ui.DynamicOn(on, func(checked bool) {
 					if checked {
@@ -336,7 +395,7 @@ func (d *desk) releaseList(found *releaseResults, selected *ui.Set[string], m *e
 				})
 				releaseDetails(r.TorrentRelease, func() string { return describe(r.tags) })
 			})
-		}).RowHeight(rowHeight).Label("资源")
+		}).RowHeight(releaseRowHeight).Label("资源")
 		scroll := ui.NewScrollState()
 		list.Style(s.Width(s.Fill), s.Height(s.Fill)).TrackScroll(scroll)
 		releaseEdge(func() bool { return scroll.Y() > 1 }, s.Of(s.Left(0), s.Right(0), s.Top(0), s.Height(12)), 0)
