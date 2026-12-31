@@ -13,7 +13,7 @@ import (
 func TestDanmakuFollowsSubjectAliasAndNumber(t *testing.T) {
 	ctx := t.Context()
 	a, _ := seasonApp(t)
-	id := addShow(t, a, "星海", [2]int{2, 29}, [2]int{2, 30})
+	id := addShow(t, a, "星海", [2]int{1, 1}, [2]int{2, 29}, [2]int{2, 30})
 	m := domain.Metadata{
 		SeriesID: id, Origin: domain.OriginManual, Season: 2,
 		Subject: domain.Subject{ID: 2, Title: "星海 第二季", Aliases: []string{"Star Sea II", "星海"}, Episodes: 2},
@@ -27,15 +27,20 @@ func TestDanmakuFollowsSubjectAliasAndNumber(t *testing.T) {
 	followOK(t, err)
 	eps, err := a.Episodes(ctx, id)
 	followOK(t, err)
-	first, second := eps[0].Assets[0], eps[1].Assets[0]
+	prior, first, second := eps[0].Assets[0], eps[1].Assets[0], eps[2].Assets[0]
 	followOK(t, a.LinkDanmaku(ctx, first.Path, DanmakuEpisode{ID: 8, Anime: "星海 第二季", Title: "第1话"}))
 	var body string
+	var asked []string
 	client := &danmaku.Client{HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) string {
 		if r.URL.Query().Get("anime") != "星海 第二季" {
 			t.Fatalf("searched unrelated title %s", r.URL)
 		}
+		asked = append(asked, r.URL.Query().Get("episode"))
 		return body
 	})}}
+	if _, ok, err := a.followDanmaku(ctx, prior.Asset.ID, client); err != nil || ok || len(asked) != 0 {
+		t.Fatalf("first season followed the second: %v %v %v", ok, err, asked)
+	}
 	for _, tc := range []struct {
 		reply string
 		want  bool
@@ -45,12 +50,43 @@ func TestDanmakuFollowsSubjectAliasAndNumber(t *testing.T) {
 		{`[{"animeTitle":"Star Sea II","episodes":[{"episodeId":9,"episodeTitle":"第2话"}]},{"animeTitle":"星海 第二季","episodes":[{"episodeId":10,"episodeTitle":"第2话"}]}]`, false},
 		{`[{"animeTitle":"星海 第二季","episodes":[{"episodeId":9,"episodeTitle":"第2话"},{"episodeId":10,"episodeTitle":"第30话"}]}]`, false},
 	} {
+		asked = nil
 		body = `{"animes":` + tc.reply + `}`
 		e, ok, err := a.followDanmaku(ctx, second.Asset.ID, client)
 		followOK(t, err)
+		if ok && !slices.Equal(asked, []string{"2", "30"}) {
+			t.Fatalf("linked before checking both numbers: %v", asked)
+		}
 		if ok != tc.want || ok && e.ID != 9 {
 			t.Fatalf("followed %v %v for %s", e, ok, body)
 		}
+	}
+	for _, tc := range []struct {
+		name, whole string
+		want        bool
+	}{
+		{"same ID", `{"animes":[{"animeTitle":"Star Sea II","episodes":[{"episodeId":9,"episodeTitle":"第30话"}]}]}`, true},
+		{"conflicting IDs", `{"animes":[{"animeTitle":"Star Sea II","episodes":[{"episodeId":10,"episodeTitle":"第30话"}]}]}`, false},
+		{"incomplete search", `{`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &danmaku.Client{HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) string {
+				switch r.URL.Query().Get("episode") {
+				case "2":
+					return `{"animes":[{"animeTitle":"星海 第二季","episodes":[{"episodeId":9,"episodeTitle":"第2话"}]}]}`
+				case "30":
+					return tc.whole
+				default:
+					t.Fatalf("unexpected search %s", r.URL)
+					return ""
+				}
+			})}}
+			e, ok, err := a.followDanmaku(ctx, second.Asset.ID, client)
+			followOK(t, err)
+			if ok != tc.want || ok && e.ID != 9 {
+				t.Fatalf("followed %v %v", e, ok)
+			}
+		})
 	}
 	target, ok, err := a.danmakuTarget(ctx, second.Asset.ID)
 	followOK(t, err)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -389,10 +390,11 @@ func testDanmakuAcrossNumbering(t *testing.T) {
 	}
 	v := eps[1].Assets[0]
 	followOK(t, a.SaveDanmakuLink(ctx, linkTo(v.Asset.ID, danmaku.Episode{ID: 71, Anime: "星海 S2", Title: "第1话"}, domain.OriginManual)))
-	if l := link(2); l.EpisodeID != 72 {
-		t.Fatal(l, asked)
+	if l := link(2); l.EpisodeID != 72 || !slices.Equal(asked, []string{"星海 S2 2", "星海 S2 30"}) {
+		t.Fatal("expected both season and series numbers for the second season", l, asked)
 	}
-	if l := link(0); l.EpisodeID != 0 || len(asked) != 1 {
+	asked = nil
+	if l := link(0); l.EpisodeID != 0 || len(asked) != 0 {
 		t.Fatal("the first season followed the second", l, asked)
 	}
 }

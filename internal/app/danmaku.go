@@ -480,6 +480,7 @@ func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client 
 		return danmaku.Episode{}, false, err
 	}
 	names := t.workTitles(work)
+	var match danmaku.Episode
 	for _, number := range wanted {
 		results, err := client.Search(ctx, work, formatEpisodeNumber(number))
 		if err != nil {
@@ -489,7 +490,6 @@ func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client 
 			a.d.Logger.Warn("follow danmaku search", "error", err)
 			return danmaku.Episode{}, false, nil
 		}
-		var matched []danmaku.Episode
 		for _, r := range results {
 			if r.Anime == "" || !slices.Contains(names, r.Anime) {
 				continue
@@ -498,15 +498,14 @@ func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client 
 			if !ok || !slices.Contains(wanted, n) {
 				continue
 			}
-			if !slices.ContainsFunc(matched, func(e danmaku.Episode) bool { return e.ID == r.ID }) {
-				matched = append(matched, r)
+			if match.ID == 0 {
+				match = r
+			} else if match.ID != r.ID {
+				return danmaku.Episode{}, false, nil
 			}
 		}
-		if len(matched) > 0 {
-			return matched[0], len(matched) == 1, nil
-		}
 	}
-	return danmaku.Episode{}, false, nil
+	return match, match.ID != 0, nil
 }
 
 // linkedDanmakuWork is the work of a service that the user chose for another
