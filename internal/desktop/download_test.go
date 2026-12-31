@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -261,6 +262,69 @@ func TestDownloadPage(t *testing.T) {
 	drainDownloads(r)
 	if !slices.Equal(f.removed, []bool{false}) {
 		t.Fatal(f.removed)
+	}
+}
+
+type delayedDownloadCatalog struct {
+	app.Catalog
+	release chan struct{}
+}
+
+func (c delayedDownloadCatalog) Series(ctx context.Context, q domain.SeriesQuery) ([]domain.SeriesCard, error) {
+	select {
+	case <-c.release:
+		return c.Catalog.Series(ctx, q)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestDownloadWaitsForImport(t *testing.T) {
+	const title = "晴空列车 S01E01.mkv"
+	for _, subject := range []int{0, 51} {
+		f := &fakeDownloads{items: []domain.Download{{
+			Hash: "episode", Title: title, Subject: subject, State: domain.DownloadRunning,
+			Files: []string{title}, Size: 10 << 20, Done: 9 << 20,
+		}}}
+		r := downloadRig(t, f, "海雾")
+		r.press("下载")
+		r.rest()
+		if err := os.WriteFile(filepath.Join(f.items[0].Folder, title), []byte("new episode"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		release := make(chan struct{})
+		r.app.Catalog = delayedDownloadCatalog{r.app.Catalog, release}
+		checkPending := func(phase string) {
+			t.Helper()
+			row, ok := r.AccessByRole(ui.RoleButton, title)
+			if !ok || !row.Disabled || !row.Busy || !strings.Contains(row.Description, "正在入库") || !r.HasText("正在入库") {
+				t.Errorf("subject %d during %s: disabled=%t busy=%t description=%q, %v", subject, phase, row.Disabled, row.Busy, row.Description, r.Texts())
+			}
+		}
+		// The file has arrived but an earlier scan still owns the scanner.
+		func() {
+			r.desk.scans.Lock()
+			defer r.desk.scans.Unlock()
+			f.items[0].State = domain.DownloadDone
+			f.items[0].Done = f.items[0].Size
+			f.signal()
+			r.rest()
+			checkPending("scan")
+		}()
+		r.desk.requests.Wait()
+		r.rest()
+		checkPending("library reload")
+		close(release)
+		drainDownloads(r)
+		row, ok := r.AccessByRole(ui.RoleButton, title)
+		if !ok || row.Disabled || row.Busy || r.HasText("正在入库") || f.marks != 1 {
+			t.Fatalf("subject %d after import: %+v, %v", subject, row, r.Texts())
+		}
+		r.press(title)
+		drainDownloads(r)
+		if r.desk.at.Peek().page != pageSeries || r.HasText("找不到番剧") {
+			t.Fatal(r.Texts())
+		}
 	}
 }
 

@@ -201,6 +201,14 @@ func (d *desk) downloadRow(row *ui.Store[domain.Download]) {
 	// Finished downloads live in their own keyed list.
 	finished := row.Peek().State == domain.DownloadDone
 	title := func() string { v := row.Get(); return cmp.Or(v.Title, v.Series, v.Hash) }
+	pending := func() bool { return d.downloads.list.Get().pending[row.Get().Hash] }
+	amount := func() string {
+		size := downloadAmount(row.Get())
+		if pending() {
+			return "正在入库 · " + size
+		}
+		return size
+	}
 	ui.Column().Style(s.Padding(12, 0), s.Gap(8)).Children(func() {
 		ui.Row().Style(s.Gap(16)).Children(func() {
 			details := func() {
@@ -214,13 +222,13 @@ func (d *desk) downloadRow(row *ui.Store[domain.Download]) {
 					})
 				})
 				if finished {
-					ui.Text(func() string { return downloadAmount(row.Get()) }).Style(small, s.FontFeatures("tnum"), s.NoShrink(true))
+					ui.Text(amount).Style(small, s.FontFeatures("tnum"), s.NoShrink(true))
 				}
 			}
 			if finished {
-				ui.ButtonBase().Label(title).Description(func() string { return downloadAmount(row.Get()) }).Disabled(func() bool {
+				ui.ButtonBase().Label(title).Description(amount).Busy(pending).Disabled(func() bool {
 					v := row.Get()
-					return v.Subject == 0 && d.downloadSeries(v) == 0
+					return (v.Subject == 0 || pending()) && d.downloadSeries(v) == 0
 				}).OnClick(func() { d.openDownload(row.Peek()) }).Style(
 					s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(16), s.Padding(4, 8), s.Margin(-4, -8), s.Radius(8),
 					s.Hover(s.Background(wash)), s.Disabled(s.Opacity(1)),

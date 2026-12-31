@@ -14,25 +14,35 @@ import (
 )
 
 type downloadList struct {
-	items  []domain.Download
-	states map[string]domain.DownloadState
-	active int
+	items   []domain.Download
+	states  map[string]domain.DownloadState
+	pending map[string]bool // waiting for or undergoing automatic import
+	active  int
 }
 
 type downloadView struct {
-	list      *ui.Signal[*downloadList]
-	stop      func()
-	once      sync.Once
-	modal     *editDialog
-	body      func(*editDialog, ui.Element)
-	attempts  map[string]int
-	importing bool
+	list       *ui.Signal[*downloadList]
+	stop       func()
+	once       sync.Once
+	modal      *editDialog
+	body       func(*editDialog, ui.Element)
+	attempts   map[string]int
+	importing  string
+	refreshing map[string]bool
 }
 
 func (d *desk) watchDownloads() {
 	v := &d.downloads
 	v.modal = d.dialog(func(m *editDialog, p ui.Element) { v.body(m, p) })
 	v.attempts = map[string]int{}
+	v.refreshing = map[string]bool{}
+	// A successful scan precedes publication of the file-to-series index.
+	ui.Watch(d.shelf.Get, func(now, _ *shelf) {
+		if now != nil && len(v.refreshing) != 0 {
+			clear(v.refreshing)
+			d.refreshDownloads()
+		}
+	})
 	ui.Watch(func() domain.DownloadLimits {
 		p := d.prefs.Get()
 		return domain.DownloadLimits{Active: 3, Upload: int64(p.DownloadUpload) * 1024, Seed: p.DownloadSeed}
@@ -70,13 +80,18 @@ func (d *desk) refreshDownloads() {
 	}
 	v := &d.downloads
 	old := v.list.Peek()
-	next := &downloadList{items: d.App.Downloads(), states: map[string]domain.DownloadState{}}
+	next := &downloadList{
+		items: d.App.Downloads(), states: map[string]domain.DownloadState{}, pending: map[string]bool{},
+	}
 	for _, dl := range next.items {
 		next.states[dl.Hash] = dl.State
 		switch dl.State {
 		case domain.DownloadQueued, domain.DownloadFetching, domain.DownloadChecking, domain.DownloadRunning:
 			next.active++
 		case domain.DownloadDone:
+			if dl.Hash == v.importing || v.refreshing[dl.Hash] || !dl.Imported && v.attempts[dl.Hash] < 2 {
+				next.pending[dl.Hash] = true
+			}
 			if old.states != nil && old.states[dl.Hash] != domain.DownloadDone && d.player.Peek() == nil {
 				d.say(cmp.Or(dl.Series, dl.Title, "视频") + "下载完成")
 			}
@@ -85,10 +100,11 @@ func (d *desk) refreshDownloads() {
 	for hash := range v.attempts {
 		if next.states[hash] != domain.DownloadDone {
 			delete(v.attempts, hash)
+			delete(v.refreshing, hash)
 		}
 	}
 	v.list.Set(next)
-	d.importNext()
+	d.importNext(next)
 }
 
 func downloadRoot(roots []domain.LibraryRoot, path string) (domain.LibraryRoot, bool) {
@@ -101,16 +117,16 @@ func downloadRoot(roots []domain.LibraryRoot, path string) (domain.LibraryRoot, 
 	return found, found.Path != ""
 }
 
-func (d *desk) importNext() {
+func (d *desk) importNext(list *downloadList) {
 	v := &d.downloads
-	if v.importing {
+	if v.importing != "" {
 		return
 	}
-	for _, dl := range v.list.Peek().items {
-		if dl.State != domain.DownloadDone || dl.Imported || v.attempts[dl.Hash] >= 2 {
+	for _, dl := range list.items {
+		if !list.pending[dl.Hash] || v.refreshing[dl.Hash] {
 			continue
 		}
-		v.importing = true
+		v.importing = dl.Hash
 		v.attempts[dl.Hash]++
 		d.run(func(ctx context.Context) func() {
 			d.scans.Lock()
@@ -134,11 +150,13 @@ func (d *desk) importNext() {
 				}
 			}
 			return func() {
-				v.importing = false
+				v.importing = ""
 				if err == nil && v.list.Peek().states[dl.Hash] == domain.DownloadDone {
 					// Offline roots wait until the next launch.
-					// MarkImported need not publish a state change.
 					v.attempts[dl.Hash] = 2
+					if !offline {
+						v.refreshing[dl.Hash] = true
+					}
 					if importedFollow {
 						d.notify("follow-imported-"+dl.Hash, followEpisodeText(importedTitle, importedEp, "已入库"), "")
 					}
@@ -153,7 +171,8 @@ func (d *desk) importNext() {
 				if ok && !offline {
 					d.syncMetadata(false)
 				}
-				d.importNext()
+				// MarkImported need not publish a state change.
+				d.refreshDownloads()
 			}
 		})
 		return
