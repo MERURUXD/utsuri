@@ -524,3 +524,38 @@ func TestBoundControlsAndJump(t *testing.T) {
 		}
 	})
 }
+
+func TestOwnerAtFirstPlay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		m := NewMock()
+		m.HoldOpen = true
+		owner, reads := 5, 0
+		p := New(m, Options{Owner: func() int {
+			reads++
+			return owner
+		}})
+		defer p.Close()
+		check(t, p.Load(ctx, items(), 0))
+		check(t, p.Pause(ctx))
+		emit(t, m, Event{Kind: EventLoaded, Generation: 1})
+		if s := p.Snapshot(); s.State != StatePaused || reads != 0 {
+			t.Fatal(s, reads)
+		}
+		owner = 0
+		check(t, p.Play(ctx))
+		synctest.Wait()
+		owner = 6
+		check(t, p.Pause(ctx))
+		check(t, p.Play(ctx))
+		synctest.Wait()
+		if s := p.Snapshot(); s.State != StatePlaying || s.Owner != 0 || reads != 1 {
+			t.Fatal(s, reads)
+		}
+		check(t, p.Jump(ctx, 0))
+		emit(t, m, Event{Kind: EventLoaded, Generation: 2})
+		if s := p.Snapshot(); s.State != StatePlaying || s.Owner != 6 || reads != 2 {
+			t.Fatal(s, reads)
+		}
+	})
+}

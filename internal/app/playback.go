@@ -55,7 +55,8 @@ func (a *App) OpenPlayer(ctx context.Context, r PlayRequest) (*Playback, error) 
 	if err != nil {
 		return nil, err
 	}
-	p := &Playback{Player: playback.New(b, playback.Options{AutoAdvance: !r.Manual}), app: a, override: r.Subtitle, noNext: r.NoNext, silent: r.NoSubtitles}
+	player := playback.New(b, playback.Options{AutoAdvance: !r.Manual, Owner: a.currentOwner})
+	p := &Playback{Player: player, app: a, override: r.Subtitle, noNext: r.NoNext, silent: r.NoSubtitles}
 	p.audio = slices.Clone(r.AudioLanguages)
 	if p.subs = slices.Clone(r.SubtitleLanguages); len(p.subs) == 0 {
 		p.subs = d.PreferredLanguages
@@ -64,7 +65,6 @@ func (a *App) OpenPlayer(ctx context.Context, r PlayRequest) (*Playback, error) 
 	progress, release := p.Subscribe()
 	settings, stop := p.Subscribe()
 	tracker := watch.New(d.Store, d.Policy, d.Clock, assetID)
-	tracker.Owner = a.currentOwner
 	tracker.OnError = func(err error) {
 		d.Logger.Error("checkpoint", "error", err)
 		p.trackErr = err

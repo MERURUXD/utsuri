@@ -16,6 +16,9 @@ type Options struct {
 	AutoAdvance bool
 	// OpenTimeout defaults to 30 seconds.
 	OpenTimeout time.Duration
+	// Owner runs on the session loop at the first play of each generation.
+	// It must be a nonblocking read of the current account ID.
+	Owner func() int
 }
 
 // Player serializes state changes separately from potentially blocking engine calls.
@@ -46,6 +49,7 @@ type session struct {
 	list          []Item
 	subs          map[*subscription]bool
 	dead, paused  bool
+	ownerSet      bool
 	timer         *time.Timer
 	lastPosition  time.Time
 	target, sent  time.Duration
@@ -277,7 +281,7 @@ func (s *session) open(index int) error {
 	}
 	s.itemCtx, s.cancel = context.WithCancel(s.life)
 	s.timer = time.NewTimer(s.opts.OpenTimeout)
-	s.paused = false
+	s.paused, s.ownerSet = false, false
 	s.tracks, s.unsent = false, false
 	s.lastPosition = time.Time{}
 	s.emit(UpdateState)
@@ -471,6 +475,11 @@ func (s *session) setPauseState(v bool) {
 	s.State = StatePlaying
 	if v {
 		s.State = StatePaused
+	} else if !s.ownerSet && s.opts.Owner != nil {
+		// A paused open has no viewer yet. Resuming a viewing keeps its
+		// original owner, including the signed-out library (zero).
+		s.Owner = s.opts.Owner()
+		s.ownerSet = true
 	}
 	s.watchLoad()
 	s.emit(UpdateState)

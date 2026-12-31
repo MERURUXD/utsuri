@@ -28,6 +28,7 @@ type Item struct {
 type Snapshot struct {
 	Generation Generation
 	State      State
+	Owner      int // account at first play, zero before playback or when signed out
 	Item       Item
 	Index      int // -1 when nothing is selected
 	Position   time.Duration

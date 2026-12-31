@@ -15,7 +15,6 @@ type Tracker struct {
 	resolve func(playback.Item) (domain.AssetID, bool)
 	// OnError runs synchronously on the Run goroutine. Set it before Run.
 	OnError func(error)
-	Owner   func() int
 }
 
 func New(store Store, policy Policy, clock func() time.Time, resolve func(playback.Item) (domain.AssetID, bool)) *Tracker {
@@ -297,12 +296,10 @@ func (t *Tracker) Run(ctx context.Context, updates <-chan playback.Update) error
 				if !ok {
 					continue
 				}
-				active = &viewing{history: domain.WatchHistory{
+				// Checkpoints may have delayed delivery past an account switch.
+				active = &viewing{owner: new(s.Owner), history: domain.WatchHistory{
 					AssetID: id, StartedAt: now, StartPos: s.Position, EndPos: s.Position,
 				}}
-				if t.Owner != nil {
-					active.owner = new(t.Owner())
-				}
 				flush(ctx, now, true)
 			}
 			if active.observe(u, now, at, t.policy) {
