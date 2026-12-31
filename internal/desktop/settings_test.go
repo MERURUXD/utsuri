@@ -1,0 +1,150 @@
+package desktop
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"utsuri/internal/domain"
+)
+
+func TestSettingsKeyboardNavigation(t *testing.T) {
+	r := newRig(t)
+	w := ui.NewTester(r.desk.SettingsView, 560, 480)
+	defer w.Close()
+	w.SetPreferences(ui.Preferences{ReduceMotion: true})
+	w.Key(0, ui.KeyTab)
+	for _, step := range []struct {
+		key  ui.Key
+		page string
+	}{
+		{ui.KeyRight, "播放"},
+		{ui.KeyEnd, "字幕和音轨"},
+		{ui.KeyHome, "通用"},
+	} {
+		w.Key(0, step.key)
+		tab, ok := w.AccessByRole(ui.RoleTab, step.page)
+		if !ok || !tab.Selected || !tab.Focused {
+			t.Fatalf("tab %q after %v: %+v", step.page, step.key, tab)
+		}
+		if _, ok := w.AccessByRole(ui.RoleTabPanel, step.page); !ok {
+			t.Fatalf("missing page %q", step.page)
+		}
+	}
+	w.Key(0, ui.KeyTab)
+	for _, step := range []struct {
+		key         ui.Key
+		name, value string
+	}{
+		{ui.KeyHome, "浅色", "light"},
+		{ui.KeyRight, "深色", "dark"},
+		{ui.KeyEnd, "跟随系统", "system"},
+	} {
+		w.Key(0, step.key)
+		radio, ok := w.AccessByRole(ui.RoleRadio, step.name)
+		if !ok || !radio.Checked || !radio.Focused || r.prefs.Get().Appearance != step.value {
+			t.Fatalf("appearance after %v: %+v, saved %q", step.key, radio, r.prefs.Get().Appearance)
+		}
+	}
+	if len(w.Untracked()) != 0 || len(w.StaticEffects()) != 0 {
+		t.Fatal(w.Untracked(), w.StaticEffects())
+	}
+}
+
+func TestSettingsKeepsFolderValueAndControlsTogether(t *testing.T) {
+	r := newRig(t, "灯塔")
+	r.see("最近添加")
+	w := ui.NewTester(r.desk.SettingsView, 560, 480)
+	defer w.Close()
+	var wide float32
+	for _, width := range []float32{560, 900, 1280} {
+		w.Resize(width, 620)
+		link, ok := w.AccessByRole(ui.RoleButton, "媒体库文件夹")
+		if !ok || link.Value != "1 个" || link.Bounds.Center().X != width/2 {
+			t.Fatalf("folder row at %v: %+v", width, link)
+		}
+		if width == 900 {
+			wide = link.Bounds.W
+		}
+		if width == 1280 && link.Bounds.W != wide {
+			t.Fatalf("settings keep stretching across the window: %v to %v", wide, link.Bounds.W)
+		}
+		scan, ok := w.AccessByRole(ui.RoleSwitch, "启动时自动扫描")
+		if !ok || scan.Bounds.H < scan.UnclippedBounds.H-0.5 || scan.Bounds.X+scan.Bounds.W > link.Bounds.X+link.Bounds.W {
+			t.Fatalf("scan switch at %v: %+v", width, scan)
+		}
+	}
+}
+
+func TestSettingsLongNicknameKeepsSignOutInPlace(t *testing.T) {
+	r, _ := signedInLibrary(t)
+	d := r.desk
+	w := ui.NewTester(d.SettingsView, 560, 480)
+	defer w.Close()
+	drainDownloads(r)
+	w.Advance(time.Second)
+	w.Scroll(ui.Point{X: 280, Y: 360}, 0, 360)
+	w.Advance(time.Second)
+	before, ok := w.AccessByRole(ui.RoleButton, "退出登录")
+	if !ok || before.Offscreen || before.Bounds.H < before.UnclippedBounds.H-0.5 {
+		t.Fatalf("sign out not visible: %+v", before)
+	}
+
+	v := d.account.Peek()
+	v.me.Nickname = strings.Repeat("海上有一座灯塔", 12)
+	d.account.Set(v)
+	w.Advance(time.Second)
+	after, ok := w.AccessByRole(ui.RoleButton, "退出登录")
+	if !ok || after.Bounds != before.Bounds {
+		t.Fatalf("sign out moved from %v to %v", before.Bounds, after.Bounds)
+	}
+	name, ok := w.AccessNamed(v.me.Nickname)
+	if !ok || name.Bounds.X+name.Bounds.W > after.Bounds.X {
+		t.Fatalf("nickname overlaps sign out: %+v", name)
+	}
+	w.MoveTo(name.Bounds.Center())
+	w.Advance(time.Second)
+	if strings.Count(strings.Join(w.Texts(), "\n"), v.me.Nickname) != 2 {
+		t.Fatalf("missing full nickname in tooltip: %q", w.Texts())
+	}
+}
+
+func TestSettingsImportKeepsConflictsWithBothChoices(t *testing.T) {
+	r := newRig(t)
+	busy := ui.NewSignal(false)
+	preview := domain.ImportPreview{Subjects: 1940, Ratings: 884, Episodes: 10925, Conflicts: 12}
+	w := ui.NewTester(func() { r.desk.importChoice(preview, busy.Get) }, 360, 200)
+	defer w.Close()
+	for _, locked := range []bool{false, true} {
+		busy.Set(locked)
+		w.Frame()
+		for _, label := range []string{"保留在本机", "合并"} {
+			b, ok := w.AccessByRole(ui.RoleButton, label)
+			if !ok || b.Offscreen || b.Disabled != locked || !strings.Contains(b.Description, "12 项冲突") || !strings.Contains(b.Description, "10925 集进度") {
+				t.Errorf("%q locked=%t: %+v", label, locked, b)
+			}
+		}
+	}
+}
+
+func TestSettingsTabsClearWindowControls(t *testing.T) {
+	r := newRig(t)
+	w := ui.NewTester(r.desk.SettingsView, 560, 480)
+	defer w.Close()
+	for _, bar := range []ui.TitleBar{
+		{Left: 76, ControlsLeft: 18, Bottom: 28},
+		{Right: 138, Bottom: 32},
+	} {
+		w.SetTitleBar(bar)
+		tabs, ok := w.AccessByRole(ui.RoleTabList, "设置")
+		b := tabs.Bounds
+		if !ok || b.Y < bar.Bottom && (b.X < bar.Left || b.X+b.W > 560-bar.Right) {
+			t.Fatalf("tab strip %v overlaps window controls %+v", b, bar)
+		}
+		if w.DragRegionAt(b.Center()) || !w.DragRegionAt(ui.Point{X: b.X - 12, Y: b.Center().Y}) {
+			t.Fatal("expected a drag region beside the tabs only")
+		}
+	}
+}

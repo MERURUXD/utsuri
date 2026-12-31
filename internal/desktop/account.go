@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/domain"
@@ -77,7 +78,19 @@ func (d *desk) accountGroup() {
 					label = "已登录"
 				}
 			}
-			line(label, note, func() { plainButton(action, nil, do).Disabled(func() bool { return d.syncBusy.Get() || v.busy }) })()
+			ui.Row().Style(s.MinHeight(64), s.Padding(8, rowInset), s.Gap(16)).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+					ui.Text(label).Style(strong, cut).TooltipTruncated()
+					if note != "" {
+						n := ui.Text(note).Style(small)
+						if v.problem != "" {
+							n.Role(ui.RoleAlert).Style(s.TextColor(danger))
+						}
+					}
+				})
+				button(action, dressing{dress: secondary, size: small32}, do).
+					Description(note).Busy(v.busy).Disabled(func() bool { return d.syncBusy.Get() || v.busy })
+			})
 		})
 	})
 }

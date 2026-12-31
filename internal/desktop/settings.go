@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"path/filepath"
 	"strconv"
 
@@ -10,52 +11,70 @@ import (
 	"utsuri/internal/settings"
 )
 
-const tabW, tabGap = 84, 8 // of the pages of settings
+const (
+	tabW, tabGap   = 112, 4
+	settingsWidth  = 640
+	settingsEdge   = 24
+	settingsRadius = 16
+	// The accent picker and the rows shared with menus already inset by 14.
+	rowInset   = 14
+	groupInset = 16
+	groupGap   = 24
+)
 
 // SettingsView is the window of settings.
 func (d *Desk) SettingsView() {
 	c := ui.Current()
 	d.themes(c)
 	tab := ui.NewSignal(0)
-	way := float32(0)
 	tabs := []struct {
 		name string
 		icon *mark
 		page func(*ui.Context)
 	}{{"通用", iconGear, d.general}, {"播放", iconFilm, d.watching}, {"字幕和音轨", iconSubtitles, d.languages}}
+	// Keep the tabs beside the traffic lights. Where window controls reach
+	// into the centered strip, put the strip just below them.
+	frame, size := c.TitleBar(), c.Size()
+	top := func() float32 {
+		b := frame.Get()
+		width := float32(len(tabs)*(tabW+tabGap) - tabGap)
+		if (size.Get().Width-width)/2 < max(b.Left, b.Right)+contentStep {
+			return b.Bottom + 4
+		}
+		return 4
+	}
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(ground), s.FontSize(13), s.TextColor(ink)).Children(func() {
-		ui.Column().DragWindow().Style(s.NoShrink(true), s.Align(s.Center), s.Background(surface), s.Padding(11, 0, 12, 0), s.Gap(10)).Children(func() {
-			ui.Text(func() string { return tabs[tab.Get()].name }).ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: enterTime}}).Style(s.FontWeight(s.Semibold), s.FixedLineHeight(20))
-			ui.Row().Style(s.Gap(tabGap)).Children(func() {
+		ui.Column().DragWindow().Style(s.NoShrink(true), s.Align(s.Center), s.Background(surface), s.PaddingTop(top), s.PaddingBottom(4)).Children(func() {
+			bar := ui.TabsBase(tab)
+			bar.List.Label("设置").Style(s.Gap(tabGap)).Children(func() {
 				spot := ui.AnimateTo(func() float32 { return float32(tab.Get()) * (tabW + tabGap) }, slide)
 				live(ui.Box().PassThrough(true).AccessHidden(true).Style(cover), func() { spot.Get() }, func(p *ui.Painter, r ui.Rect) {
-					p.Fill(ui.Rect{X: r.X + spot.Peek(), Y: r.Y, W: tabW, H: r.H}, raised, 10)
+					p.Fill(ui.Rect{X: r.X + spot.Peek(), Y: r.Y, W: tabW, H: r.H}, picked, 12)
 				})
 				for i, t := range tabs {
 					on := func() bool { return tab.Get() == i }
-					b := ui.ButtonBase()
+					b := bar.Tab().Label(t.name)
 					over := hovering(b)
-					b.Role(ui.RoleTab).Checked(on).OnClick(func() {
-						way = 8
-						if i < tab.Peek() {
-							way = -8
-						}
-						tab.Set(i)
-					}).Style(s.Width(tabW), s.Height(50), s.Radius(10), s.TextColor(muted), fadeColors, s.Checked(s.TextColor(accent))).Children(func() {
-						underlay(over, on, 10)
-						ui.Column().Style(cover, center, s.Gap(2)).Children(func() {
-							glyph(t.icon, 18)
-							ui.Text(t.name).Style(s.FontSize(12), s.FontWeight(s.Semibold))
-						})
+					b.Style(s.Width(tabW), s.Height(barHeight), s.Radius(12), center, s.Gap(contentStep),
+						s.FontWeight(s.Semibold), s.TextColor(muted), fadeColors, s.Checked(s.TextColor(accent))).Children(func() {
+						underlay(over, on, 12)
+						glyph(t.icon, 16, over, on)
+						ui.Text(t.name).Style(s.NoWrap(true))
 					})
 				}
 			})
 		})
-		ui.Box().Style(s.Height(1), s.NoShrink(true), s.Background(border))
+		ui.Box().Style(s.Height(1), s.NoShrink(true), s.Background(hairline))
 		ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+			previous := 0
 			ui.DynamicOn(tab.Get, func(i int) {
+				way := float32(cmp.Compare(i, previous) * contentStep)
+				previous = i
 				ui.ScrollView().Style(cover, from(way, 0)).Children(func() {
-					ui.Column().Style(s.Padding(20, 24, 28, 24), s.Gap(18)).Children(func() { tabs[i].page(c) })
+					ui.Column().Role(ui.RoleTabPanel).Label(tabs[i].name).Style(
+						s.Width(s.Fill), s.MaxWidth(settingsWidth+2*settingsEdge), s.AlignSelf(s.Center),
+						s.Padding(16, settingsEdge, 20, settingsEdge), s.Gap(groupGap),
+					).Children(func() { tabs[i].page(c) })
 				})
 			})
 		})
@@ -63,14 +82,14 @@ func (d *Desk) SettingsView() {
 }
 
 func group(title string, rows ...func()) {
-	ui.Column().Style(s.Gap(7)).Children(func() {
+	ui.Column().Style(s.Gap(contentStep)).Children(func() {
 		if title != "" {
-			ui.Text(title).Style(s.FontWeight(s.Semibold), s.PaddingLeft(14))
+			ui.Text(title).Role(ui.RoleHeading).Style(h3, s.PaddingLeft(groupInset))
 		}
-		ui.Column().Style(s.Background(surface), s.Radius(14), s.BorderWidth(1), s.BorderColor(border)).Children(func() {
+		ui.Column().Style(s.Background(surface), s.Radius(settingsRadius), s.FontSize(14), s.Padding(0, groupInset-rowInset)).Children(func() {
 			for i, row := range rows {
 				if i > 0 {
-					ui.Box().Style(s.Height(1), s.Background(border))
+					ui.Box().Style(s.Height(1), s.Margin(0, rowInset), s.Background(hairline))
 				}
 				row()
 			}
@@ -78,16 +97,37 @@ func group(title string, rows ...func()) {
 	})
 }
 
-func line(label, note string, control func()) func() {
+func line(label, note string, control func(), needs ...func() bool) func() {
 	return func() {
-		ui.Row().Style(s.MinHeight(46), s.Padding(6, 14), s.Gap(16)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-				ui.Text(label).Style(s.FontWeight(s.Medium))
+		padding := 6
+		if note != "" {
+			padding = 12
+		}
+		row := ui.Row().Style(s.MinHeight(46), s.Padding(padding, rowInset), s.Gap(16))
+		if len(needs) != 0 {
+			row.Disabled(func() bool {
+				for _, enabled := range needs {
+					if !enabled() {
+						return true
+					}
+				}
+				return false
+			}).DimDisabled(false).Style(s.Disabled(s.TextColor(muted)))
+		}
+		row.Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+				name := ui.Text(label).Style(s.FontWeight(s.Medium))
 				if note != "" {
-					ui.Text(note).Style(small)
+					name.Style(s.FixedLineHeight(20))
+					ui.Text(note).Style(small, s.FixedLineHeight(16))
 				}
 			})
-			control()
+			// Keep the disclosure readable when its control is unavailable.
+			if len(needs) != 0 {
+				ui.Row().Style(s.Disabled(s.Opacity(0.5))).Children(control)
+			} else {
+				control()
+			}
 		})
 	}
 }
@@ -97,42 +137,32 @@ func (d *desk) flag(label, note string, get func(*settings.Settings) *bool, then
 }
 
 func (d *desk) flagWhen(label, note string, get func(*settings.Settings) *bool, enabled func() bool, then ...func()) func() {
-	return func() {
-		off := func() bool { return enabled != nil && !enabled() }
-		ui.Row().Style(s.MinHeight(46), s.Padding(6, 14), s.Gap(16)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.When(off, s.Opacity(0.5))).Children(func() {
-				ui.Text(label).Style(s.FontWeight(s.Medium))
-				if note != "" {
-					ui.Text(note).Style(small)
-				}
-			})
-			v := d.prefs.Peek()
-			on := ui.NewSignal(*get(&v))
-			// Another control can change it too.
-			ui.Watch(func() bool { v := d.prefs.Get(); return *get(&v) }, func(v, _ bool) { on.Set(v) })
-			sw := toggle(on, label).OnChange(func() {
-				d.set(func(v *settings.Settings) { *get(v) = on.Peek() })
-				for _, fn := range then {
-					fn()
-				}
-			})
-			if enabled != nil {
-				sw.Disabled(off)
+	control := func() {
+		v := d.prefs.Peek()
+		on := ui.NewSignal(*get(&v))
+		// Another control can change it too.
+		ui.Watch(func() bool { v := d.prefs.Get(); return *get(&v) }, func(v, _ bool) { on.Set(v) })
+		toggle(on, label).Description(note).OnChange(func() {
+			d.set(func(v *settings.Settings) { *get(v) = on.Peek() })
+			for _, fn := range then {
+				fn()
 			}
 		})
 	}
+	if enabled == nil {
+		return line(label, note, control)
+	}
+	return line(label, note, control, enabled)
 }
 
 func (d *desk) pick(label, now string, options []string, name func(string) string, set func(*settings.Settings, string), needs ...func() bool) func() {
 	return line(label, "", func() {
 		v := ui.NewSignal(now)
-		in := ui.SelectNamed(v, options, name).Label(label).OnChange(func() {
+		ui.SelectNamed(v, options, name).Label(label).OnChange(func() {
 			d.set(func(p *settings.Settings) { set(p, v.Peek()) })
-		}).Style(s.Radius(8), s.Background(raised), s.BorderWidth(0), s.FontWeight(s.Medium))
-		for _, ok := range needs {
-			in.Disabled(func() bool { return !ok() })
-		}
-	})
+		}).Style(s.MinWidth(120), s.Height(small32.height()), s.Radius(8), s.Background(picked), s.BorderWidth(0),
+			s.FontSize(13), s.FontWeight(s.Medium), s.FontFeatures("tnum"), s.Hover(s.Background(raised)), s.Pressed(s.Background(raisedUp)))
+	}, needs...)
 }
 
 // link is a row that leads to a page of the main window.
@@ -142,12 +172,14 @@ func (d *desk) link(label string, value func() string, do func()) func() {
 
 func settingLink(label string, value func() string, do func()) func() {
 	return func() {
-		ui.ButtonBase().Label(label).OnClick(do).Style(
-			s.Width(s.Fill), s.MinHeight(46), s.Padding(6, 14), s.Gap(8), s.Radius(13), s.Justify(s.Start), fadeColors, s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown)),
+		b := ui.ButtonBase().Label(label).Value(value).OnClick(do)
+		over := hovering(b)
+		b.Style(
+			s.Width(s.Fill), s.MinHeight(46), s.Padding(6, rowInset), s.Gap(contentStep), s.Radius(12), s.Justify(s.Start), fadeColors, s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown)),
 		).Children(func() {
-			ui.Text(label).Style(s.Grow(1), s.TextAlign(s.Start), s.FontWeight(s.Medium))
-			ui.Text(value).Style(s.TextColor(muted), cut, s.MaxWidth(240)).TooltipTruncated()
-			glyph(iconChevronRight, 14).Style(s.TextColor(muted))
+			ui.Text(label).Style(s.Grow(1), s.NoShrink(true), s.TextAlign(s.Start), s.FontWeight(s.Medium))
+			ui.Text(value).Style(s.TextColor(muted), cut, s.MinWidth(0), s.MaxWidth(300)).TooltipTruncated()
+			glyph(iconChevronRight, 14, over).Style(s.TextColor(muted))
 		})
 	}
 }
@@ -162,59 +194,77 @@ func numbers(v ...float64) []string {
 
 func atof(v string) float64 { n, _ := strconv.ParseFloat(v, 64); return n }
 
-// lookOf is the main window in miniature, in the colors of one theme.
-func (d *desk) lookOf(dark bool) ui.Element {
-	return live(ui.Box(), func() { d.shades.Get() }, func(p *ui.Painter, r ui.Rect) {
-		of := func(c s.Color) s.Color {
-			light, night, _ := c.Pair()
-			if dark {
-				return night
+// The two halves of the system preview share a layout, including the sidebar.
+func (d *desk) lookOf(mode string) ui.Element {
+	return live(ui.Box().AccessHidden(true), func() { d.shades.Get() }, func(p *ui.Painter, r ui.Rect) {
+		draw := func(dark bool) {
+			of := func(c s.Color) s.Color {
+				light, night, _ := c.Pair()
+				if dark {
+					return night
+				}
+				return light
 			}
-			return light
+			main := d.shades.Peek().light
+			if dark {
+				main = d.shades.Peek().dark
+			}
+			side := r.W / 5
+			p.Fill(r, of(ground), 0)
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: side, H: r.H}, of(raised), 0)
+			p.Fill(ui.Rect{X: r.X + 4, Y: r.Y + 12, W: side - 8, H: 8}, main, 4)
+			for i := range 2 {
+				p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + 26 + 10*float32(i), W: side - 16, H: 4}, of(muted).Alpha(0.45), 2)
+			}
+			x := r.X + side + 8
+			p.Fill(ui.Rect{X: x, Y: r.Y + 12, W: r.W * 0.4, H: 6}, of(ink), 3)
+			w := (r.W - side - 16 - 3*4) / 4
+			for i := range 4 {
+				p.Fill(ui.Rect{X: x + float32(i)*(w+4), Y: r.Y + 26, W: w, H: r.H - 34}, of(tone(i+1).color()), 4)
+			}
 		}
-		main := d.shades.Peek().light
-		if dark {
-			main = d.shades.Peek().dark
+		if mode == "system" {
+			draw(false)
+			p.Clip(ui.Rect{X: r.X + r.W/2, Y: r.Y, W: r.W / 2, H: r.H}, 0, func() { draw(true) })
+		} else {
+			draw(mode == "dark")
 		}
-		p.Fill(r, of(ground), 0)
-		p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 16, H: r.H}, of(raised), 0)
-		p.Fill(ui.Rect{X: r.X + 22, Y: r.Y + 9, W: 26, H: 5}, of(ink), 2.5)
-		p.Fill(ui.Rect{X: r.X + 22, Y: r.Y + 18, W: 12, H: 5}, main, 2.5)
-		for i := range 4 {
-			p.Fill(ui.Rect{X: r.X + 22 + 18*float32(i), Y: r.Y + 30, W: 14, H: 20}, of(tone(i).color()), 3)
-		}
+		p.Border(r, hairline, 1, 8)
 	})
 }
 
-func (d *desk) general(*ui.Context) {
-	group("", func() {
-		ui.Row().Style(s.Padding(12, 14), s.Gap(14)).Children(func() {
-			ui.Text("外观").Style(s.FontWeight(s.Medium), s.Grow(1))
-			for _, v := range [][2]string{{"light", "浅色"}, {"dark", "深色"}, {"system", "跟随系统"}} {
-				on := func() bool { return d.prefs.Get().Appearance == v[0] }
-				ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(v[1]).OnClick(func() {
-					d.set(func(p *settings.Settings) { p.Appearance = v[0] })
-				}).Style(s.Direction(s.Vertical), s.Gap(6)).Children(func() {
-					ui.Box().Style(s.Width(96), s.Height(62), s.Radius(12), s.BorderWidth(3), s.BorderColor(func() s.Color {
+func (d *desk) appearance() {
+	ui.RadioGroup(func() {
+		for _, v := range [][2]string{{"light", "浅色"}, {"dark", "深色"}, {"system", "跟随系统"}} {
+			on := func() bool { return d.prefs.Get().Appearance == v[0] }
+			b := ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(v[1])
+			over := hovering(b)
+			b.OnClick(func() {
+				d.set(func(p *settings.Settings) { p.Appearance = v[0] })
+			}).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Direction(s.Vertical), s.Align(s.Stretch), s.Gap(4), s.Radius(12), s.TextColor(muted),
+				fadeColors, s.Hover(s.TextColor(ink)), s.Checked(s.TextColor(accent))).Children(func() {
+				ui.Box().Style(s.Height(80), s.Radius(12), s.BorderWidth(2), s.Padding(2), fadeColors,
+					s.BorderColor(func() s.Color {
 						if on() {
 							return accent
 						}
+						if over() {
+							return border
+						}
 						return s.Transparent
-					}), s.Padding(1), fadeColors).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(8), s.Overflow(s.Clip)).Children(func() {
-							if v[0] != "dark" {
-								d.lookOf(false).Style(s.Grow(1), s.Basis(0), s.Height(s.Fill))
-							}
-							if v[0] != "light" {
-								d.lookOf(true).Style(s.Grow(1), s.Basis(0), s.Height(s.Fill))
-							}
-						})
+					})).Children(func() {
+					ui.Box().Style(s.Grow(1), s.Radius(8), s.Overflow(s.Clip)).Children(func() {
+						d.lookOf(v[0]).Style(cover)
 					})
-					ui.Text(v[1]).Style(s.FontSize(12), s.FontWeight(s.Medium))
 				})
-			}
-		})
-	}, d.accents, d.flag("从封面取色", "", func(v *settings.Settings) *bool { return &v.AccentFromCover }))
+				ui.Text(v[1]).Style(s.TextAlign(s.Center), s.FontWeight(s.Semibold), s.FontSize(13), s.FixedLineHeight(20))
+			})
+		}
+	}).Label("外观").Style(s.Direction(s.Horizontal), s.Gap(12), s.Padding(12, rowInset))
+}
+
+func (d *desk) general(*ui.Context) {
+	group("外观", d.appearance, d.accents, d.flag("从封面取色", "", func(v *settings.Settings) *bool { return &v.AccentFromCover }))
 	group("媒体库",
 		d.link("媒体库文件夹", func() string {
 			if v := d.shelf.Get(); v != nil {
@@ -265,10 +315,12 @@ func (d *desk) general(*ui.Context) {
 			func(v *settings.Settings) *bool { return &v.Artwork },
 			func() bool { return d.prefs.Get().Metadata }))
 	}
-	group("联网", netRows...)
-	if d.calls.artworkAvailable() {
-		ui.Text("This product uses the TMDB API but is not endorsed or certified by TMDB.").Style(small, s.Padding(0, 14), s.MarginTop(-10))
-	}
+	ui.Column().Style(s.Gap(contentStep)).Children(func() {
+		group("联网", netRows...)
+		if d.calls.artworkAvailable() {
+			ui.Text("This product uses the TMDB API but is not endorsed or certified by TMDB.").Style(small, s.Padding(0, groupInset))
+		}
+	})
 }
 
 func (d *desk) watching(*ui.Context) {
@@ -295,12 +347,13 @@ func (d *desk) watching(*ui.Context) {
 func (d *desk) languages(*ui.Context) {
 	v := d.prefs.Peek()
 	size := ui.NewSignal(float64(v.SubtitleScale))
-	ui.Box().Style(s.Height(130), s.Radius(14), s.Overflow(s.Clip)).Children(func() {
-		_, night, _ := tone(0).color().Pair()
-		ui.Box().Style(cover, s.Background(night))
-		ui.Row().Style(cover, s.Align(s.End), s.Justify(s.Center), s.PaddingBottom(14)).Children(func() {
-			ui.Text("那盏灯从来没有熄过。").Style(s.FontSize(func() float32 { return float32(size.Get()) * 0.22 }), s.FontWeight(s.Semibold), s.TextColor(white), ui.TextShadow(0, 1, 3, s.RGBA(0, 0, 0, 0.9)))
-		})
+	_, top, _ := tone(0).color().Pair()
+	_, bottom, _ := ground.Pair()
+	ui.Row().Style(s.Height(132), s.Radius(settingsRadius), s.Overflow(s.Clip),
+		ui.GradientFill(ui.LinearGradient{Angle: 180, From: top, To: bottom}),
+		s.Align(s.End), s.Justify(s.Center), s.PaddingBottom(20)).Children(func() {
+		ui.Text("那盏灯从来没有熄过。").Style(s.FontSize(func() float32 { return float32(size.Get()) * 0.22 }),
+			s.FontWeight(s.Semibold), s.TextColor(white), ui.TextShadow(0, 1, 3, onWhite.Alpha(0.9)))
 	})
 	group("字幕",
 		d.pick("首选字幕", v.SubtitleLanguage, []string{"zh-Hans", "zh-Hant", "ja", "off"}, func(v string) string {
@@ -310,8 +363,9 @@ func (d *desk) languages(*ui.Context) {
 			return language(v)
 		}, func(p *settings.Settings, v string) { p.SubtitleLanguage = v }),
 		line("字幕大小", "下次播放时生效", func() {
-			ui.Text(func() string { return strconv.Itoa(int(size.Get())) + "%" }).Style(s.TextColor(muted), s.Width(44), s.TextAlign(s.End))
-			slider(size, 50, 200, ui.SliderOptions{Step: 5}).Label("字幕大小").Style(s.Width(170)).OnChange(func() {
+			percent := func() string { return strconv.Itoa(int(size.Get())) + "%" }
+			ui.Text(percent).Style(s.TextColor(muted), s.Width(44), s.TextAlign(s.End), s.FontFeatures("tnum"))
+			slider(size, 50, 200, ui.SliderOptions{Step: 5}).Label("字幕大小").Value(percent).Description("下次播放时生效").Style(s.Width(170)).OnChange(func() {
 				d.set(func(p *settings.Settings) { p.SubtitleScale = int(size.Peek()) })
 			})
 		}))

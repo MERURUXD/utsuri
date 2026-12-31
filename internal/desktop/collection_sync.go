@@ -131,7 +131,7 @@ func (d *desk) collectionSettings() {
 			return
 		}
 		if v.failed {
-			group("收藏", line("无法读取同步设置", "", func() { plainButton("重试", nil, d.refreshSyncSettings) }))
+			d.syncError("收藏", "无法读取同步设置", nil)
 			return
 		}
 		o := v.options
@@ -142,14 +142,12 @@ func (d *desk) collectionSettings() {
 		flag := func(label, note string, on, disabled bool, change func(*domain.SyncOptions, bool)) func() {
 			return line(label, note, func() {
 				checked := ui.NewSignal(on)
-				toggle(checked, label).Disabled(func() bool {
-					return locked() || disabled
-				}).OnChange(func() {
+				toggle(checked, label).Description(note).OnChange(func() {
 					next := o
 					change(&next, checked.Peek())
 					d.saveSyncChange(func(ctx context.Context) error { return d.App.SetSyncOptions(ctx, next) })
 				})
-			})
+			}, func() bool { return !locked() && !disabled })
 		}
 		auto := flag("观看时自动收藏", "", !o.NoAutoCollect, false, func(p *domain.SyncOptions, on bool) { p.NoAutoCollect = !on })
 		if !d.App.AccountAvailable() || d.account.Peek().me.ID == 0 {
@@ -161,7 +159,7 @@ func (d *desk) collectionSettings() {
 			auto,
 			flag("公开自动收藏", "", o.Public, o.Disabled || o.NoAutoCollect, func(p *domain.SyncOptions, on bool) { p.Public = on }))
 		if v.previewFailed {
-			group("本机记录", line("无法读取本机记录", "", func() { plainButton("重试", nil, d.refreshSyncSettings).Disabled(locked) }))
+			d.syncError("本机记录", "无法读取本机记录", locked)
 			return
 		}
 		p := v.preview
@@ -171,11 +169,21 @@ func (d *desk) collectionSettings() {
 	})
 }
 
+func (d *desk) syncError(title, message string, locked func() bool) {
+	group(title, func() {
+		ui.Row().Style(s.Padding(12, rowInset), s.Gap(contentStep)).Children(func() {
+			glyph(iconAlert, 16).Style(s.TextColor(danger))
+			ui.Text(message).Role(ui.RoleAlert).Style(s.TextColor(danger), s.Grow(1))
+			retry := button("重试", dressing{dress: secondary, size: small32}, d.refreshSyncSettings)
+			if locked != nil {
+				retry.Disabled(locked)
+			}
+		})
+	})
+}
+
 func (d *desk) importChoice(p domain.ImportPreview, disabled func() bool) {
 	note := fmt.Sprintf("%d 部收藏、%d 个评分、%d 集进度", p.Subjects, p.Ratings, p.Episodes)
-	if p.Conflicts > 0 {
-		note += fmt.Sprintf("，%d 项冲突", p.Conflicts)
-	}
 	choose := func(accept bool) func() {
 		return func() {
 			if d.account.Peek().me.ID != p.Account {
@@ -185,12 +193,20 @@ func (d *desk) importChoice(p domain.ImportPreview, disabled func() bool) {
 		}
 	}
 	group("本机记录", func() {
-		ui.Column().Style(s.Padding(14), s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Padding(16, rowInset), s.Gap(4)).Children(func() {
 			ui.Text("将本机记录合并到当前 Bangumi 账号？").Style(strong)
-			ui.Text(note).Style(small)
-			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
-				plainButton("保留在本机", nil, choose(false)).Disabled(disabled)
-				accentButton("合并", nil, choose(true)).Disabled(disabled)
+			summary := ui.Row().Style(s.Gap(12), s.Wrap(true), s.FontFeatures("tnum")).Children(func() {
+				ui.Text(note).Style(s.TextColor(muted), s.FontSize(13), s.FixedLineHeight(20))
+				if p.Conflicts > 0 {
+					ui.Row().Style(s.NoShrink(true), s.Gap(4), s.TextColor(danger)).Children(func() {
+						glyph(iconAlert, 14)
+						ui.Text(fmt.Sprintf("%d 项冲突", p.Conflicts)).Style(s.FontSize(13), s.FontWeight(s.Medium))
+					})
+				}
+			})
+			ui.Row().Style(s.MarginTop(8), s.Gap(contentStep), s.Justify(s.End)).Children(func() {
+				button("保留在本机", dressing{dress: secondary, size: small32}, choose(false)).DescribedBy(summary).Disabled(disabled)
+				button("合并", dressing{dress: primary, size: small32}, choose(true)).DescribedBy(summary).Disabled(disabled)
 			})
 		})
 	})
