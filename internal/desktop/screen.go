@@ -91,21 +91,28 @@ func (p *player) view() {
 	})
 }
 
+func (p *player) sourceSeries() domain.SeriesID {
+	switch k := p.origin.(type) {
+	case cardKey:
+		return k.series
+	case sceneKey:
+		return k.series
+	case heroKey:
+		return k.series
+	case coverKey:
+		return k.series
+	case stillKey:
+		return p.at.Get().series
+	}
+	return p.req.SeriesID
+}
+
 // source is the color of what was pressed.
 func (p *player) source() tone {
-	switch k := p.origin.(type) {
-	case stillKey:
+	if k, ok := p.origin.(stillKey); ok {
 		return k.tone
-	case cardKey:
-		return k.tone
-	case sceneKey:
-		return toneOf(k.series)
-	case heroKey:
-		return toneOf(k.series)
-	case coverKey:
-		return toneOf(k.series)
 	}
-	return 0
+	return toneOf(p.sourceSeries())
 }
 
 // stage holds the picture. It grows from the card that was pressed, and goes
@@ -189,7 +196,22 @@ func (p *player) stage() {
 
 func (p *player) names() (title, sub string) {
 	b := p.bill.Get()
-	if b == nil || b.series == nil {
+	if b == nil {
+		// Keep the title of the card until the library identifies the file.
+		// Flashing a release filename here also shifts the heading twice.
+		if v, id := p.shelf.Get(), p.sourceSeries(); v != nil && id != 0 {
+			for _, c := range v.cards {
+				if c.Series.ID == id {
+					return c.Series.Title, ""
+				}
+			}
+		}
+		if p.req.Path != "" {
+			return filepath.Base(p.req.Path), ""
+		}
+		return "", ""
+	}
+	if b.series == nil {
 		if v := p.snap.Get().Item.Path; v != "" {
 			return filepath.Base(v), ""
 		}
@@ -228,7 +250,11 @@ func playerShade(angle float32) s.Attr {
 
 func (p *player) statusVisible() bool { return p.err.Get() != nil || p.end.Get() != endNone }
 
-func (p *player) showTransport() bool { return p.controls() && !p.statusVisible() }
+func (p *player) transportUnavailable() bool {
+	return p.statusVisible() || p.open.Get() == nil || p.snap.Get().State == playback.StateOpening && !p.started.Get()
+}
+
+func (p *player) showTransport() bool { return p.controls() && !p.transportUnavailable() }
 
 func (p *player) transport(label string, icon any, side float32, style dress, do func()) ui.Element {
 	return roundButton(label, icon, side, dressing{dress: style}, do).TooltipPlacement(aboveTimeline)
@@ -272,10 +298,10 @@ func (p *player) chrome() {
 	})
 
 	side := func() s.Length { return s.Px(max(16, (p.c.Size().Get().Width-panelW)/2)) }
-	// IgnoreInput keeps idle controls available to screen readers. Only
-	// end and error screens must also cancel a press already in progress.
+	// Idle controls remain available to screen readers. Before playback,
+	// only Back is actionable and the timeline has no meaningful range.
 	ui.Column().Label("播放控制").Material(glassFor(glass.Toolbar, false)).IgnoreInput(func() bool { return !p.showTransport() }).
-		Disabled(p.statusVisible).DimDisabled(false).AccessHidden(p.statusVisible).Style(
+		Disabled(p.transportUnavailable).DimDisabled(false).AccessHidden(p.transportUnavailable).Style(
 		s.Position(s.Absolute), s.Left(side), s.Right(side),
 		s.Bottom(func() s.Length { return s.Px(playerBottom(p.c.Size().Get().Height)) }),
 		s.Padding(panelPad, 20), s.Radius(28),
@@ -353,7 +379,8 @@ func (p *player) timeline() {
 	ui.Row().Style(s.Gap(12)).Children(func() {
 		stamp(func() string { return clock(p.now()) }, s.Start)
 		ui.Box().Style(s.Grow(1), s.Height(timelineH)).Children(func() {
-			bar := ui.SliderBase(at, 0, all, ui.SliderOptions{LargeStep: 60}).Label("播放位置")
+			bar := ui.SliderBase(at, 0, all, ui.SliderOptions{LargeStep: 60}).Label("播放位置").
+				Disabled(func() bool { return p.snap.Get().Duration <= 0 })
 			paintSlider(bar, at, func() (float64, float64) { return 0, all() }, accent, track).Style(cover).
 				OnChange(func() { p.seek(time.Duration(at.Peek() * float64(time.Second))) }).
 				OnHover(func(in bool) {
@@ -387,7 +414,13 @@ func (p *player) timeline() {
 				})
 			})
 		})
-		stamp(func() string { return "-" + clock(p.snap.Get().Duration-p.now()) }, s.End)
+		stamp(func() string {
+			total := p.snap.Get().Duration
+			if total <= 0 {
+				return "–:––"
+			}
+			return "-" + clock(total-p.now())
+		}, s.End)
 	})
 }
 

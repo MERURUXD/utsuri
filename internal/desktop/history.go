@@ -335,7 +335,7 @@ type playedKey struct {
 // several days, so a stillKey would not do.
 type cardKey struct {
 	playedKey
-	tone tone
+	series domain.SeriesID
 }
 
 // diaryCard is a card. The last play of the day decides what it says.
@@ -358,14 +358,7 @@ type diaryCard struct {
 	x, y    float32
 }
 
-func (c diaryCard) tone() tone {
-	if c.series == 0 {
-		return 0
-	}
-	return toneOf(c.series)
-}
-
-func (c diaryCard) picture() cardKey { return cardKey{c.key, c.tone()} }
+func (c diaryCard) picture() cardKey { return cardKey{c.key, c.series} }
 
 type runKey struct {
 	series domain.SeriesID
@@ -881,7 +874,7 @@ func (d *diary) cardPicture(day *ui.Store[diaryDay], v *ui.Store[diaryCard], wid
 			return l
 		}, func(l look) {
 			ui.Box().Style(cover, s.When(l.disabled, s.Opacity(0.5))).Children(func() {
-				d.picture(key.tone, l.sizes, l.still, l.cover, l.number, l.unknown, l.veil)
+				d.picture(toneOf(key.series), l.sizes, l.still, l.cover, l.number, l.unknown, l.veil)
 			})
 		})
 		ui.Box().PassThrough(true).AccessHidden(true).Style(cover, s.Radius(diaryRadius), s.BorderWidth(1), s.BorderColor(hairline))

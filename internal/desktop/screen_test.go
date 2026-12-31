@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,54 @@ import (
 	"utsuri/internal/domain"
 	"utsuri/internal/playback"
 )
+
+func TestPlayerOpeningKeepsTitleAndBackUntilControlsWork(t *testing.T) {
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	m := playback.NewMock()
+	m.HoldOpen = true
+	r := newRigWith(t, func(deps *app.Deps, _ string) {
+		deps.Engine = func() (playback.Backend, error) {
+			<-gate
+			return m, nil
+		}
+	}, "星海")
+	r.see("开始播放")
+	r.press("开始播放")
+	p := r.desk.player.Peek()
+	r.until("picture covers the page", r.desk.under.Peek)
+	r.Advance(time.Second)
+	if title, _ := p.names(); title != "星海" || !r.HasText("星海") {
+		t.Errorf("the known title disappeared while opening: %q", title)
+	}
+	check := func() {
+		t.Helper()
+		if !r.shows("返回") || !r.HasText("正在打开") {
+			t.Error("the user needs feedback and a way back")
+		}
+		if p.showTransport() || r.shows("播放位置") || r.shows("播放或暂停") {
+			t.Error("inert controls offered before playback")
+		}
+	}
+	check()
+	release()
+	r.until("file opening", func() bool { return p.open.Peek() != nil && len(m.State().Opens) == 1 })
+	check()
+	emitPlayerEvent(t, m, playback.EventLoaded, playback.OutcomeNone)
+	r.until("controls ready", func() bool { return p.playing() && r.shows("播放或暂停") })
+	r.Advance(enterTime)
+	if b, ok := r.AccessNamed("播放位置"); !ok || b.Disabled {
+		t.Error("seek control unavailable after load")
+	}
+	unknown := p.snap.Peek()
+	unknown.Duration = 0
+	p.snap.Set(unknown)
+	r.Advance(enterTime)
+	if b, ok := r.AccessNamed("播放位置"); !ok || !b.Disabled || r.HasText("-0:00") {
+		t.Error("an unknown duration offered a fictitious seek range")
+	}
+}
 
 func TestPlayerControlLayout(t *testing.T) {
 	r, p := danmakuPlayer(t, "")
