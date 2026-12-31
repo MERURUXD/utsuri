@@ -157,7 +157,7 @@ func (p *player) stage(root ui.Element, secondPress *ui.Signal[bool]) {
 		})
 		p.drawDanmaku()
 		// MyGo restarts the click count on a different target. Let a second
-		// press through the controls the first one revealed, just for hit testing.
+		// press through controls that woke or finished loading between clicks.
 		var revealed bool
 		root.ObserveInput(func(e ui.InputEvent) {
 			if e.Kind == ui.InputPointerDown && e.Button == 0 {
@@ -171,7 +171,7 @@ func (p *player) stage(root ui.Element, secondPress *ui.Signal[bool]) {
 			if e.Kind != ui.PointerPress || e.Button != 0 {
 				return
 			}
-			revealed = e.Clicks == 1 && !p.controls()
+			revealed = e.Clicks == 1 && !p.showTransport()
 			if e.Clicks == 2 {
 				p.ToggleFullScreen()
 			}

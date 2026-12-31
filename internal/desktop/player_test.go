@@ -190,6 +190,28 @@ func TestPlayerDoubleClickOverHiddenControls(t *testing.T) {
 	}
 }
 
+func TestPlayerDoubleClickAcrossFileLoad(t *testing.T) {
+	r, p, m := heldPlayer(t)
+	full := 0
+	r.desk.ToggleFullScreen = func() { full++ }
+	r.Advance(time.Second)
+	at := r.middle("静音")
+	r.MoveTo(at)
+	r.Key(0, ui.KeyN)
+	r.until("opening next episode", func() bool {
+		return len(m.State().Opens) == 2 && p.controls() && !p.showTransport()
+	})
+	r.Advance(enterTime)
+	r.ClickAt(at)
+	emitPlayerEvent(t, m, playback.EventLoaded, playback.OutcomeNone)
+	r.until("controls reappear", p.showTransport)
+	r.Advance(enterTime)
+	r.ClickCount(at, 2)
+	if full != 1 || m.State().Muted {
+		t.Fatalf("the second click reached the new controls: fullscreen toggles %d, muted %t", full, m.State().Muted)
+	}
+}
+
 func TestPlayerRevealedControlsTakeNewClicks(t *testing.T) {
 	r, p, m := heldPlayer(t)
 	r.SetPreferences(ui.Preferences{ReduceMotion: true})
