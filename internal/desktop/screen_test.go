@@ -63,6 +63,30 @@ func TestPlayerOpeningKeepsTitleAndBackUntilControlsWork(t *testing.T) {
 	}
 }
 
+func TestPlayerBackBeforeEngineReady(t *testing.T) {
+	started, ready := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(ready) })
+	defer release()
+	m := playback.NewMock()
+	r := newRigWith(t, func(deps *app.Deps, _ string) {
+		deps.Engine = func() (playback.Backend, error) {
+			close(started)
+			<-ready
+			return m, nil
+		}
+	}, "星海")
+	r.see("开始播放")
+	r.press("开始播放")
+	waitChan(r, started)
+	r.Advance(time.Second)
+	r.press("返回")
+	release()
+	r.until("late engine closed", func() bool { return m.State().Closed })
+	if len(m.State().Opens) != 0 {
+		t.Fatal("opened a file after Back")
+	}
+}
+
 func TestPlayerOpeningNextKeepsPreviousSurfaceOutOfControls(t *testing.T) {
 	r, p, m := heldPlayer(t)
 	// The same video surface stays ready while mpv opens the next file.

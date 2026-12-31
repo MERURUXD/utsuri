@@ -304,6 +304,33 @@ func TestPlayerDoubleClickOverHiddenControls(t *testing.T) {
 	}
 }
 
+func TestPlayerBackWhileOpeningNext(t *testing.T) {
+	r, p, m := heldPlayer(t)
+	r.Key(0, ui.KeyN)
+	r.until("second file opening", func() bool {
+		return len(m.State().Opens) == 2 && p.snap.Peek().State == playback.StateOpening
+	})
+	updates, off := p.open.Peek().Subscribe()
+	defer off()
+	r.press("返回")
+	// Don't advance the animation clock. A load that finishes during the
+	// return animation must not start playback or create a history entry.
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case u, ok := <-updates:
+			if !ok || u.Kind == playback.UpdateItemEnded {
+				return
+			}
+			if u.Snapshot.State == playback.StatePlaying {
+				t.Fatal("new episode played after Back")
+			}
+		case <-deadline:
+			t.Fatal("opening episode left active during the return animation")
+		}
+	}
+}
+
 func TestPlayerSecondNextPressDoesNotPauseTheNewFile(t *testing.T) {
 	r, p, m := heldPlayer(t)
 	full := 0

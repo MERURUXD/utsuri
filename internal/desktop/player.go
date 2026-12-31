@@ -652,7 +652,11 @@ func (p *player) quit(then func()) {
 	if p.entered && p.full() && then == nil {
 		p.ToggleFullScreen()
 	}
-	if p.playing() {
+	if p.snap.Peek().State == playback.StateOpening {
+		// A file that finishes opening during the return animation would
+		// start playing and create a history entry after Back.
+		p.cancel()
+	} else if p.playing() {
 		p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Pause(ctx) })
 	}
 	end := func() {
