@@ -338,7 +338,7 @@ func (p *player) do(fn func(context.Context, *app.Playback) error) {
 func (p *player) playing() bool { return p.snap.Get().State == playback.StatePlaying }
 
 func (p *player) toggle() {
-	if p.end.Peek() == endNone {
+	if p.err.Peek() == nil && p.end.Peek() == endNone {
 		p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Toggle(ctx) })
 	}
 	p.wake()
@@ -507,6 +507,8 @@ func (p *player) wake() {
 
 func (p *player) keep(open bool) {
 	if open {
+		// Assistive technology can open a menu while the controls are idle.
+		p.bar.Set(true)
 		p.hold.Set(p.hold.Peek() + 1)
 	} else {
 		p.hold.Set(max(0, p.hold.Peek()-1))

@@ -188,8 +188,7 @@ func TestDanmakuOnlineConsentAndHiddenWithoutKeys(t *testing.T) {
 		}
 		p := startOnlinePlayer(t, r)
 		waitReady(r, func() bool { return p.danmaku.status.Peek() == danmakuReady })
-		r.press("弹幕")
-		r.rest()
+		openDanmakuMenu(r)
 		for _, forbidden := range []string{"选择弹幕…", "未匹配到弹幕", "重新获取", "恢复自动匹配"} {
 			if r.HasText(forbidden) {
 				t.Errorf("online item %q shown without keys", forbidden)
@@ -225,8 +224,7 @@ func TestDanmakuOnlineConsentAndHiddenWithoutKeys(t *testing.T) {
 		if p.danmaku.source.Peek() != app.DanmakuFile || len(p.danmaku.list.Peek().all) != 1 {
 			t.Fatalf("expected sidecar while offline: source=%v list=%+v", p.danmaku.source.Peek(), p.danmaku.list.Peek())
 		}
-		r.press("弹幕")
-		r.rest()
+		openDanmakuMenu(r)
 		if !r.HasText("本地文件") || !r.HasText("1 条") {
 			t.Fatalf("menu did not show local source: %q", r.Texts())
 		}
@@ -258,8 +256,7 @@ func TestDanmakuOnlineCandidateChoiceAndManualActions(t *testing.T) {
 	p := startOnlinePlayer(t, r)
 	waitReady(r, func() bool { return p.danmaku.status.Peek() == danmakuReady })
 
-	r.press("弹幕")
-	r.rest()
+	openDanmakuMenu(r)
 	for _, want := range []string{"未匹配到弹幕", "星海 第1话 启程", "星海 OVA 第1话", "选择弹幕…", "重新获取"} {
 		if !r.HasText(want) {
 			t.Fatalf("missing %q in %q", want, r.Texts())
@@ -279,8 +276,7 @@ func TestDanmakuOnlineCandidateChoiceAndManualActions(t *testing.T) {
 	}
 
 	// Reopen menu: shows title, count, and manual actions.
-	r.press("弹幕")
-	r.rest()
+	openDanmakuMenu(r)
 	for _, want := range []string{"星海 第1话 启程", "弹弹play，2 条", "选择弹幕…", "重新获取", "恢复自动匹配"} {
 		if !r.HasText(want) {
 			t.Fatalf("missing %q in %q", want, r.Texts())
@@ -349,8 +345,7 @@ func TestDanmakuOnlineSearchDialogKeyboardAndKeyIsolation(t *testing.T) {
 	waitReady(r, func() bool { return p.danmaku.status.Peek() == danmakuReady })
 
 	// Open search dialog from menu.
-	r.press("弹幕")
-	r.rest()
+	openDanmakuMenu(r)
 	r.press("选择弹幕…")
 	waitReady(r, func() bool { return r.HasText("选择弹幕") })
 
@@ -428,8 +423,7 @@ func TestDanmakuOnlineSearchDialogKeyboardAndKeyIsolation(t *testing.T) {
 	}
 
 	// Reopen dialog and press Escape: closes dialog, does not leave player.
-	r.press("弹幕")
-	r.rest()
+	openDanmakuMenu(r)
 	r.press("选择弹幕…")
 	waitReady(r, func() bool { return p.danmaku.picker.Peek() })
 	r.Key(0, ui.KeyEscape)
@@ -469,8 +463,7 @@ func TestDanmakuOnlineFollowingEpisodes(t *testing.T) {
 	waitReady(r, func() bool { return p.danmaku.status.Peek() == danmakuReady })
 
 	// Manually link episode 1.
-	r.press("弹幕")
-	r.rest()
+	openDanmakuMenu(r)
 	r.press("星海物语 第1话")
 	waitReady(r, func() bool {
 		return p.danmaku.source.Peek() == app.DanmakuOnline && p.danmaku.title.Peek() == "星海物语 第1话"
@@ -490,8 +483,7 @@ func TestDanmakuOnlineFollowingEpisodes(t *testing.T) {
 	if searches.Load() != 1 {
 		t.Fatalf("expected 1 follow search, got %d", searches.Load())
 	}
-	r.press("弹幕")
-	r.rest()
+	openDanmakuMenu(r)
 	if !r.HasText("星海物语 第2话 潮汐") || !r.HasText("弹弹play，1 条") {
 		t.Fatalf("menu missing followed info: %q", r.Texts())
 	}
@@ -563,8 +555,7 @@ func TestDanmakuOnlineFailureStatesAndNoRetryLoop(t *testing.T) {
 			if got := matchCalls.Load(); got != 1 {
 				t.Fatalf("expected exactly 1 automatic match request, got %d", got)
 			}
-			r.press("弹幕")
-			r.rest()
+			openDanmakuMenu(r)
 			if !r.HasText(tc.wantText) {
 				t.Fatalf("missing %q in %q", tc.wantText, r.Texts())
 			}
@@ -743,8 +734,7 @@ func TestDanmakuOnlineRacesAndStaleResults(t *testing.T) {
 		p := startOnlinePlayer(t, r)
 		waitReady(r, func() bool { return p.danmaku.status.Peek() == danmakuReady })
 
-		r.press("弹幕")
-		r.rest()
+		openDanmakuMenu(r)
 		r.press("选择弹幕…")
 		waitChan(r, searchEntered)
 		r.Key(0, ui.KeyEscape)
@@ -775,8 +765,7 @@ func TestDanmakuFromBilibili(t *testing.T) {
 
 	p := startOnlinePlayer(t, r)
 	waitReady(r, func() bool { return p.danmaku.status.Peek() == danmakuReady })
-	r.press("弹幕")
-	r.rest()
+	openDanmakuMenu(r)
 	if !r.HasText("B 站没有这部番剧") {
 		t.Fatalf("absence not told: %q", r.Texts())
 	}
@@ -793,8 +782,7 @@ func TestDanmakuFromBilibili(t *testing.T) {
 	r.Frame()
 	r.Key(0, ui.KeyEnter)
 	waitReady(r, func() bool { return p.danmaku.source.Peek() == app.DanmakuOnline && p.danmaku.total.Peek() == 2 })
-	r.press("弹幕")
-	r.rest()
+	openDanmakuMenu(r)
 	if !r.HasText("星海 第1话 启程") || !r.HasText("B 站，2 条") {
 		t.Fatalf("source not named: %q", r.Texts())
 	}

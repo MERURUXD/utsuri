@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"utsuri/internal/domain"
 	"utsuri/internal/playback"
 )
 
@@ -172,5 +173,120 @@ func TestPlayerTooltipContrast(t *testing.T) {
 	r.Advance(400 * time.Millisecond)
 	if !p.bar.Peek() || !r.Focused("返回") {
 		t.Error("Tab did not reveal and focus the controls")
+	}
+}
+
+func TestPlayerHiddenControlsGivePressToPicture(t *testing.T) {
+	for _, label := range []string{"返回", "播放位置", "静音", "下一集", "选集", "全屏"} {
+		t.Run(label, func(t *testing.T) {
+			r, p := danmakuPlayer(t, "")
+			m := <-r.mocks
+			r.Resize(900, 600)
+			r.SetTitleBar(ui.TitleBar{ControlsLeft: 78})
+			r.Advance(time.Second)
+			at := r.middle(label)
+			if label == "播放位置" {
+				// The slider slides down on its way out. Stay within both positions.
+				at.Y += 10
+			}
+			r.MoveTo(at)
+			r.Advance(12 * time.Second)
+			v, ok := r.AccessNamed(label)
+			if p.bar.Peek() || !ok || v.Disabled {
+				t.Fatal("idle controls should remain available to assistive technology")
+			}
+			r.ClickAt(at)
+			if p.leaving || p.hold.Peek() != 0 || r.Focused(label) || p.aim.Peek() >= 0 {
+				t.Fatal("press on the picture reached a hidden control")
+			}
+			r.until("picture paused", func() bool { return m.State().Paused })
+			if s := m.State(); len(s.Opens) != 1 || len(s.Seeks) != 0 || s.Muted {
+				t.Fatalf("press changed playback beyond pausing: %+v", s)
+			}
+		})
+	}
+}
+
+func TestPlayerHiddenControlsReleaseKeys(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.SetTitleBar(ui.TitleBar{ControlsLeft: 78})
+	r.Advance(12 * time.Second)
+	r.Key(0, ui.KeyTab)
+	if !r.Focused("返回") || !p.bar.Peek() {
+		t.Fatal("Tab did not reach Back")
+	}
+	r.Advance(12 * time.Second)
+	r.Key(0, ui.KeySpace)
+	if p.leaving || r.Focused("返回") {
+		t.Fatal("hidden Back took Space")
+	}
+	r.until("Space paused playback", func() bool { return p.snap.Peek().State == playback.StatePaused })
+	r.Key(0, ui.KeySpace)
+	r.until("Space resumed playback", func() bool { return p.playing() })
+	r.Advance(12 * time.Second)
+	r.Key(ui.Shift, ui.KeyTab)
+	if !r.Focused("全屏") || !p.bar.Peek() {
+		t.Fatal("Shift+Tab did not reach Fullscreen")
+	}
+}
+
+func TestPlayerHiddenTooltipReleasesEscape(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.SetTitleBar(ui.TitleBar{ControlsLeft: 78})
+	r.MoveTo(r.middle("全屏"))
+	r.Advance(time.Second)
+	if _, ok := r.AccessByRole(ui.RoleTooltip, ""); !ok {
+		t.Fatal("expected fullscreen tooltip")
+	}
+	r.Advance(12 * time.Second)
+	r.Key(0, ui.KeyEscape)
+	if !p.leaving {
+		t.Fatal("hidden tooltip swallowed Escape")
+	}
+}
+
+func TestPlayerStatusExcludesTransport(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.Resize(900, 600)
+	r.Advance(time.Second)
+	at := r.middle("选集")
+	r.press("选集")
+	r.Advance(menuTime)
+	p.end.Set(endNext)
+	r.Advance(time.Second)
+	if p.hold.Peek() != 0 {
+		t.Fatal("menu outlived the transport")
+	}
+	check := func(action string) {
+		t.Helper()
+		if _, ok := r.AccessNamed("播放位置"); ok {
+			t.Error("unavailable transport in accessibility tree")
+		}
+		r.ClickAt(at)
+		if p.hold.Peek() != 0 {
+			t.Fatal("hidden episode menu opened")
+		}
+		found := false
+		for range 6 {
+			r.Key(0, ui.KeyTab)
+			found = found || r.Focused(action)
+			if r.Focused("播放位置") || r.Focused("静音") || r.Focused("选集") || r.Focused("全屏") {
+				t.Fatal("Tab reached hidden playback controls")
+			}
+		}
+		if !found {
+			t.Fatalf("Tab did not reach %s", action)
+		}
+	}
+	check("立即播放")
+	p.end.Set(endNone)
+	p.err.Set(domain.E(domain.CodeOpenFailed, "play", nil))
+	r.Advance(time.Second)
+	check("重试")
+	p.err.Set(nil)
+	r.Advance(time.Second)
+	r.press("选集")
+	if p.hold.Peek() != 1 {
+		t.Fatal("menu inaccessible after recovery")
 	}
 }

@@ -46,7 +46,15 @@ func (p *player) view() {
 		}
 		return s.CursorNone
 	}), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: enterTime}, ExitDuration: openTime}), s.Exit(s.Opacity(0.999)))
-	root.OnPointerMove(func(_, _ float32) { p.wake() })
+	root.OnPointerMove(func(_, _ float32) {
+		// A press can arrive with a move before the next frame. Let the
+		// picture take it while the controls are still out of sight.
+		if p.bar.Peek() {
+			p.wake()
+		} else if p.rest == nil {
+			p.rest = p.c.After(0, p.wake)
+		}
+	})
 	root.Children(func() {
 		p.stage()
 		ui.Show(func() bool { return p.end.Get() != endNone }, p.after)
@@ -61,7 +69,7 @@ func (p *player) view() {
 			}
 		}
 	}
-	ui.Shortcut(0, ui.KeySpace, free(p.toggle))
+	ui.Shortcut(0, ui.KeySpace, p.toggle)
 	ui.Shortcut(0, ui.KeyLeft, free(func() { p.step(-1) }))
 	ui.Shortcut(0, ui.KeyRight, free(func() { p.step(1) }))
 	ui.Shortcut(0, ui.KeyUp, func() { p.volume(p.snap.Peek().Volume + 5) })
@@ -217,20 +225,12 @@ func playerShade(angle float32) s.Attr {
 	}})
 }
 
-func (p *player) showTransport() bool {
-	return p.controls() && p.err.Get() == nil && p.end.Get() == endNone
-}
+func (p *player) statusVisible() bool { return p.err.Get() != nil || p.end.Get() != endNone }
 
-// Tooltips live in a separate layer. Hide them with their anchors, while
-// keeping the controls available to the keyboard and assistive technology.
-func (p *player) controlTip(tip ui.Element) {
-	tip.Hidden(func() bool { return !p.showTransport() })
-}
+func (p *player) showTransport() bool { return p.controls() && !p.statusVisible() }
 
 func (p *player) transport(label string, icon any, side float32, style dress, do func()) ui.Element {
-	b := roundButton(label, icon, side, dressing{dress: style}, do)
-	ui.TooltipBase(b, label, p.controlTip)
-	return b.TooltipPlacement(aboveTimeline)
+	return roundButton(label, icon, side, dressing{dress: style}, do).TooltipPlacement(aboveTimeline)
 }
 
 func (p *player) chrome() {
@@ -242,7 +242,9 @@ func (p *player) chrome() {
 		}
 	})
 	inset := func() float32 { return min(56, max(28, 4*float32(math.Round(float64(p.c.Size().Get().Width)/128)))) }
-	ui.Row().DragWindow().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(80), s.PaddingRight(inset), vanish(p.controls, -10)).Children(func() {
+	// Opacity alone leaves buttons and their tooltips holding clicks, focus and Escape.
+	ui.Row().DragWindow().IgnoreInput(func() bool { return !p.controls() }).Style(
+		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(80), s.PaddingRight(inset), vanish(p.controls, -10)).Children(func() {
 		ui.Row().Style(s.Gap(16), s.MinWidth(0), s.MaxWidth(s.Percent(68)), s.Height(s.Fill),
 			s.PaddingLeft(func() float32 { return max(inset(), frame.Get().ControlsLeft+16) })).Children(func() {
 			// Shade only the title end. Comments crossing the open part of
@@ -255,9 +257,8 @@ func (p *player) chrome() {
 					{Color: white.Alpha(0.08), At: 0.80},
 					{Color: s.Transparent, At: 0.92},
 				}}})
-			back := roundButton("返回", iconChevronLeft, 40, dressing{dress: glassy}, p.back)
-			ui.TooltipBase(back, "返回", func(tip ui.Element) { tip.Hidden(func() bool { return !p.controls() }) })
-			ui.Column().IgnoreInput(func() bool { return !p.controls() }).Style(s.MinWidth(0), s.Gap(4)).Children(func() {
+			roundButton("返回", iconChevronLeft, 40, dressing{dress: glassy}, p.back)
+			ui.Column().Style(s.MinWidth(0), s.Gap(4)).Children(func() {
 				ui.Text(func() string { t, _ := p.names(); return t }).Role(ui.RoleHeading).TruncateMiddle().TooltipTruncated().
 					Style(s.FontSize(18), s.FontWeight(s.Semibold), s.FixedLineHeight(24), s.TextColor(white), cut)
 				sub := ui.NewMemo(func() string { _, t := p.names(); return t })
@@ -272,7 +273,9 @@ func (p *player) chrome() {
 	bottom := func() float32 { return playerBottom(p.c.Size().Get().Height) }
 	ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
 		s.Height(func() s.Length { return s.Px(panelH + bottom() + 132) }), playerShade(0), vanish(p.showTransport, 0))
-	ui.Column().Label("播放控制").Style(s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(inset()) }),
+	// Idle controls stay available to screen readers. End and error actions replace them.
+	ui.Column().Label("播放控制").IgnoreInput(func() bool { return !p.showTransport() }).AccessHidden(p.statusVisible).Style(
+		s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(inset()) }),
 		s.Right(func() s.Length { return s.Px(inset()) }), s.Bottom(func() s.Length { return s.Px(bottom()) }),
 		s.Gap(controlsGap), s.TextColor(white), vanish(p.showTransport, 16)).Children(func() {
 		p.timeline()
@@ -321,10 +324,9 @@ func (p *player) loudness() {
 		}
 		return iconVolume
 	}, large44.height(), ghost, p.mute)
-	volume := paintSlider(ui.SliderBase(level, 0, 100, ui.SliderOptions{Step: 1}), level, func() (float64, float64) { return 0, 100 }, white, track).
-		Label("音量").TooltipPlacement(aboveTimeline).
+	paintSlider(ui.SliderBase(level, 0, 100, ui.SliderOptions{Step: 1}), level, func() (float64, float64) { return 0, 100 }, white, track).
+		Label("音量").Tooltip(func() string { return fmt.Sprintf("%.0f%%", level.Get()) }).TooltipPlacement(aboveTimeline).
 		Style(s.Width(112), s.MarginRight(12)).OnChange(func() { p.volume(level.Peek()) })
-	ui.TooltipBase(volume, func() string { return fmt.Sprintf("%.0f%%", level.Get()) }, p.controlTip)
 }
 
 func (p *player) timeline() {
@@ -379,25 +381,24 @@ func (p *player) timeline() {
 	})
 }
 
-type playerMenuButton struct {
-	ui.Element
-	label string
+func menuIcon(label string, icon *mark) ui.Element {
+	return iconButton(label, icon, large44.height(), nil)
 }
 
-func menuIcon(label string, icon *mark) playerMenuButton {
-	return playerMenuButton{iconButton(label, icon, large44.height(), nil), label}
-}
-
-func (p *player) menu(b playerMenuButton, width float32, fn func(shut func())) {
+func (p *player) menu(b ui.Element, width float32, fn func(shut func())) {
 	open := ui.NewSignal(false)
-	ui.TooltipBase(b.Element, b.label, p.controlTip)
 	b.HasPopup(ui.PopupMenu).TooltipPlacement(aboveTimeline).Style(s.When(open.Get, s.Background(picked))).OnClick(func() { open.Set(!open.Peek()) })
+	ui.Watch(p.statusVisible, func(on, _ bool) {
+		if on {
+			open.Set(false)
+		}
+	})
 	ui.Watch(open.Get, func(on, was bool) {
 		if on != was {
 			p.keep(on)
 		}
 	})
-	floating(b.Element, open, aboveTimeline, width, func() { fn(func() { open.Set(false) }) })
+	floating(b, open, aboveTimeline, width, func() { fn(func() { open.Set(false) }) })
 }
 
 func (p *player) speedMenu() {
@@ -409,12 +410,11 @@ func (p *player) speedMenu() {
 	})
 }
 
-func iconButtonText(label string, text func() string) playerMenuButton {
-	b := ui.ButtonBase().Label(label).Style(fadeColors, s.NoShrink(true), s.Height(40), s.MinWidth(48), s.Padding(0, 12), s.Radius(20),
+func iconButtonText(label string, text func() string) ui.Element {
+	return ui.ButtonBase().Label(label).Tooltip(label).Style(fadeColors, s.NoShrink(true), s.Height(40), s.MinWidth(48), s.Padding(0, 12), s.Radius(20),
 		s.Disabled(s.Opacity(0.45)), s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown))).Children(func() {
 		ui.Text(text).ContentTransition(digit).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.FontFeatures("tnum"), s.NoWrap(true))
 	})
-	return playerMenuButton{b, label}
 }
 
 func trackName(t playback.Track) string {

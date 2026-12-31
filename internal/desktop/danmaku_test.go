@@ -3,7 +3,6 @@ package desktop
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -168,26 +167,23 @@ func danmakuPlayer(t *testing.T, xml string) (*rig, *player) {
 			t.Fatal(err)
 		}
 	}
-	waitDanmaku(r, func() bool { return r.HasText("开始播放") })
+	r.see("开始播放")
 	r.press("开始播放")
 	p := r.desk.player.Peek()
-	waitDanmaku(r, func() bool { return p.snap.Peek().State == playback.StatePlaying && p.danmaku.list.Peek() != nil })
+	r.until("comments loaded", func() bool { return p.snap.Peek().State == playback.StatePlaying && p.danmaku.list.Peek() != nil })
 	// The rig has no video surface. Clear the wait spinner as a first frame would.
 	p.started.Set(true)
 	r.Advance(time.Second)
 	return r, p
 }
 
-func waitDanmaku(r *rig, ready func() bool) {
+func openDanmakuMenu(r *rig) {
 	r.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
-		r.Frame()
-		if ready() {
-			return
-		}
-		runtime.Gosched()
-	}
-	r.Fatalf("player never ready: %q", r.Texts())
+	// Waiting for an online response can outlast the idle timer.
+	r.MoveTo(ui.Point{X: 400, Y: 300})
+	r.Advance(enterTime)
+	r.press("弹幕")
+	r.rest()
 }
 
 func TestDanmakuMenu(t *testing.T) {
@@ -195,8 +191,7 @@ func TestDanmakuMenu(t *testing.T) {
 	if r.FrameRequested() {
 		t.Error("repainting with no comments")
 	}
-	r.press("弹幕")
-	r.rest()
+	openDanmakuMenu(r)
 	for _, label := range []string{"没有弹幕文件", "显示弹幕", "显示区域", "字号", "不透明度"} {
 		if !r.HasText(label) {
 			t.Errorf("missing %q in %q", label, r.Texts())
@@ -253,13 +248,13 @@ func TestDanmakuFrames(t *testing.T) {
 	}
 	r.SetPreferences(ui.Preferences{})
 	r.Key(0, ui.KeySpace)
-	waitDanmaku(r, func() bool { return p.snap.Peek().State == playback.StatePaused })
+	r.until("paused", func() bool { return p.snap.Peek().State == playback.StatePaused })
 	r.rest()
 	if r.FrameRequested() {
 		t.Fatal("paused player keeps repainting")
 	}
 	r.Key(0, ui.KeySpace)
-	waitDanmaku(r, func() bool { return p.snap.Peek().State == playback.StatePlaying })
+	r.until("resumed", func() bool { return p.snap.Peek().State == playback.StatePlaying })
 	r.Advance(time.Second)
 	if !r.FrameRequested() {
 		t.Fatal("frames did not resume")
