@@ -401,6 +401,13 @@ func (p *player) menu(b ui.Element, width float32, fn func(shut func())) {
 		shut()
 		return true
 	})
+	// Tab can continue past a non-modal popover. Once it does, the next
+	// control and its tooltip should have the space to themselves.
+	b.OnFocusLeave(func() {
+		if p.c.KeyDown(ui.KeyTab) {
+			shut()
+		}
+	})
 	ui.Watch(p.statusVisible, func(on, _ bool) {
 		if on {
 			shut()
@@ -547,6 +554,13 @@ func (p *player) addSubtitle(path, title, lang string) {
 	p.listTracks()
 }
 
+// Keep arrows within each set of choices. Tab still moves between
+// versions and episodes, and only Enter or Space activates a row.
+func playerChoices(label string, rows func()) {
+	ui.Column().Role(ui.RoleRadioGroup).Label(label).FocusGroup(ui.Horizontal|ui.Vertical).
+		Style(s.Gap(2), s.NoShrink(true)).Children(rows)
+}
+
 func (p *player) listMenu() {
 	p.menu(menuIcon("选集", iconList), 400, func(shut func()) {
 		ui.DynamicOn(p.bill.Get, func(b *billing) {
@@ -556,49 +570,56 @@ func (p *player) listMenu() {
 			}
 			if len(b.ep.Assets) > 1 {
 				heading("版本")
-				for _, a := range b.ep.Assets {
-					p.version(a, func() bool { return a.Path != "" && a.Path == p.snap.Get().Item.Path }, func() {
-						shut()
-						p.do(func(ctx context.Context, pb *app.Playback) error { return pb.SwitchVersion(ctx, a.Asset.ID) })
-					})
-				}
+				playerChoices("版本", func() {
+					for _, a := range b.ep.Assets {
+						p.version(a, func() bool { return a.Path != "" && a.Path == p.snap.Get().Item.Path }, func() {
+							shut()
+							p.do(func(ctx context.Context, pb *app.Playback) error { return pb.SwitchVersion(ctx, a.Asset.ID) })
+						})
+					}
+				})
 				playerDivider()
 			}
 			heading("选集")
-			for _, e := range b.eps {
-				current := e.Episode.ID == b.ep.Episode.ID
-				index, title := episodeName(e.Episode), e.Episode.Title
-				name := index
-				if title != "" {
-					name += "　" + title
+			playerChoices("剧集", func() {
+				var entry ui.Element
+				for _, e := range b.eps {
+					current := e.Episode.ID == b.ep.Episode.ID
+					index, title := episodeName(e.Episode), e.Episode.Title
+					name := index
+					if title != "" {
+						name += "　" + title
+					}
+					available := local(e) != nil
+					row := playerRow(name, func() {
+						shut()
+						if !current {
+							p.jump(e)
+						}
+					}).Role(ui.RoleRadio).Checked(current).Disabled(!available)
+					row.Children(func() {
+						color := muted
+						if title == "" {
+							color = ink
+						}
+						if current {
+							color = accent
+						}
+						ui.Text(index).Style(s.MinWidth(60), s.NoShrink(true), s.FontFeatures("tnum"), s.FontWeight(s.Semibold), s.TextColor(color))
+						ui.Text(title).Style(body, cut, s.Grow(1), s.MinWidth(0), s.TextAlign(s.Start))
+						if current {
+							glyph(iconPlay, 16).Style(s.TextColor(accent))
+						}
+						if e.Watch.Watched {
+							glyph(iconChecked, 16).Style(s.TextColor(muted))
+						}
+					})
+					if available && (current || !entry.Valid()) {
+						entry = row
+					}
 				}
-				row := playerRow(name, func() {
-					shut()
-					if !current {
-						p.jump(e)
-					}
-				}).Role(ui.RoleRadio).Checked(current).Disabled(local(e) == nil)
-				row.Children(func() {
-					color := muted
-					if title == "" {
-						color = ink
-					}
-					if current {
-						color = accent
-					}
-					ui.Text(index).Style(s.MinWidth(60), s.NoShrink(true), s.FontFeatures("tnum"), s.FontWeight(s.Semibold), s.TextColor(color))
-					ui.Text(title).Style(body, cut, s.Grow(1), s.MinWidth(0), s.TextAlign(s.Start))
-					if current {
-						glyph(iconPlay, 16).Style(s.TextColor(accent))
-					}
-					if e.Watch.Watched {
-						glyph(iconChecked, 16).Style(s.TextColor(muted))
-					}
-				})
-				if current {
-					p.c.Post(func() { row.ScrollIntoView(ui.ScrollIntoViewOptions{}) })
-				}
-			}
+				entry.AutoFocus()
+			})
 		})
 	})
 }

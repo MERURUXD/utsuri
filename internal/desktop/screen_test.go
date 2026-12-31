@@ -341,3 +341,142 @@ func TestPlayerMenuEscapeWithTooltip(t *testing.T) {
 		t.Fatal("Escape should dismiss the menu together with the title tip and restore focus")
 	}
 }
+
+func TestPlayerEpisodeMenuKeys(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	m := <-r.mocks
+	r.Resize(900, 600)
+	r.until("episodes", func() bool { return p.bill.Peek() != nil && len(p.bill.Peek().eps) == 3 })
+	b := *p.bill.Peek()
+	b.eps = slices.Clone(b.eps)
+	b.eps[1].Assets = nil
+	p.bill.Set(&b)
+	r.press("选集")
+	r.Advance(menuTime)
+	check := func(label string) {
+		t.Helper()
+		v, ok := r.AccessByRole(ui.RoleRadio, label)
+		if !ok || !v.Focused || v.Disabled || v.Checked != (label == "第 1 集") {
+			t.Fatalf("expected focus on %q without changing selection: %+v", label, v)
+		}
+	}
+	check("第 1 集")
+	r.Key(0, ui.KeyDown)
+	check("第 3 集")
+	r.Key(0, ui.KeyRight)
+	check("第 1 集")
+	r.Key(0, ui.KeyLeft)
+	check("第 3 集")
+	r.Key(0, ui.KeyUp)
+	check("第 1 集")
+	r.Key(0, ui.KeyEnter)
+	if p.hold.Peek() != 0 || !r.Focused("选集") {
+		t.Fatal("Enter on the current episode should close and return focus")
+	}
+	r.Advance(menuTime)
+	r.Key(0, ui.KeySpace)
+	r.Advance(menuTime)
+	check("第 1 集")
+	r.Key(0, ui.KeyDown)
+	r.Key(0, ui.KeySpace)
+	r.until("third episode playing", func() bool { return p.snap.Peek().Index == 2 && p.playing() })
+	if s := m.State(); p.hold.Peek() != 0 || len(s.Opens) != 2 || len(s.Seeks) != 0 || s.Volume != 100 || s.Paused {
+		t.Fatalf("menu keys leaked to the player: %+v", s)
+	}
+	r.Key(0, ui.KeyDown)
+	r.until("volume shortcut restored", func() bool { return m.State().Volume == 95 })
+	r.Advance(12 * time.Second)
+	r.Key(0, ui.KeySpace)
+	r.until("Space paused the picture", func() bool { return m.State().Paused })
+	if p.hold.Peek() != 0 {
+		t.Fatal("Space reopened the hidden menu")
+	}
+}
+
+func TestPlayerEpisodeMenuScroll(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.until("episodes", func() bool { return p.bill.Peek() != nil && len(p.bill.Peek().eps) == 3 })
+	b := *p.bill.Peek()
+	b.eps = slices.Clone(b.eps)
+	for i := 4; i <= 43; i++ {
+		ep := b.eps[0]
+		n := float64(i)
+		ep.Episode.ID, ep.Episode.Number = domain.EpisodeID(i), &n
+		ep.Episode.Title = strings.Repeat("山谷 ", 15) + "上篇"
+		b.eps = append(b.eps, ep)
+	}
+	b.ep = &b.eps[35]
+	p.bill.Set(&b)
+	r.Resize(900, 600)
+	r.Advance(enterTime)
+	r.press("选集")
+	check := func(n int) {
+		t.Helper()
+		r.Advance(menuTime)
+		ep := b.eps[n-1].Episode
+		label := episodeName(ep)
+		if ep.Title != "" {
+			label += "　" + ep.Title
+		}
+		v, ok := r.AccessByRole(ui.RoleRadio, label)
+		if !ok || !v.Focused || v.Checked != (n == 36) || v.Offscreen || v.Bounds.H+1.1 < v.UnclippedBounds.H || v.Bounds.Y+v.Bounds.H > r.at("播放位置").Y {
+			t.Fatalf("episode %d not visible and focused above the timeline: %+v", n, v)
+		}
+	}
+	check(36)
+	r.Key(0, ui.KeyDown)
+	check(37)
+	r.Key(0, ui.KeyEnd)
+	check(43)
+	r.Key(0, ui.KeyHome)
+	check(1)
+	r.Key(0, ui.KeyEscape)
+	r.Advance(menuTime)
+	r.Key(0, ui.KeyEnter)
+	check(36)
+	r.Scroll(ui.Point{X: 640, Y: 300}, 0, -1500)
+	r.Advance(time.Second)
+	if v, ok := r.AccessByRole(ui.RoleRadio, "第 1 集"); !ok || v.Offscreen {
+		t.Fatal("could not scroll away from the current episode")
+	}
+	if len(r.Untracked()) != 0 || len(r.StaticEffects()) != 0 {
+		t.Fatalf("untracked reads %v, static effects %v", r.Untracked(), r.StaticEffects())
+	}
+}
+
+func TestPlayerEpisodeMenuVersionTab(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.until("episode versions", func() bool { return p.bill.Peek() != nil && p.bill.Peek().ep != nil })
+	b := *p.bill.Peek()
+	ep := *b.ep
+	first := ep.Assets[0]
+	second := first
+	first.Asset.Release.Group, second.Asset.Release.Group = "甲组", "乙组"
+	second.Path += ".alternate"
+	ep.Assets = []domain.AssetView{first, second}
+	b.ep = &ep
+	p.bill.Set(&b)
+	r.press("选集")
+	r.Advance(menuTime)
+	r.Key(ui.Shift, ui.KeyTab)
+	check := func(group string, current bool) {
+		t.Helper()
+		for _, v := range r.AccessAll() {
+			if v.Role == ui.RoleRadio && v.Focused && strings.Contains(v.Name, group) && v.Checked == current {
+				return
+			}
+		}
+		t.Fatalf("missing focus on version %s", group)
+	}
+	check("甲组", true)
+	r.Key(0, ui.KeyDown)
+	check("乙组", false)
+	r.Key(0, ui.KeyTab)
+	if v, ok := r.AccessByRole(ui.RoleRadio, "第 1 集"); !ok || !v.Focused || !v.Checked {
+		t.Fatal("Tab did not return to the playing episode")
+	}
+	r.Key(0, ui.KeyTab)
+	if !r.Focused("全屏") || p.hold.Peek() != 0 {
+		t.Fatal("Tab should leave the episode menu for Fullscreen")
+	}
+}
