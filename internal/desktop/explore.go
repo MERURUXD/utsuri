@@ -186,7 +186,6 @@ type explorePage struct {
 	*explorer
 	on    *ui.Signal[*findings]
 	items *ui.Memo[[]show]
-	tint  *tintOf
 	ctx   context.Context // of the answer on show; it ends when another is asked for
 	more  bool            // the next page is on its way
 }
