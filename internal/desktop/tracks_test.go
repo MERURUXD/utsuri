@@ -283,6 +283,7 @@ func TestDetailVersionsAndPlayFirst(t *testing.T) {
 		opens := m.State().Opens
 		return len(opens) == 1 && strings.Contains(opens[0].Path, "720p")
 	})
+	r.rest() // The mock can open before the player controls have appeared.
 	r.press("返回")
 	r.until("closed after version play", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
 	drainDownloads(r)
