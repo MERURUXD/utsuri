@@ -63,7 +63,7 @@ func floating(anchor ui.Element, open *ui.Signal[bool], place ui.Placement, widt
 	}
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
 		onGlass(panel, glass.Panel).Style(
-			s.Width(width), s.Padding(8), s.Gap(2), s.Radius(14), s.TextColor(ink), s.FontSize(13), s.Overflow(s.Scroll),
+			s.Width(width), s.Padding(8), s.Gap(2), s.Radius(18), s.TextColor(ink), s.FontSize(13), s.Overflow(s.Scroll),
 			ui.Animate(&ui.Transition{Opacity: true, Pose: true, Flip: true, Animation: ui.Animation{Duration: menuTime, Ease: arrive}, ExitDuration: exitTime, ExitEase: ui.EaseIn}),
 			// MyGo puts the origin at the button it belongs to.
 			s.Enter(s.Opacity(0), s.Scale(0.96)), s.Exit(s.Opacity(0), s.Scale(0.98)),
@@ -92,7 +92,7 @@ func heading(text string) {
 // look dresses a text field.
 func look(in ui.Element) ui.Element {
 	return in.Style(
-		s.Height(barHeight), s.Padding(0, 14), s.Radius(barHeight/2), s.FontSize(14), s.TextColor(ink),
+		s.Height(barHeight), s.Padding(0, 12), s.Radius(10), s.FontSize(14), s.TextColor(ink),
 		s.Background(field), s.BorderWidth(1), s.BorderColor(fieldEdg), s.PlaceholderColor(muted),
 	)
 }

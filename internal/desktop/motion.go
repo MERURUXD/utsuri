@@ -20,7 +20,7 @@ var (
 	exitTime  = 120 * time.Millisecond
 	menuTime  = 160 * time.Millisecond
 	enterTime = 240 * time.Millisecond
-	foldTime  = 420 * time.Millisecond
+	foldTime  = 560 * time.Millisecond
 	openTime  = 420 * time.Millisecond
 
 	// The calendar's days come in before what is in them unfolds.
@@ -34,9 +34,9 @@ var (
 	tileStep = 25 * time.Millisecond
 	tileWait = 160 * time.Millisecond
 
-	fadeColors = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverTime}})
+	fadeColors = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverTime, Ease: arrive}})
 	// fadeOpacity is for what gets clearer under the pointer.
-	fadeOpacity = ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime}})
+	fadeOpacity = ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime, Ease: arrive}})
 	raise       = ui.Animate(&ui.Transition{Pose: true, Shadow: true, Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: arrive}})
 	fade        = s.Of(
 		ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 160 * time.Millisecond}, ExitDuration: exitTime, ExitEase: ui.EaseIn}),

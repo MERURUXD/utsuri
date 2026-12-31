@@ -26,7 +26,7 @@ import (
 type shades struct{ light, dark s.Color }
 
 var (
-	standard = shades{s.Hex("#2A4DA8"), s.Hex("#FFDC9A")}
+	standard = shades{s.Hex("#3558BD"), s.Hex("#FFDC9A")}
 	// onArt is the accent over pictures, which are dark in both themes.
 	onArt = ui.NewThemeKey[s.Color]()
 )

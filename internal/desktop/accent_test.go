@@ -28,6 +28,7 @@ func TestAccentsStayReadable(t *testing.T) {
 				"on a raised tab": {th.Accent, th.SurfaceHover},
 				"under its text":  {th.AccentText, th.Accent},
 				"hovered":         {th.AccentText, th.AccentHover},
+				"pressed":         {th.AccentText, th.AccentPressed},
 			} {
 				if got := contrast(pair[0], pair[1]); got < 4.4 {
 					t.Errorf("%s, dark %v, %s: contrast %.2f", name, dark, what, got)

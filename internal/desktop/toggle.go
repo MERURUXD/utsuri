@@ -17,7 +17,7 @@ const (
 	togglePart       = 1.8
 )
 
-var toggleOff = s.LightDark(s.Hex("#C3CEE3"), s.Hex("#4A4A4A"))
+var toggleOff = s.LightDark(s.Hex("#C7CCD5"), s.Hex("#4A4A4A"))
 
 // toggle switches on by a click, or by a drag of its thumb.
 func toggle(on *ui.Signal[bool], label string) ui.Element {

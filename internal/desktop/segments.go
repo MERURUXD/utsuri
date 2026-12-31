@@ -13,8 +13,8 @@ import (
 const (
 	segInset   = 4  // between the thumb and the edge, so that their corners stay concentric
 	segGap     = 2  // between segments
-	segPad     = 13 // beside a label
-	segCount   = 5  // between a label and its number
+	segPad     = 14 // beside a label
+	segCount   = 6  // between a label and its number
 	segLiftX   = 13 // how far a lifted thumb grows past the resting one at each side
 	segLiftY   = 9
 	segStretch = 6      // how far a drag takes the thumb past the last segment
@@ -33,7 +33,7 @@ var (
 )
 
 var (
-	segTrack = s.LightDark(s.Hex("#0E1C400F"), s.Hex("#FFFFFF10"))
+	segTrack = wash
 	segHover = s.RGB(128, 128, 128)
 	segInk   = soft.Mix(muted, 0.55)
 	segName  = s.Of(s.FontSize(14), s.FontWeight(s.Medium))

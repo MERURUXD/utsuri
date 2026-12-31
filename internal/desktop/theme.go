@@ -10,26 +10,26 @@ import (
 // Colors come in pairs that resolve in the theme an element shows in, so the
 // player can stay dark in a light window.
 var (
-	ground   = s.LightDark(s.Hex("#F1F5FC"), s.Hex("#101010"))
-	groundUp = s.LightDark(s.Hex("#F1F5FC00"), s.Hex("#10101000"))
-	surface  = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#1A1A1A"))
-	border   = s.LightDark(s.Hex("#D3DCEC"), s.Hex("#2E2E2E"))
-	raised   = s.LightDark(s.Hex("#DAE5FA"), s.Hex("#2B2B2B"))
-	raisedUp = s.LightDark(s.Hex("#C9D9F6"), s.Hex("#383838"))
-	ink      = s.LightDark(s.Hex("#0E1C40"), s.Hex("#F5F5F5"))
-	muted    = s.LightDark(s.Hex("#505F80"), s.Hex("#A8A8A8"))
-	soft     = s.LightDark(s.Hex("#2B3A60"), s.Hex("#DEDEDE")) // text over a tone
+	ground   = s.LightDark(s.Hex("#F7F8FA"), s.Hex("#121212"))
+	groundUp = s.LightDark(s.Hex("#F7F8FA00"), s.Hex("#12121200"))
+	surface  = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#1F1F1F"))
+	border   = s.LightDark(s.Hex("#E0E3E9"), s.Hex("#343434"))
+	raised   = s.LightDark(s.Hex("#E7EAF0"), s.Hex("#303030"))
+	raisedUp = s.LightDark(s.Hex("#D9DDE6"), s.Hex("#3D3D3D"))
+	ink      = s.LightDark(s.Hex("#181B24"), s.Hex("#F6F6F6"))
+	muted    = s.LightDark(s.Hex("#5E6471"), s.Hex("#B1B1B1"))
+	soft     = s.LightDark(s.Hex("#393E49"), s.Hex("#DEDEDE")) // text over a tone
 	accent   = s.Palette.Accent                                // the theme has it, as it changes: see accent.go
 	onAccent = s.Palette.AccentText
-	picked   = s.LightDark(s.Hex("#0E1C4014"), s.Hex("#FFFFFF1F"))
-	wash     = s.LightDark(s.Hex("#0E1C4012"), s.Hex("#FFFFFF14"))
-	washDown = s.LightDark(s.Hex("#0E1C4020"), s.Hex("#FFFFFF24"))
-	hairline = s.LightDark(s.Hex("#1F32631F"), s.Hex("#FFFFFF1F"))
+	picked   = s.LightDark(s.Hex("#181B2412"), s.Hex("#FFFFFF1F"))
+	wash     = s.LightDark(s.Hex("#181B240E"), s.Hex("#FFFFFF14"))
+	washDown = s.LightDark(s.Hex("#181B2420"), s.Hex("#FFFFFF24"))
+	hairline = s.LightDark(s.Hex("#181B241A"), s.Hex("#FFFFFF1A"))
 	danger   = s.LightDark(s.Hex("#B3261E"), s.Hex("#FF9E94"))
 	field    = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#0B0B0B"))
-	fieldEdg = s.LightDark(s.Hex("#8793AE"), s.Hex("#8A8A8A"))
+	fieldEdg = s.LightDark(s.Hex("#9DA3AF"), s.Hex("#757575"))
 
-	heroFill = s.LightDark(s.Hex("#0E1C40"), s.Hex("#FFFFFF"))
+	heroFill = s.LightDark(s.Hex("#181B24"), s.Hex("#FFFFFF"))
 	heroInk  = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#111111"))
 
 	// A solid button softens toward the page: dark ones get lighter, light
@@ -55,7 +55,16 @@ func themeOf(dark bool, a shades) *ui.Theme {
 	t.SurfaceHover, t.SurfacePressed = pick(raised), pick(raisedUp)
 	t.Text, t.TextMuted = pick(ink), pick(muted)
 	t.Accent, t.AccentText, t.Focus = main, textOn(main), main
-	t.AccentHover, t.AccentPressed = main.Mix(t.Background, 0.12), main.Mix(t.Background, 0.22)
+	// Move both states in the same direction. An accent chosen to just
+	// clear the contrast limit on a tab may lose its label if softened.
+	toward := t.Background
+	if contrast(t.AccentText, main.Mix(toward, .22)) < readable {
+		toward = white
+		if t.AccentText == white {
+			toward = onWhite
+		}
+	}
+	t.AccentHover, t.AccentPressed = main.Mix(toward, .12), main.Mix(toward, .22)
 	t.Selection = main.Alpha(0.35)
 	t.InactiveAccent = s.Color{}
 	t.MenuHighlight, t.MenuHighlightText = pick(raised), pick(ink)
@@ -66,11 +75,11 @@ func themeOf(dark bool, a shades) *ui.Theme {
 const (
 	barTop      = 8   // of the floating top bar
 	barHeight   = 36  // of its controls
-	pageTop     = 62  // where a page's content starts below the bar
+	pageTop     = 64  // where a page's content starts below the bar
 	sideWidth   = 216 // of the sidebar, and of the rail it folds into: twice
 	railWidth   = 80  // the distance of its icons' centers from the window
 	choicesH    = 48  // of the row of choices some pages have there
-	edge        = 26  // room at the right of a page
+	edge        = 24  // room at the right of a page
 	gridGap     = 20
 	contentStep = 8
 )
@@ -86,8 +95,8 @@ var (
 	small  = s.Of(s.FontSize(12), s.TextColor(muted), s.FixedLineHeight(17))
 	cut    = s.SingleLine(true)
 
-	shade    = s.LightDark(s.RGBA(4, 8, 24, 0.28), s.RGBA(0, 0, 0, 0.45))
-	shadeLow = s.LightDark(s.RGBA(4, 8, 24, 0.14), s.RGBA(0, 0, 0, 0.25))
+	shade    = s.LightDark(s.RGBA(16, 22, 40, 0.18), s.RGBA(0, 0, 0, 0.36))
+	shadeLow = s.LightDark(s.RGBA(16, 22, 40, 0.10), s.RGBA(0, 0, 0, 0.21))
 	lift     = s.BoxShadow{Y: 8, Blur: 24, Color: shade}
 	rest     = s.BoxShadow{Y: 2, Blur: 8, Color: shadeLow}
 )
@@ -97,9 +106,9 @@ func glassFor(role glass.Role, interactive bool) glass.Material {
 	m := glass.Material{Role: role, Interactive: interactive, Solid: surface}
 	switch role {
 	case glass.Sidebar:
-		m.Tint = s.LightDark(s.Hex("#FFFFFF38"), s.Hex("#16161640"))
+		m.Tint = s.LightDark(s.Hex("#FAFBFD52"), s.Hex("#19191966"))
 	case glass.Panel:
-		m.Tint = s.LightDark(s.Hex("#FFFFFF59"), s.Hex("#18181866"))
+		m.Tint = s.LightDark(s.Hex("#FFFFFF70"), s.Hex("#1E1E1E80"))
 	default:
 		m.Tint = s.LightDark(s.Hex("#FFFFFF4D"), s.Hex("#1C1C1C40"))
 	}
