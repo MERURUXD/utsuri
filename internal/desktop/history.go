@@ -898,11 +898,13 @@ func (d *diary) cardPicture(v *ui.Store[diaryCard], wide func() s.Length, forget
 				ui.Row().Style(center, s.Size(s.Px(36)), s.Radius(18), s.Background(white), s.TextColor(onWhite)).Children(func() { glyph(iconPlay, 16).Style(s.X(1)) })
 			})
 		})
-		trash := ui.ButtonBase().Label("删除记录").Tooltip("删除记录").Description(func() string { c := v.Get(); return c.title + " " + c.name }).OnClick(forget)
+		inside := hovering(box)
+		opacity, hidden := revealAction(func() bool { return inside() || box.FocusWithin() })
+		trash := ui.ButtonBase().PassThrough(hidden).Label("删除记录").Tooltip("删除记录").Description(func() string { c := v.Get(); return c.title + " " + c.name }).OnClick(forget)
 		over := hovering(trash)
 		trash.Style(s.Position(s.Absolute), s.Right(8), s.Top(8), s.Size(s.Px(32)), center, s.Radius(16),
-			s.Background(onWhite.Alpha(0.68)), s.TextColor(white), s.Hover(s.Background(onWhite)), hint,
-		).Children(func() { glyph(iconTrash, 16, over) })
+			s.Background(onWhite.Alpha(0.68)), s.TextColor(white), s.Hover(s.Background(onWhite)), opacity,
+		).Children(func() { glyph(iconTrash, 16, over).PassThrough(true) })
 	})
 }
 

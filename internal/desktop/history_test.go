@@ -124,6 +124,13 @@ func (h *historyRig) open() {
 	h.rest()
 }
 
+func (h *historyRig) removeFirst() {
+	h.Helper()
+	h.MoveTo(h.middle("删除记录"))
+	h.Advance(hoverTime)
+	h.press("删除记录")
+}
+
 func TestHistoryPlaysFromItsCards(t *testing.T) {
 	h := newHistoryRig(t)
 	clip := filepath.Join(h.media, "loose_clip.mkv")
@@ -194,6 +201,7 @@ func TestHistoryDeletesACardAndBringsItBack(t *testing.T) {
 		return ui.Point{X: play.Bounds.X + play.Bounds.W - 20, Y: play.Bounds.Y + 20}
 	}
 	h.MoveTo(trash())
+	h.Advance(hoverTime)
 	h.ClickAt(trash())
 	h.until("two plays gone", func() bool { return len(h.rows()) == 2 })
 	h.see("已删除观看记录")
@@ -226,7 +234,7 @@ func TestHistoryKeepsWhatItCannotDelete(t *testing.T) {
 	h.watched(0, noon(0), time.Minute)
 	h.open()
 	h.db.refuse.Store(true)
-	h.press("删除记录")
+	h.removeFirst()
 	h.see("出错了，请重试")
 	h.db.refuse.Store(false)
 	h.desk.c.Post(h.desk.readHistory)
@@ -244,7 +252,7 @@ func TestHistoryClosesTheGap(t *testing.T) {
 	h.open()
 	at := func() float32 { v, _ := h.AccessNamed("播放 海雾与口琴 第 2 集"); return v.Bounds.X }
 	from := at()
-	h.press("删除记录")
+	h.removeFirst()
 	h.Advance(32 * time.Millisecond)
 	if x := at(); x >= from || x <= from-wideDiary.card-wideDiary.gap {
 		t.Errorf("at %v on the way from %v", x, from)
@@ -292,7 +300,7 @@ func TestHistoryClearsForGood(t *testing.T) {
 	h.watched(0, noon(0), time.Minute)
 	h.watched(8, noon(1), time.Minute)
 	h.open()
-	h.press("删除记录")
+	h.removeFirst()
 	h.see("撤销")
 	h.rest()
 	h.press("更多")
@@ -368,7 +376,7 @@ func TestHistoryReadsOnWhileScrolling(t *testing.T) {
 		t.Fatalf("read %d plays at first", have())
 	}
 	// Meanwhile one is deleted and one added.
-	h.press("删除记录")
+	h.removeFirst()
 	h.until("one gone", func() bool { return have() == historyPart-1 })
 	h.watched(3, noon(0).Add(time.Minute), time.Minute)
 	page := ui.Point{X: 700, Y: 500}
@@ -514,4 +522,40 @@ func TestDiaryKeepsItsCardsApart(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestHistoryDeleteRequiresVisibleButton(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reduced=%t", reduced), func(t *testing.T) {
+			h := newHistoryRig(t)
+			h.SetPreferences(ui.Preferences{ReduceMotion: reduced})
+			h.watched(0, noon(0), time.Minute)
+			h.open()
+			h.MoveTo(ui.Point{X: 2, Y: 2})
+			h.rest()
+			h.ClickAt(h.middle("删除记录"))
+			h.rest()
+			if h.desk.player.Peek() == nil || h.HasText("已删除观看记录") || len(h.rows()) == 0 {
+				t.Fatal("an invisible delete action took a click on the episode")
+			}
+
+		})
+	}
+}
+
+func TestHistoryDeleteIsKeyboardAccessible(t *testing.T) {
+	h := newHistoryRig(t)
+	h.watched(0, noon(0), time.Minute)
+	h.open()
+	if err := h.Focus("播放 海雾与口琴 第 1 集"); err != nil {
+		t.Fatal(err)
+	}
+	h.Key(0, ui.KeyTab)
+	h.rest()
+	if !h.Focused("删除记录") {
+		t.Fatal("Tab did not reach Delete")
+	}
+	h.Key(0, ui.KeyEnter)
+	h.see("已删除观看记录")
+	h.until("record removed", func() bool { return len(h.rows()) == 0 })
 }

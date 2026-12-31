@@ -9,6 +9,24 @@ import (
 	"utsuri/internal/domain"
 )
 
+// revealAction keeps a secondary action out of the hit path until the
+// user can see which action would receive the click. It stops accepting
+// clicks as soon as the pointer or keyboard leaves.
+func revealAction(visible func() bool) (opacity s.Attr, hidden func() bool) {
+	alpha := ui.AnimateTo(func() float32 { return number01(visible()) }, ui.Animation{Duration: hoverTime})
+	// With reduced motion a move and a press in the same event batch
+	// jump straight to full opacity, before a single frame was shown.
+	ready := ui.NewSignal(false)
+	ui.Watch(func() bool { return visible() && alpha.Get() >= .5 }, func(on, _ bool) {
+		if on {
+			ui.AfterFrame(func() { ready.Set(true) })
+		} else {
+			ready.Set(false)
+		}
+	})
+	return s.Opacity(alpha.Get), func() bool { return !ready.Get() }
+}
+
 // One curve per role: what grows from one place to another leaves fast and
 // settles slowly, what arrives eases out, what leaves eases in.
 var (
