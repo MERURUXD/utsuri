@@ -138,6 +138,37 @@ func TestCollectionExploreAndListedDetail(t *testing.T) {
 	r.until("doing saved", func() bool { return r.desk.collectedAs(82) == domain.Doing })
 }
 
+func TestListedCollectionUsesDetailsThatArriveWhileMenuIsOpen(t *testing.T) {
+	info := make(chan struct{})
+	r := metadataRig(t, func(req *http.Request) (int, string) {
+		if req.URL.Path == "/v0/subjects/7" {
+			select {
+			case <-info:
+			case <-req.Context().Done():
+			}
+			return 200, `{"id":7,"name":"風","name_cn":"春风吹过山谷"}`
+		}
+		return 200, `{"data":[],"total":0}`
+	})
+	r.desk.set(func(p *settings.Settings) { p.Metadata = true })
+	showCalendar(r, schedule.Entry{ID: 7, Title: "春风", Weekday: time.Monday})
+	r.press("春风")
+	r.see("正在获取剧集…")
+	r.rest()
+	r.press("更多")
+	r.see("想看")
+	close(info)
+	r.until("updated title", func() bool {
+		return r.desk.details[listed(7)].meta.Subject.Title == "春风吹过山谷"
+	})
+	r.rest()
+	r.press("想看")
+	r.until("saved", func() bool { return r.desk.collectedAs(7) == domain.Wish })
+	if got := r.desk.shelf.Peek().titles[0].Subject(); got.Title != "春风吹过山谷" || got.Original != "風" {
+		t.Fatalf("saved the initial listing instead of the loaded subject: %+v", got)
+	}
+}
+
 func TestCollectionMenuAndLocalFavorite(t *testing.T) {
 	r := wallRig(t, []wallShow{{name: "云海", ago: 1}})
 	if err := r.RightClick("云海，未看"); err != nil {

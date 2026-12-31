@@ -1053,7 +1053,7 @@ func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth
 			} else {
 				heroButton("在 Bangumi 查看", iconExternal, !compact, open).Disabled(unavailable).Style(s.MarginRight(8))
 			}
-			iconButton("更多", iconMore, 44, nil).PopoverMenuButton(func(menu *ui.Menu) { d.collectionItems(menu, current()) })
+			iconButton("更多", iconMore, 44, nil).PopoverMenuButton(func(menu *ui.Menu) { d.collectionItems(menu, current) })
 		})
 		d.heroStatusLine(view.Peek(), episodeResume{}, compact, false)
 	})
