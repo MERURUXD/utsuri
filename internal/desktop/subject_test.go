@@ -67,7 +67,7 @@ func TestSubjectPage(t *testing.T) {
 	r.see("展开")
 	r.press("展开")
 	r.see("收起")
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	r.rest()
 	files, err := os.ReadDir(filepath.Join(r.dir, "covers"))
 	if err != nil || len(files) != 1 || r.HasText("重试") || r.HasText("播放第 1 集") || r.prefs.Get().Metadata {
@@ -176,7 +176,7 @@ func TestListedArtwork(t *testing.T) {
 	close(release)
 	r.see("3月4日")
 	r.see("未看剧照已模糊")
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	r.rest()
 	if r.desk.backdropFor(listed(7)) != file || r.HasText("无文件") || r.HasText("正在获取剧集…") || r.HasText("播放第 1 集") {
 		t.Fatalf("listed page: %q", r.Texts())
@@ -201,7 +201,7 @@ func TestListedFromLastTime(t *testing.T) {
 	r.press("春风")
 	r.see("风吹过山谷。")
 	r.see("山谷")
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	r.rest()
 	if r.HasText("重试") || r.HasText("正在获取剧集…") {
 		t.Fatalf("trouble over what is on show: %q", r.Texts())

@@ -53,6 +53,10 @@ func wallRig(t *testing.T, shows []wallShow, alone ...*domain.Follow) *followTes
 		follows = append(follows, *f)
 	}
 	r := newFollowRig(t, followRigOpts{now: time.Now(), names: names, follows: follows})
+	// These fixtures exercise the stage inferred from local files alone.
+	if err := r.app.SetSyncOptions(t.Context(), domain.SyncOptions{NoAutoCollect: true}); err != nil {
+		t.Fatal(err)
+	}
 	r.Resize(1440, 900)
 	for _, c := range r.desk.shelf.Peek().cards {
 		i := slices.IndexFunc(shows, func(v wallShow) bool { return v.name == c.Series.Title })

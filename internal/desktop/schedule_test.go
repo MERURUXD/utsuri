@@ -217,7 +217,7 @@ func TestCalendarCovers(t *testing.T) {
 	r.press(dayLabel(0))
 	r.press(dayLabel(1))
 	r.rest()
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	if asked.Load() != n {
 		t.Error("asks again for what is known")
 	}
@@ -277,7 +277,7 @@ func TestCalendarTintComesBack(t *testing.T) {
 	openWeek(t, r, w, nil)
 	behind := func(day int) color.RGBA {
 		r.press(dayLabel(day))
-		r.desk.jobs.Wait()
+		r.desk.requests.Wait()
 		r.rest()
 		return r.Image().RGBAAt(1430, 6)
 	}

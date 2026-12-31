@@ -61,7 +61,7 @@ func newHistoryRig(t *testing.T) *historyRig {
 		return h.db
 	})
 	h.see("新添加")
-	h.desk.jobs.Wait()
+	h.desk.requests.Wait()
 	for _, name := range []string{"海雾与口琴", "铁皮花园"} {
 		eps, err := h.app.Episodes(t.Context(), seriesByTitle(t, h.app, name).Series.ID)
 		if err != nil || len(eps) != 8 {
@@ -269,7 +269,7 @@ func TestHistoryFindsStillsOfWhatShows(t *testing.T) {
 		return domain.Artwork{}, nil
 	}
 	h.open()
-	h.desk.jobs.Wait()
+	h.desk.requests.Wait()
 	for len(asked) > 0 {
 		if id := <-asked; id != first {
 			t.Errorf("asked for series %d, far below", id)

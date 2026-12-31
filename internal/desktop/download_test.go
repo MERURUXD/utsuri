@@ -95,7 +95,7 @@ func downloadRig(t *testing.T, f *fakeDownloads, names ...string) *rig {
 
 func drainDownloads(r *rig) {
 	for range 8 {
-		r.desk.jobs.Wait()
+		r.desk.requests.Wait()
 		r.Advance(40 * time.Millisecond)
 	}
 	if missed := r.Untracked(); len(missed) > 0 {

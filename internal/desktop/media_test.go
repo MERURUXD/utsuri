@@ -250,7 +250,7 @@ func TestMediaUpscale(t *testing.T) {
 	}
 
 	// The rig's usual engine has no shaders. Set the capability before OpenPlayer.
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	r.desk.App = app.New(app.Deps{
 		Catalog: r.app.Catalog, Store: r.app.Catalog.(watch.Store), Logger: r.desk.Logger,
 		Engine: func() (playback.Backend, error) {

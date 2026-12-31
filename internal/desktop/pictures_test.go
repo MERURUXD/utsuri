@@ -26,7 +26,7 @@ func TestQuarters(t *testing.T) {
 func TestArtForPages(t *testing.T) {
 	r := newRig(t, "海雾与口琴")
 	r.see("最近添加")
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	id := r.desk.shelf.Peek().cards[0].Series.ID
 	var fetched atomic.Int32
 	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
@@ -44,7 +44,7 @@ func TestArtForPages(t *testing.T) {
 
 	r.desk.findArt(t.Context(), nil, needs)
 	r.until("local pictures", func() bool { return len(art().Logos) == 1 })
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	if fetched.Load() != 0 || art().Backdrop != "" {
 		t.Fatal("fetched without consent")
 	}

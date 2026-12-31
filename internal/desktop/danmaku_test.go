@@ -151,7 +151,7 @@ func TestDanmakuStaleLoad(t *testing.T) {
 	p.updateDanmaku(playback.Update{Snapshot: first})
 	p.snap.Set(first)
 	// The old result is queued on the UI thread when the item changes.
-	d.jobs.Wait()
+	d.requests.Wait()
 	p.updateDanmaku(playback.Update{Snapshot: playback.Snapshot{Generation: 2}})
 	r.Frame()
 	if p.danmaku.list.Peek() != nil {
