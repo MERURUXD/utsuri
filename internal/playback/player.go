@@ -516,9 +516,9 @@ func (s *session) seek() {
 	})
 }
 
-func (p *Player) seek(ctx context.Context, v time.Duration, relative bool, mode SeekMode) error {
-	return p.call(ctx, func(s *session) error {
-		if !s.active() {
+func (c Controls) seek(ctx context.Context, v time.Duration, relative bool, mode SeekMode) error {
+	return c.p.call(ctx, func(s *session) error {
+		if !s.active() || c.g != 0 && c.g != s.Generation {
 			return invalid()
 		}
 		if mode != SeekExact && mode != SeekKeyframe {
@@ -546,11 +546,11 @@ func (p *Player) seek(ctx context.Context, v time.Duration, relative bool, mode 
 }
 
 func (p *Player) SeekTo(ctx context.Context, v time.Duration, mode SeekMode) error {
-	return p.seek(ctx, v, false, mode)
+	return p.For(0).seek(ctx, v, false, mode)
 }
 
 func (p *Player) SeekBy(ctx context.Context, v time.Duration, mode SeekMode) error {
-	return p.seek(ctx, v, true, mode)
+	return p.For(0).seek(ctx, v, true, mode)
 }
 
 func (p *Player) SetVolume(ctx context.Context, v float64) error {
@@ -644,6 +644,35 @@ type Controls struct {
 // For binds item controls to a generation; the same methods on Player act on
 // whatever is current.
 func (p *Player) For(g Generation) Controls { return Controls{p, g} }
+
+func (c Controls) Chapters(ctx context.Context) ([]Chapter, error) {
+	return engine(ctx, c.p, c.g, func(ctx context.Context, b Backend) ([]Chapter, error) { return b.Chapters(ctx) })
+}
+
+// JumpChapter uses the same seek events as a timeline jump so skipped time
+// cannot count towards watched coverage. Index is zero-based.
+func (c Controls) JumpChapter(ctx context.Context, index int) error {
+	if c.g == 0 {
+		c.g = c.p.Snapshot().Generation
+		if c.g == 0 {
+			return invalid()
+		}
+	}
+	chapters, err := c.Chapters(ctx)
+	if err != nil {
+		return err
+	}
+	if index < 0 || index >= len(chapters) {
+		return badArg()
+	}
+	return c.seek(ctx, chapters[index].Start, false, SeekExact)
+}
+
+func (p *Player) Chapters(ctx context.Context) ([]Chapter, error) { return p.For(0).Chapters(ctx) }
+
+func (p *Player) JumpChapter(ctx context.Context, index int) error {
+	return p.For(0).JumpChapter(ctx, index)
+}
 
 func (c Controls) Tracks(ctx context.Context) ([]Track, error) {
 	return engine(ctx, c.p, c.g, func(ctx context.Context, b Backend) ([]Track, error) { return b.Tracks(ctx) })
