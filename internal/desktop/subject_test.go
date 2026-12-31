@@ -177,6 +177,11 @@ func TestListedActionsDuringLoad(t *testing.T) {
 	r.rest()
 	button, section := r.at("在 Bangumi 查看"), r.at("剧集")
 	title := r.at("春风")
+	// A rating control should never flash in the space the first two
+	// rows of episodes are about to take.
+	if y := r.at("评分").Y; y < section.Y+section.H+2*72 {
+		t.Errorf("rating appeared among the pending episodes at %v", y)
+	}
 	check := func(stage string) {
 		t.Helper()
 		r.rest()

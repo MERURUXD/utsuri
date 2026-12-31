@@ -441,7 +441,7 @@ func (d *desk) seriesEpisodesSection(
 			wrap.Children(func() {
 				if len(sn.Episodes) == 0 {
 					if v.waiting {
-						ui.Text("正在获取剧集…").Style(small, s.PaddingLeft(d.edge), s.PaddingTop(8))
+						d.pendingEpisodes()
 					}
 					return
 				}
@@ -712,6 +712,40 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 	})
 }
 
+const episodeRowHeight = 72
+
+func (d *desk) numberColumns() int {
+	switch room := d.room(); {
+	case room < 900:
+		return 2
+	case room < 1060:
+		return 3
+	default:
+		return 4
+	}
+}
+
+// Reserve the first rows while the episode list is missing. Otherwise
+// the rating controls briefly take the place of the episode cards.
+func (d *desk) pendingEpisodes() {
+	ui.Column().Busy(true).Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(12), s.Gap(12), s.Width(s.Fill)).Children(func() {
+		ui.DynamicOn(d.numberColumns, func(cols int) {
+			for range 2 {
+				ui.Row().AccessHidden(true).Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
+					for range cols {
+						ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(episodeRowHeight),
+							s.Radius(16), s.Background(surface.Alpha(.52)), s.Padding(0, 16), s.Gap(10), s.Justify(s.Center)).Children(func() {
+							showBar(s.Percent(65), 12)
+							showBar(s.Percent(40), 10)
+						})
+					}
+				})
+			}
+		})
+		ui.Text("正在获取剧集…").Role(ui.RoleStatus).Style(small)
+	})
+}
+
 func (d *desk) numberGrid(
 	v *detail,
 	sn app.Season,
@@ -724,14 +758,7 @@ func (d *desk) numberGrid(
 		open bool
 	}
 	ui.DynamicOn(func() gridLayout {
-		room := d.room()
-		cols := 4
-		if room < 900 {
-			cols = 2
-		} else if room < 1060 {
-			cols = 3
-		}
-		return gridLayout{cols: cols, open: expanded.Get()}
+		return gridLayout{cols: d.numberColumns(), open: expanded.Get()}
 	}, func(gl gridLayout) {
 		show := sn.Episodes
 		if !gl.open && len(show) > folded {
@@ -788,7 +815,7 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 
 	card := ui.Row().Group()
 	card.Style(
-		s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(72),
+		s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(episodeRowHeight),
 		s.Radius(16), s.Padding(0, 16),
 		s.Gap(12), s.Justify(s.Start), s.Align(s.Center),
 	)
