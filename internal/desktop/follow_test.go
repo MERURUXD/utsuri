@@ -1022,7 +1022,12 @@ func TestFollowKeyboardAndAccessibility(t *testing.T) {
 func TestFollowEditStrategies(t *testing.T) {
 	root := t.TempDir()
 	sub := domain.Subject{ID: 42, Title: "星海列车"}
-	f := domain.Follow{Subject: sub, Auto: true, Root: root, Rule: domain.FollowRule{Group: "星砂", From: 3}}
+	f := domain.Follow{Subject: sub, Auto: true, Root: root, Rule: domain.FollowRule{Group: "星砂", From: 3},
+		Episodes: []domain.FollowEpisode{
+			{Number: 3, State: domain.FollowOffered, Candidates: []domain.TorrentRelease{{Hash: "h3", Title: "第三集"}}},
+			{Number: 4, State: domain.FollowWaiting},
+		},
+	}
 	fr := newFollowRig(t, followRigOpts{follows: []domain.Follow{f}, hooks: followHooks{
 		options: func(context.Context, domain.Subject) (domain.FollowOptions, error) {
 			var groups []domain.FollowGroup
@@ -1053,8 +1058,21 @@ func TestFollowEditStrategies(t *testing.T) {
 		if got.Strategy != mode || got.Auto != (mode != domain.FollowNotify) || got.Rule != f.Rule || got.Root != root {
 			t.Fatal(got)
 		}
+		// Saving requests fresh candidates. Neither pending episode may fall before the rule.
+		if !got.CheckRequested || len(got.Episodes) != 2 || got.Episodes[0].State != domain.FollowWaiting || got.Episodes[1].State != domain.FollowWaiting {
+			t.Fatalf("episodes 3 and 4 should still be pending: %+v", got)
+		}
 	}
 	open(true, false) // legacy Auto
+	if err := fr.Focus("从下一集开始"); err != nil {
+		t.Fatal(err)
+	}
+	fr.Key(0, ui.KeyHome)
+	checkFocusedRadio(t, fr.rig, "从下一集开始")
+	save(domain.FollowNormal)
+
+	open(true, false)
+	fr.press("从下一集开始")
 	if err := fr.Focus("补齐已播出的"); err != nil {
 		t.Fatal(err)
 	}

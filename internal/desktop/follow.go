@@ -478,20 +478,22 @@ func (d *desk) showFollow(sub domain.Subject) {
 					})
 				})
 				releaseRadioGroup("开始集数", func() {
+					chooseStart := func(all bool) {
+						// The saved start may precede today's next episode.
+						if startAll.Peek() != all {
+							startTouched = true
+							startAll.Set(all)
+						}
+					}
 					var nextMore func()
 					if st.opts.Next > 0 {
 						nextMore = func() {
 							ui.Text("第 "+number(st.opts.Next)+" 集").Style(small, s.NoShrink(true), s.FontFeatures("tnum"))
 						}
 					}
-					option("从下一集开始", func() bool { return !startAll.Get() }, func() {
-						startTouched = true
-						startAll.Set(false)
-					}, nextMore).Label("从下一集开始").Disabled(func() bool { return m.busy.Get() || !canFollowNext(st.opts) })
-					option("补齐已播出的", startAll.Get, func() {
-						startTouched = true
-						startAll.Set(true)
-					}, nil).Label("补齐已播出的").Disabled(m.busy.Get)
+					option("从下一集开始", func() bool { return !startAll.Get() }, func() { chooseStart(false) }, nextMore).
+						Label("从下一集开始").Disabled(func() bool { return m.busy.Get() || !canFollowNext(st.opts) })
+					option("补齐已播出的", startAll.Get, func() { chooseStart(true) }, nil).Label("补齐已播出的").Disabled(m.busy.Get)
 				}).Style(s.Gap(4), s.NoShrink(true))
 				ui.Column().Style(s.NoShrink(true)).Children(func() {
 					row := s.Of(s.Height(40), s.Gap(12))
