@@ -100,6 +100,7 @@ func (d *desk) playWithTier(r app.PlayRequest, origin any, tier playback.Upscale
 	set := d.prefs.Peek()
 	r.Manual = true
 	r.NoResume = !set.Resume
+	r.Initial = &app.PlaybackSettings{Volume: set.Volume, Speed: set.Speed, Upscale: tier}
 	r.AudioLanguages = []string{set.AudioLanguage}
 	switch set.SubtitleLanguage {
 	case "off":
@@ -113,7 +114,7 @@ func (d *desk) playWithTier(r app.PlayRequest, origin any, tier playback.Upscale
 	}
 	p := &player{
 		desk: d, req: r, origin: origin, playTier: tier, work: make(chan func(context.Context), 32),
-		open: ui.NewSignal[*app.Playback](nil), snap: ui.NewSignal(playback.Snapshot{State: playback.StateOpening, Index: -1, Speed: d.prefs.Peek().Speed, Volume: d.prefs.Peek().Volume}),
+		open: ui.NewSignal[*app.Playback](nil), snap: ui.NewSignal(playback.Snapshot{State: playback.StateOpening, Index: -1, Speed: set.Speed, Volume: set.Volume}),
 		bill: ui.NewSignal[*billing](nil), tracks: ui.NewSignal(&streams{}),
 		delay: ui.NewSignal(time.Duration(0)), err: ui.NewSignal[error](nil), end: ui.NewSignal(endNone), left: ui.NewSignal(-1),
 		started: ui.NewSignal(false), aim: ui.NewSignal(time.Duration(-1)), bar: ui.NewSignal(true), grown: ui.NewSignal(false), hold: ui.NewSignal(0),
@@ -153,39 +154,23 @@ func (p *player) serve() {
 
 func (p *player) begin() {
 	p.err.Set(nil)
-	set := p.prefs.Peek()
-	tier := p.playTier
 	p.jobs.Go(func() {
 		pb, err := p.App.OpenPlayer(p.ctx, p.req)
-		if err == nil {
-			p.mu.Lock()
-			late := p.closed
-			if !late {
-				p.pb = pb
-			}
-			p.mu.Unlock()
-			if late {
-				p.release(pb)
-				return
-			}
-			if set.Speed != 1 {
-				err = pb.SetSpeed(p.ctx, set.Speed)
-			}
-			if err == nil && set.Volume != 100 {
-				err = pb.SetVolume(p.ctx, set.Volume)
-			}
-			if err == nil && tier != playback.UpscaleOff && pb.Capabilities().Shaders {
-				err = pb.SetUpscale(p.ctx, tier)
-			}
-			if err != nil {
-				p.Logger.Warn("initial playback settings", "error", err)
-			}
-		}
-		if err != nil && pb == nil {
+		if err != nil {
 			if p.ctx.Err() == nil {
 				p.Logger.Error("open player", "error", err)
 				p.c.Post(func() { p.err.Set(err) })
 			}
+			return
+		}
+		p.mu.Lock()
+		late := p.closed
+		if !late {
+			p.pb = pb
+		}
+		p.mu.Unlock()
+		if late {
+			p.release(pb)
 			return
 		}
 		p.c.Post(func() { p.attach(pb) })

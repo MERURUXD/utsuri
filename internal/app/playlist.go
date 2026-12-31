@@ -34,6 +34,16 @@ type PlayRequest struct {
 	SubtitleLanguages, AudioLanguages []string
 	// NoSubtitles starts files without a saved choice with subtitles off.
 	NoSubtitles bool
+	// Initial is applied before opening the first item. Nil uses the
+	// player's defaults, distinct from an explicit volume of zero.
+	Initial *PlaybackSettings
+}
+
+type PlaybackSettings struct {
+	Volume, Speed float64
+	Muted         bool
+	// Engines without shaders ignore the preferred tier.
+	Upscale playback.Upscale
 }
 
 func (r PlayRequest) Validate() error {

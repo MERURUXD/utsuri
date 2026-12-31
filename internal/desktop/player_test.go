@@ -42,6 +42,44 @@ func emitPlayerEvent(t *testing.T, m *playback.Mock, kind playback.EventKind, ou
 	}
 }
 
+// Capture what a fast backend sees before the caller can send another command.
+type initialEngine struct {
+	*playback.Mock
+	opening, starting chan playback.MockState
+}
+
+func (m *initialEngine) Open(ctx context.Context, req playback.OpenRequest) error {
+	m.opening <- m.State()
+	return m.Mock.Open(ctx, req)
+}
+
+func (m *initialEngine) SetPaused(ctx context.Context, paused bool) error {
+	if !paused {
+		m.starting <- m.State()
+	}
+	return m.Mock.SetPaused(ctx, paused)
+}
+
+func TestPlayerInitialControls(t *testing.T) {
+	m := &initialEngine{playback.NewMock(), make(chan playback.MockState, 1), make(chan playback.MockState, 1)}
+	m.Shaders = true
+	r := newRigWith(t, func(d *app.Deps, _ string) {
+		d.Engine = func() (playback.Backend, error) { return m, nil }
+	}, "星海")
+	r.see("开始播放")
+	r.desk.set(func(s *settings.Settings) {
+		s.Volume, s.Speed, s.Upscale = 0, 1.25, "light"
+	})
+	r.press("开始播放")
+	r.until("first unpause", func() bool { return len(m.starting) > 0 })
+	if tier := (<-m.opening).Upscale; tier != playback.UpscaleLight {
+		t.Errorf("upscale at open = %q", tier)
+	}
+	if s := <-m.starting; s.Volume != 0 || s.Speed != 1.25 || !s.Paused {
+		t.Errorf("first unpause: volume %v, speed %v, paused %v", s.Volume, s.Speed, s.Paused)
+	}
+}
+
 func TestPlayerResumeAcrossEpisodes(t *testing.T) {
 	const first, second = 4 * time.Minute, 8 * time.Minute
 	for _, tc := range []struct {

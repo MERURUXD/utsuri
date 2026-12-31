@@ -92,6 +92,47 @@ func wait(t *testing.T, p *app.Playback, g playback.Generation, k playback.Updat
 	}
 }
 
+func TestInitialPlaybackSettings(t *testing.T) {
+	a, m, eps := fixture(t)
+	m.Shaders = true
+	initial := &app.PlaybackSettings{Volume: 15, Speed: 1.25, Muted: true, Upscale: playback.UpscaleLight}
+	p, err := a.OpenPlayer(t.Context(), app.PlayRequest{EpisodeID: eps[0].Episode.ID, Initial: initial})
+	check(t, err)
+	defer p.Close()
+	var first playback.Update
+	select {
+	case first = <-p.Updates:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing opening update")
+	}
+	s := first.Snapshot
+	if first.Kind != playback.UpdateState || s.State != playback.StateOpening ||
+		s.Volume != 15 || s.Speed != 1.25 || !s.Muted || s.UpscaleActive != playback.UpscaleLight {
+		t.Fatalf("first update = %+v", first)
+	}
+	wait(t, p, 1, playback.UpdateState)
+	check(t, p.Next(t.Context()))
+	s = wait(t, p, 2, playback.UpdateState).Snapshot
+	if s.Volume != 15 || s.Speed != 1.25 || !s.Muted || s.UpscaleActive != playback.UpscaleLight {
+		t.Fatalf("next item = %+v", s)
+	}
+}
+
+func TestInvalidPlaybackSettingsCloseBeforeOpen(t *testing.T) {
+	a, m, eps := fixture(t)
+	p, err := a.OpenPlayer(t.Context(), app.PlayRequest{
+		EpisodeID: eps[0].Episode.ID,
+		Initial:   &app.PlaybackSettings{Volume: 101, Speed: 1},
+	})
+	if p != nil {
+		p.Close()
+		t.Fatal("accepted out-of-range volume")
+	}
+	if s := m.State(); domain.CodeOf(err) != domain.CodeInvalidArgument || len(s.Opens) != 0 || !s.Closed {
+		t.Fatalf("initial settings failure: %v, engine %+v", err, s)
+	}
+}
+
 func TestPlaylistAndSwitch(t *testing.T) {
 	ctx := t.Context()
 	a, m, eps := fixture(t)

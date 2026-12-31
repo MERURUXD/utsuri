@@ -57,6 +57,18 @@ func (a *App) OpenPlayer(ctx context.Context, r PlayRequest) (*Playback, error) 
 		return nil, err
 	}
 	player := playback.New(b, playback.Options{AutoAdvance: !r.Manual, Owner: a.currentOwner})
+	// Load can reach the first unpause before OpenPlayer returns. Set the
+	// controls while idle, before any subscriber sees the opening snapshot.
+	if s := r.Initial; s != nil {
+		tier := s.Upscale
+		if tier == "" || !player.Capabilities().Shaders {
+			tier = playback.UpscaleOff
+		}
+		if err := errors.Join(player.SetVolume(ctx, s.Volume), player.SetMuted(ctx, s.Muted),
+			player.SetSpeed(ctx, s.Speed), player.SetUpscale(ctx, tier)); err != nil {
+			return nil, errors.Join(err, player.Close())
+		}
+	}
 	p := &Playback{Player: player, app: a, override: r.Subtitle, noNext: r.NoNext, noResume: r.NoResume, silent: r.NoSubtitles}
 	p.audio = slices.Clone(r.AudioLanguages)
 	if p.subs = slices.Clone(r.SubtitleLanguages); len(p.subs) == 0 {
