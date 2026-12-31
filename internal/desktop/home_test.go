@@ -75,7 +75,7 @@ func (r *rig) reload() {
 	was := r.desk.shelf.Peek()
 	r.desk.c.Post(r.desk.reload)
 	r.until("the library again", func() bool { return r.desk.shelf.Peek() != was })
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	r.rest()
 }
 
@@ -340,7 +340,7 @@ func TestHomeWaitsForBroadcast(t *testing.T) {
 	r.rest()
 	r.desk.front = newFront()
 	r.press("首页")
-	r.desk.jobs.Wait() // the time of the test runs ahead of the lookup
+	r.desk.requests.Wait() // the time of the test runs ahead of the lookup
 	r.until("the first of the row", func() bool {
 		got := r.chosen()
 		if got != "" && got != "海雾与口琴，第 4 集" {
@@ -490,7 +490,7 @@ func TestLibraryOfflineNoteAndFavorite(t *testing.T) {
 	r.until("favorite count updated", func() bool { _, ok := r.AccessNamed("喜欢 1"); return ok })
 	// Wait for the library grid query to finish remaking the poster cell with
 	// Favorite == true before opening its context menu again.
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	r.rest()
 
 	// Unfavorite using in-window popover menus (SetSystemMenus(false)).

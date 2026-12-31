@@ -48,7 +48,6 @@ type detailCalls struct {
 	seasons          func([]domain.EpisodeView, domain.Metadata) []app.Season
 	rating           func(context.Context, int) (domain.Rating, error)
 	rate             func(context.Context, int, int) error
-	setCollection    func(context.Context, domain.Subject, domain.CollectionType) error
 	syncRatings      func(context.Context) error
 	pullRating       func(context.Context, int) (bool, error)
 	fetchListedStill func(context.Context, domain.Metadata, int) (domain.Still, error)
@@ -57,7 +56,7 @@ type detailCalls struct {
 }
 
 func callsOf(a *app.App) detailCalls {
-	return detailCalls{a.ArtworkAvailable, a.Artwork, a.FetchArtwork, a.FetchStill, a.Seasons, a.Rating, a.Rate, a.SetCollection, a.SyncRatings, a.PullRating, a.FetchListedStill, a.SubjectArtwork, a.FetchSubjectArtwork}
+	return detailCalls{a.ArtworkAvailable, a.Artwork, a.FetchArtwork, a.FetchStill, a.Seasons, a.Rating, a.Rate, a.SyncRatings, a.PullRating, a.FetchListedStill, a.SubjectArtwork, a.FetchSubjectArtwork}
 }
 
 const folded = 24 // episodes of a long season shown at first

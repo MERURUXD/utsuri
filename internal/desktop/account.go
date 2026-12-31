@@ -37,9 +37,6 @@ func (d *desk) loadAccount() {
 			}
 			d.account.Set(accountView{me: me})
 			d.completeAccount(me)
-			if me.ID != 0 {
-				d.syncRatings()
-			}
 		}
 	})
 }
@@ -70,15 +67,12 @@ func (d *desk) accountGroup() {
 				}
 				d.account.Set(accountView{me: me})
 				d.completeAccount(me)
-				if me.ID != 0 {
-					d.syncRatings()
-				}
 			}
 		})
 	}
 	group("Bangumi", func() {
 		ui.DynamicOn(d.account.Get, func(v accountView) {
-			label, note, action, do := "账号", "登录后会用番名获取资料", "登录", d.beginSignIn
+			label, note, action, do := "账号", "登录后获取资料并同步收藏和进度", "登录", d.beginSignIn
 			if v.problem != "" {
 				note = v.problem
 			}
@@ -95,7 +89,7 @@ func (d *desk) accountGroup() {
 					label = "已登录"
 				}
 			}
-			line(label, note, func() { plainButton(action, nil, do).Disabled(v.busy) })()
+			line(label, note, func() { plainButton(action, nil, do).Disabled(func() bool { return d.syncBusy.Get() || v.busy }) })()
 		})
 	})
 }
@@ -152,7 +146,6 @@ func (d *Desk) OpenURL(raw string) {
 			d.account.Set(accountView{me: me})
 			d.completeAccount(me)
 			d.set(func(v *settings.Settings) { v.Metadata, v.MetadataAsked = true, true })
-			d.syncRatings()
 			d.OpenSettings() // where the login began
 		}
 	})

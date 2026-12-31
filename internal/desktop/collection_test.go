@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -30,7 +29,7 @@ func TestCollectionWall(t *testing.T) {
 	})
 	r.press("追番")
 	r.rest()
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	r.rest()
 	list := &collected{titles: []app.Title{collectedTitle(7, domain.Wish), collectedTitle(8, domain.OnHold), collectedTitle(9, domain.Dropped)}}
 	shelf := *r.desk.shelf.Peek()
@@ -52,7 +51,7 @@ func TestCollectionWall(t *testing.T) {
 	r.rest()
 	r.press("星海 7，想看")
 	r.see("在 Bangumi 查看")
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	r.rest()
 	if at := r.desk.at.Peek(); at.series != listed(7) || at.entry.Weekday != noWeekday || !r.HasText("星海 7") {
 		t.Fatal(at)
@@ -67,7 +66,7 @@ func TestCollectionWallRequestsOnlyNearbyCovers(t *testing.T) {
 	r := metadataRig(t, func(*http.Request) (int, string) { calls.Add(1); return 404, "" })
 	r.press("追番")
 	r.rest()
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	r.rest()
 	r.desk.set(func(v *settings.Settings) { v.Schedule = true })
 	list := &collected{}
@@ -76,7 +75,7 @@ func TestCollectionWallRequestsOnlyNearbyCovers(t *testing.T) {
 	}
 	r.desk.collection.Set(list)
 	r.rest()
-	r.desk.jobs.Wait()
+	r.desk.requests.Wait()
 	r.rest()
 	if n := calls.Load(); n == 0 || n >= 150 {
 		t.Fatalf("%d requests for the first screen", n)
@@ -109,11 +108,6 @@ func TestCollectionExploreAndListedDetail(t *testing.T) {
 	week.Days[time.Monday] = []schedule.Entry{{ID: 82, Title: "蓝色山谷", Cover: "https://lain.bgm.tv/test.jpg", AirDate: time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)}}
 	r.open(week)
 	r.wait("蓝色山谷")
-	saved := make(chan domain.Collection, 2)
-	r.desk.calls.setCollection = func(ctx context.Context, sub domain.Subject, kind domain.CollectionType) error {
-		saved <- domain.Collection{Subject: sub, Type: kind}
-		return nil
-	}
 	if err := r.RightClick("蓝色山谷"); err != nil {
 		t.Fatal(err)
 	}
@@ -125,8 +119,8 @@ func TestCollectionExploreAndListedDetail(t *testing.T) {
 	if err := r.ChooseMenuItem("想看"); err != nil {
 		t.Fatal(err)
 	}
-	r.until("wish saved", func() bool { return len(saved) == 1 && !r.desk.savingCollection[82] })
-	if got := <-saved; got.Subject.ID != 82 || got.Type != domain.Wish || got.Subject.AirDate != "2025-01-02" || got.Subject.CoverURL != week.Days[time.Monday][0].Cover {
+	r.until("wish saved", func() bool { return r.desk.collectedAs(82) == domain.Wish })
+	if got := r.desk.shelf.Peek().titles[0].Subject(); got.ID != 82 || got.AirDate != "2025-01-02" || got.CoverURL != week.Days[time.Monday][0].Cover {
 		t.Fatal(got)
 	}
 	r.press("蓝色山谷")
@@ -139,19 +133,11 @@ func TestCollectionExploreAndListedDetail(t *testing.T) {
 	r.press("更多")
 	r.rest()
 	r.press("在看")
-	r.until("doing saved", func() bool { return len(saved) == 1 })
-	if got := <-saved; got.Subject.ID != 82 || got.Type != domain.Doing {
-		t.Fatal(got)
-	}
+	r.until("doing saved", func() bool { return r.desk.collectedAs(82) == domain.Doing })
 }
 
 func TestCollectionMenuAndLocalFavorite(t *testing.T) {
 	r := wallRig(t, []wallShow{{name: "云海", ago: 1}})
-	saved := make(chan domain.Collection, 2)
-	r.desk.calls.setCollection = func(ctx context.Context, sub domain.Subject, kind domain.CollectionType) error {
-		saved <- domain.Collection{Subject: sub, Type: kind}
-		return nil
-	}
 	if err := r.RightClick("云海，未看"); err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +147,27 @@ func TestCollectionMenuAndLocalFavorite(t *testing.T) {
 	if err := r.ChooseMenuItem("收藏状态", "抛弃"); err != nil {
 		t.Fatal(err)
 	}
-	r.until("drop saved", func() bool { return len(saved) == 1 })
-	if got := <-saved; got.Subject.ID != 100 || got.Type != domain.Dropped || r.desk.shelf.Peek().cards[0].Series.Favorite {
-		t.Fatal(got)
+	r.until("drop saved", func() bool { return r.desk.collectedAs(100) == domain.Dropped && r.shows("番剧已隐藏") })
+	if r.desk.shelf.Peek().cards[0].Series.Favorite {
+		t.Fatal("collection changed local favorite")
 	}
+	r.press("显示搁置和抛弃")
+	r.until("hidden title", func() bool { return r.shows("云海，抛弃") })
+	if err := r.RightClick("云海，抛弃"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ChooseMenuItem("收藏状态", "在看"); err != nil {
+		t.Fatal(err)
+	}
+	r.until("restored", func() bool { return r.desk.collectedAs(100) == domain.Doing })
+}
+
+func TestCollectionWorkerRefreshesAfterWatch(t *testing.T) {
+	r := wallRig(t, []wallShow{{name: "云海", ago: 1}})
+	if err := r.app.SetSyncOptions(t.Context(), domain.SyncOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	r.watch(r.desk.shelf.Peek().cards[0].Series.ID, 1)
+	// No manual reload: the worker must post the change to the main window.
+	r.until("auto-collection", func() bool { return r.desk.collectedAs(100) == domain.Doing && r.shows("在看 1") })
 }

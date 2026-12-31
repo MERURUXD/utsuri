@@ -254,6 +254,7 @@ func (d *desk) general(*ui.Context) {
 	if d.App.AccountAvailable() {
 		d.accountGroup()
 	}
+	d.collectionSettings()
 	netRows := []func(){
 		d.flag("获取放送数据", "来自 Bangumi，需要联网", func(v *settings.Settings) *bool { return &v.Schedule }, func() { d.loadWeek(false) }),
 		d.flagWhen("探索番剧", "来自 Bangumi，发送搜索条件", func(v *settings.Settings) *bool { return &v.Explore }, func() bool { return d.prefs.Get().Schedule }),

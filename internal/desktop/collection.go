@@ -3,9 +3,9 @@ package desktop
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
-	"slices"
 
 	"utsuri/internal/app"
 	"utsuri/internal/domain"
@@ -112,15 +112,8 @@ func (d *desk) collectionMenu(m *ui.Menu, sub domain.Subject) {
 func (d *desk) collectionItems(m *ui.Menu, sub domain.Subject) {
 	current := d.collectedAs(sub.ID)
 	account := d.account.Peek().me.ID
-	for _, kind := range []domain.CollectionType{domain.Wish, domain.Doing, domain.Done, domain.OnHold, domain.Dropped, domain.Uncollected} {
+	for _, kind := range []domain.CollectionType{domain.Wish, domain.Doing, domain.Done, domain.OnHold, domain.Dropped} {
 		label := collectionName(kind)
-		if kind == domain.Uncollected {
-			if current == domain.Uncollected {
-				break
-			}
-			m.Separator()
-			label = "取消收藏"
-		}
 		m.Item(label).Radio(current == kind).Disabled(d.savingCollection[sub.ID]).OnClick(func() {
 			if d.account.Peek().me.ID == account && !d.savingCollection[sub.ID] && kind != current {
 				d.markCollection(sub, kind)
@@ -135,7 +128,7 @@ func (d *desk) markCollection(sub domain.Subject, kind domain.CollectionType) {
 	}
 	d.savingCollection[sub.ID] = true
 	d.run(func(ctx context.Context) func() {
-		err := d.calls.setCollection(ctx, sub, kind)
+		err := d.App.SetCollection(ctx, sub, kind)
 		return func() {
 			delete(d.savingCollection, sub.ID)
 			if err != nil {

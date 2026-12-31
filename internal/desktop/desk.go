@@ -107,15 +107,18 @@ type Desk struct{ *desk }
 
 type desk struct {
 	Host
-	ctx     context.Context
-	cancel  context.CancelFunc
-	jobs    sync.WaitGroup
-	c       *ui.Context
-	gallery *gallery
-	loads   guard
-	scans   sync.Mutex // one scan at a time
+	ctx      context.Context
+	cancel   context.CancelFunc
+	jobs     sync.WaitGroup // for the lifetime of the desk
+	requests sync.WaitGroup // finite work started by run
+	c        *ui.Context
+	gallery  *gallery
+	loads    guard
+	scans    sync.Mutex // one scan at a time
 
 	savingCollection map[int]bool
+	syncBusy         *ui.Signal[bool]
+	syncRevision     *ui.Signal[int]
 	account          *ui.Signal[accountView]
 	expireLogin      func()
 	metadata         metadataSync
@@ -170,6 +173,7 @@ func New(h Host) *Desk {
 		h.Logger = slog.Default()
 	}
 	d := &desk{
+		syncBusy: ui.NewSignal(false), syncRevision: ui.NewSignal(0),
 		account: ui.NewSignal(accountView{}), backdrops: ui.NewSignal(0), artCache: newArtAnalysisCache(), calls: callsOf(h.App), darkHero: ui.NewSignal(domain.SeriesID(0)),
 		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
@@ -199,6 +203,7 @@ func (d *Desk) Close() {
 	}
 	d.follows.runner.Wait()
 	d.jobs.Wait()
+	d.requests.Wait()
 }
 
 // What follows is for the menus of the host. A player covers the pages, so
@@ -226,7 +231,7 @@ func (d *desk) browse(fn func()) {
 // the main thread.
 func (d *desk) run(work func(context.Context) func()) {
 	c := d.c
-	d.jobs.Go(func() {
+	d.requests.Go(func() {
 		if done := work(d.ctx); done != nil && d.ctx.Err() == nil {
 			c.Post(done)
 		}
