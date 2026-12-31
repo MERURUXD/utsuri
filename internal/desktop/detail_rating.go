@@ -235,7 +235,8 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 			}
 			err := d.calls.rate(app.ForAccount(ctx, k.owner), subID, next)
 			return func() {
-				if d.calls.ratingWrites[k] == done {
+				latest := d.calls.ratingWrites[k] == done
+				if latest {
 					delete(d.calls.ratingWrites, k)
 				}
 				if err == nil {
@@ -243,11 +244,16 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 					return
 				}
 				d.Logger.Error("rate subject", "subject", subID, "code", domain.CodeOf(err))
+				// Switching seasons ends the edit's turn on screen, but only
+				// a newer write for this subject supersedes its failure.
+				if !latest || d.account.Peek().me.ID != k.owner {
+					return
+				}
 				if alive() && mine == ratingTurn {
 					// The previous optimistic score may itself have failed.
 					loadRating(k, false)
-					d.fail(failure(err))
 				}
+				d.fail(failure(err))
 			}
 		})
 	}

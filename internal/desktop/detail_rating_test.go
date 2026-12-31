@@ -85,6 +85,71 @@ func TestDetailRatingSwitch(t *testing.T) {
 	}
 }
 
+func TestDetailRatingFailureAfterSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		change string
+		score  int
+		notify bool
+	}{
+		{"other season", 7, true},
+		{"return", 4, true},
+		{"superseded", 7, false},
+		{"other account", 9, false},
+	} {
+		t.Run(tc.change, func(t *testing.T) {
+			r := ratingRig(t)
+			if err := r.app.Rate(t.Context(), 43, 8); err != nil {
+				t.Fatal(err)
+			}
+			gate := make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			r.desk.calls.rate = func(ctx context.Context, id, n int) error {
+				if n != 6 {
+					return r.app.Rate(ctx, id, n)
+				}
+				select {
+				case <-gate:
+					return domain.E(domain.CodeInternal, "rate", nil)
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			r.desk.openSeries(r.desk.shelf.Peek().cards[0].Series.ID, "")
+			r.see("我的评分 8，力荐")
+			drainDownloads(r)
+			r.press("打 6 分，还行")
+			r.press("第二季")
+			r.see("还没打分")
+			switch tc.change {
+			case "other season":
+				r.press("打 7 分，推荐")
+			case "return":
+				r.press("第一季")
+				// A pending save must finish before the returning view reads the store.
+				if err := r.app.Rate(t.Context(), 43, 4); err != nil {
+					t.Fatal(err)
+				}
+			case "superseded":
+				r.press("第一季")
+				r.press("打 7 分，推荐")
+			case "other account":
+				r.desk.calls.rating = func(_ context.Context, id int) (domain.Rating, error) {
+					return domain.Rating{Subject: id, Score: 9}, nil
+				}
+				r.desk.account.Set(accountView{me: domain.Account{ID: 17}})
+				r.press("第一季")
+				r.see("我的评分 9，神作")
+			}
+			release()
+			drainDownloads(r)
+			if !r.Checked(fmt.Sprintf("打 %d 分，%s", tc.score, ratingWords[tc.score])) || r.HasText("出错了，请重试") != tc.notify {
+				t.Errorf("want score %d, failure shown %v; got %v", tc.score, tc.notify, r.Texts())
+			}
+		})
+	}
+}
+
 func TestDetailRatingWriteOrder(t *testing.T) {
 	for _, outcome := range []string{"save", "clear", "both fail", "second fails"} {
 		t.Run(outcome, func(t *testing.T) {
