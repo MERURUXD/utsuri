@@ -307,6 +307,55 @@ func TestExploreKeepsCardsUntilTheNextSeasonCanReplaceThem(t *testing.T) {
 	}
 }
 
+func TestExploreWaitsForDelayedCardsToAppear(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reduced-%t", reduced), func(t *testing.T) {
+			answer := make(chan struct{})
+			r := newExploreRig(t, func(v searched) (int, []searchHit, int) {
+				select {
+				case <-answer:
+					const cover = "https://lain.bgm.tv/test.jpg"
+					return 5, []searchHit{{1, "山", cover}, {2, "海", cover}, {3, "雨", cover}, {4, "雪", cover}, {5, "迟来的风", cover}}, 200
+				case <-v.gone:
+					return 0, nil, 503
+				}
+			})
+			r.SetPreferences(ui.Preferences{ReduceMotion: reduced})
+			var w schedule.Week
+			w.Days[time.Monday] = []schedule.Entry{{ID: 7, Title: "深海"}}
+			r.open(w)
+			r.wait("深海")
+			r.rest()
+			r.press(seasonLabel(1))
+			r.Advance(findWait + enterTime)
+			close(answer)
+			r.wait("迟来的风")
+			r.Frame()
+			first, _ := r.AccessNamed("山")
+			last, _ := r.AccessNamed("迟来的风")
+			if first.Disabled {
+				t.Error("visible card still waiting for the rest of the row")
+			}
+			if !reduced {
+				r.RightClickAt(last.Bounds.Center())
+				if len(r.Menu()) != 0 {
+					t.Error("opened a menu over a transparent card")
+					r.CloseMenu()
+				}
+				r.ClickAt(last.Bounds.Center())
+				if r.desk.at.Peek().page != pageExplore || !last.Disabled {
+					t.Fatal("a fully transparent card accepted a press")
+				}
+				r.rest()
+			}
+			r.RightClickAt(r.at("迟来的风").Center())
+			if !slices.Contains(r.Menu(), "想看") {
+				t.Error("a visible card did not accept input")
+			}
+		})
+	}
+}
+
 func TestExploreWaitsForCurrentSeason(t *testing.T) {
 	r := newExploreRig(t, func(v searched) (int, []searchHit, int) {
 		if len(v.Filter.Tag) != 0 {

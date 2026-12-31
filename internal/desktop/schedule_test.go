@@ -65,6 +65,28 @@ func dayLabel(day int) string {
 	return fmt.Sprintf("%d 月 %d 日，%s", date.Month(), date.Day(), name)
 }
 
+func TestCalendarDelaysInputWithTheCards(t *testing.T) {
+	r := newRig(t)
+	r.see("添加番剧文件夹")
+	day := time.Now().Weekday()
+	w := schedule.Week{FetchedAt: time.Now()}
+	w.Days[day] = []schedule.Entry{{ID: 71, Title: "初夏", Weekday: day}}
+	r.desk.set(func(p *settings.Settings) { p.Schedule = true })
+	r.desk.week.Set(&week{Week: w})
+	r.press("放送日历")
+	r.until("first card", func() bool { return r.shows("初夏") })
+	card, _ := r.AccessNamed("初夏")
+	r.RightClickAt(card.Bounds.Center())
+	if !card.Disabled || len(r.Menu()) != 0 {
+		t.Fatal("a card handled input before unfolding")
+	}
+	r.rest()
+	r.RightClickAt(r.at("初夏").Center())
+	if len(r.Menu()) == 0 {
+		t.Fatal("a visible card did not accept input")
+	}
+}
+
 func TestCalendarDays(t *testing.T) {
 	r := newRig(t, "海雾", "夏影", "山谷")
 	var w schedule.Week
@@ -119,8 +141,11 @@ func TestCalendarDays(t *testing.T) {
 
 func TestCalendarStates(t *testing.T) {
 	r := newRig(t, "海雾")
-	openWeek(t, r, schedule.Week{}, map[string]int{"海雾": 2})
-	r.press(dayLabel(2))
+	// Opening on an empty day must not delay the next day's actions.
+	_, today := weekOf(time.Now())
+	day := (today + 1) % 7
+	openWeek(t, r, schedule.Week{}, map[string]int{"海雾": day})
+	r.press(dayLabel(day))
 	r.see("播放")
 	r.press("播放《海雾》")
 	m := <-r.mocks

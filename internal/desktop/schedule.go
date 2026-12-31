@@ -292,20 +292,23 @@ func (d *calendar) below() {
 		}
 		last = p.day
 		if p.vacant {
+			// An empty day completes the opening too. Picking a day with
+			// shows afterward should not replay the staggered entrance.
+			unfolding = false
 			ui.Column().Style(s.PaddingTop(func() float32 { return max(48, (d.c.Size().Get().Height-400)*0.32) }), s.Align(s.Center), arriving(way, 0, 0)).Children(func() {
 				ui.Box().AccessHidden(true).Style(s.MarginBottom(16)).Children(duo(duoCalendar, 48))
 				ui.Text("这一天没有放送").Role(ui.RoleHeading).Style(h2, s.TextAlign(s.Center))
 			})
 			return
 		}
-		in := func(delay time.Duration, y float32) s.Attr {
+		in := func(delay time.Duration, y float32) entrance {
 			if unfolding {
-				return arriving(0, y, delay)
+				return arrival(0, y, delay)
 			}
-			return arriving(way, 0, 0)
-		}
-		if !unfolding && way == 0 {
-			in = func(time.Duration, float32) s.Attr { return s.Of() }
+			if way == 0 {
+				return entrance{style: s.Of()}
+			}
+			return entrance{style: arriving(way, 0, 0)}
 		}
 		d.dayView(p.day, in)
 		unfolding = false
@@ -314,7 +317,7 @@ func (d *calendar) below() {
 
 // dayView shows one's own series with their episodes, then everything else that
 // is on. Each part comes in as in says: later ones wait longer.
-func (d *calendar) dayView(day int, in func(delay time.Duration, y float32) s.Attr) {
+func (d *calendar) dayView(day int, in func(delay time.Duration, y float32) entrance) {
 	mine := func() []show { return d.table.Get().mine[day] }
 	others := func() []show { return d.table.Get().others[day] }
 	id := func(v show) int { return v.entry.ID }
@@ -337,7 +340,7 @@ func (d *calendar) dayView(day int, in func(delay time.Duration, y float32) s.At
 					ui.RichText(func() {
 						ui.Text("其他 ")
 						ui.Text(func() string { return plural(len(others()), "部") }).Style(s.TextColor(muted), s.FontSize(14), s.FontWeight(s.Medium), s.FontFeatures("tnum"))
-					}).Role(ui.RoleHeading).Style(h3, in(80*time.Millisecond, 20))
+					}).Role(ui.RoleHeading).Style(h3, in(80*time.Millisecond, 20).style)
 				})
 				// Without any picture they would be a wall of the same icon.
 				bare := func() bool {
@@ -384,7 +387,7 @@ func (d *calendar) facts(v show) string {
 	return out
 }
 
-func (d *calendar) article(v *ui.Store[show], day int, in s.Attr) {
+func (d *calendar) article(v *ui.Store[show], day int, in entrance) {
 	week := ui.NewMemo(func() weekly { return d.weekly(v.Get(), d.table.Get().date(day)) })
 	title := func() string { return v.Get().entry.Title }
 	detail := func() string {
@@ -398,7 +401,7 @@ func (d *calendar) article(v *ui.Store[show], day int, in s.Attr) {
 			s.Width(d.coverW), s.Height(d.coverH), s.NoShrink(true), s.Radius(tileRadius), raise,
 			s.Hover(s.Shadow(lift), s.Y(-3)), s.Pressed(s.Shadow(s.BoxShadow{}), s.Y(-1)),
 		).Children(func() { d.showPicture(v.Get, show.key, d.coverW, d.coverH, tileRadius, nil, s.Insets(0)) })
-		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill), s.Padding(d.insetY, 0), s.Align(s.Start), in).Children(func() {
+		in.apply(ui.Column()).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(s.Fill), s.Padding(d.insetY, 0), s.Align(s.Start)).Children(func() {
 			ui.Text(title).Role(ui.RoleHeading).Style(s.Width(s.Fill), s.FontSize(d.heading), s.FixedLineHeight(d.headLine), s.FontWeight(s.Bold), s.MaxLines(2), s.Balance(true)).TooltipTruncated()
 			ui.Show(func() bool { return week.Get().number > 0 }, func() {
 				ui.Text(func() string { return "第 " + number(week.Get().number) + " 集" }).Style(strong, cut, s.MarginTop(8), s.FontFeatures("tnum"), s.TextColor(soft))

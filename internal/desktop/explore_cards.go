@@ -55,7 +55,7 @@ type showWall struct {
 	open  func(show)
 }
 
-func (w showWall) cell(v *ui.Store[show], bare bool, in s.Attr) {
+func (w showWall) cell(v *ui.Store[show], bare bool, in entrance) {
 	title := func() string { return v.Get().entry.Title }
 	label := func() string {
 		if v.Get().id != 0 {
@@ -83,8 +83,8 @@ func (w showWall) cell(v *ui.Store[show], bare bool, in s.Attr) {
 		})
 	}
 	ui.Box().Style(s.MinWidth(0), settle).Children(func() {
-		b := ui.ButtonBase().Group().Label(label).Description(facts).OnClick(func() { w.open(v.Peek()) }).ContextMenu(w.showMenu(v)).Style(
-			s.Direction(s.Vertical), s.Align(s.Stretch), s.Width(s.Fill), s.MinWidth(0), s.Radius(tileRadius), in)
+		b := in.apply(ui.ButtonBase().Group().Label(label).Description(facts).OnClick(func() { w.open(v.Peek()) }).ContextMenu(w.showMenu(v))).Style(
+			s.Direction(s.Vertical), s.Align(s.Stretch), s.Width(s.Fill), s.MinWidth(0), s.Radius(tileRadius))
 		if bare {
 			b.Style(s.Justify(s.Center), s.Height(cardHeight), s.Padding(0, 16), s.Gap(4), fadeColors, s.Background(surface),
 				s.Hover(s.Background(raised)), s.Pressed(s.Background(raisedUp))).Children(caption)

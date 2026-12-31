@@ -104,12 +104,32 @@ func from(x, y float32) s.Attr {
 // arriving is from for what is deeper in a part that appears as a whole, where
 // an Enter does not play, and for what follows something else with a delay.
 func arriving(x, y float32, delay time.Duration) s.Attr {
+	return arrival(x, y, delay).style
+}
+
+type entrance struct {
+	style    s.Attr
+	progress *ui.Animated
+}
+
+func arrival(x, y float32, delay time.Duration) entrance {
 	k := ui.NewAnimated(0, ui.Animation{Duration: enterTime, Ease: arrive, Delay: delay})
 	k.Set(1)
-	return s.Of(ui.LiveOpacity(k), ui.LivePose(func() s.Transform {
+	style := s.Of(ui.LiveOpacity(k), ui.LivePose(func() s.Transform {
 		left := 1 - k.Get()
 		return s.Transform{X: x * left, Y: y * left}
 	}))
+	return entrance{style, k}
+}
+
+// Ignore presses and context menus during a card's invisible delay.
+// Reduced motion jumps straight to the final value.
+func (in entrance) apply(el ui.Element) ui.Element {
+	if in.progress != nil {
+		hidden := ui.NewMemo(func() bool { return in.progress.Get() == 0 })
+		el.Disabled(hidden).DimDisabled(false).IgnoreInput(hidden)
+	}
+	return el.Style(in.style)
 }
 
 // What carries over from one view to the next has one of these identities in

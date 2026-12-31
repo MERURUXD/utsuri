@@ -296,9 +296,9 @@ func (p *explorePage) series(on *findings, bare bool) {
 		wall := showWall{desk: p.desk, key: p.key, facts: p.facts, open: p.openShow}
 		p.showColumns(bare).Children(func() {
 			ui.ForStore(p.items.Get, func(v show) int { return v.entry.ID }, func(v *ui.Store[show]) {
-				in := s.Of()
+				in := entrance{style: s.Of()}
 				if cascade {
-					in = arriving(0, 20, wait+tileStep*time.Duration(min(n%cols+2*(n/cols), 12)))
+					in = arrival(0, 20, wait+tileStep*time.Duration(min(n%cols+2*(n/cols), 12)))
 					n++
 				}
 				wall.cell(v, bare, in)
