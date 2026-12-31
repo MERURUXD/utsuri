@@ -204,6 +204,47 @@ func TestSubjectImportDuringCalendarRefresh(t *testing.T) {
 	}
 }
 
+func TestSubjectEpisodeRetrySurvivesCoverFailure(t *testing.T) {
+	var attempts atomic.Int32
+	cover := make(chan struct{})
+	r := metadataRig(t, func(req *http.Request) (int, string) {
+		switch req.URL.Path {
+		case "/v0/subjects/7":
+			return 200, `{"id":7,"name":"春风","images":{"large":"https://lain.bgm.tv/large"}}`
+		case "/v0/episodes":
+			if attempts.Add(1) == 1 {
+				return 404, ""
+			}
+			return 200, `{"data":[{"id":71,"type":0,"ep":1,"name":"山谷"}],"total":1}`
+		case "/large":
+			select {
+			case <-cover:
+			case <-req.Context().Done():
+			}
+		}
+		return 404, ""
+	})
+	const small = "https://lain.bgm.tv/small"
+	file := writeSolidPNG(t, r.dir, "small.png", 32, 48, color.NRGBA{34, 80, 209, 255})
+	r.desk.calendarCover(small).Set(calendarCover{file: file})
+	showCalendar(r, schedule.Entry{ID: 7, Title: "春风", Weekday: time.Monday, Cover: small})
+	r.press("春风")
+	r.see("重试")
+	close(cover)
+	r.desk.requests.Wait()
+	r.rest()
+	if !r.shows("重试") {
+		t.Fatal("the late cover failure hid the retry for missing episodes")
+	}
+	r.press("重试")
+	r.see("山谷")
+	r.desk.requests.Wait()
+	r.rest()
+	if r.shows("重试") || r.desk.details[listed(7)].card.Series.CoverPath != file {
+		t.Fatal("retry did not recover the episode list with the cached cover")
+	}
+}
+
 // Without a file a series has the same page: only what plays is missing.
 func TestListedActionsDuringLoad(t *testing.T) {
 	info, episodes, art := make(chan struct{}), make(chan struct{}), make(chan struct{})

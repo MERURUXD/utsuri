@@ -134,9 +134,13 @@ func (d *desk) loadListed(r route, view *ui.Signal[*detail], art *ui.Signal[*dom
 				d.Logger.Warn(what, "subject", e.ID, "code", domain.CodeOf(err))
 			}
 		}
-		// With all of the last time on show, what is newer can wait for another.
+		// Each request can add a reason to retry. Only a new attempt
+		// clears the failures of the previous one.
 		fail := func() {
-			update(func(v *detail) { v.failed, v.waiting = v.meta.CheckedAt.IsZero(), false })
+			update(func(v *detail) {
+				v.failed = v.failed || v.meta.CheckedAt.IsZero()
+				v.waiting = false
+			})
 		}
 		d.run(func(context.Context) func() {
 			ids, err := d.App.SeriesOfSubjects(ctx, []int{e.ID})
@@ -192,7 +196,7 @@ func (d *desk) loadListed(r route, view *ui.Signal[*detail], art *ui.Signal[*dom
 					if err != nil {
 						trouble("subject cover", err)
 						return func() {
-							update(func(v *detail) { v.failed = v.card.Series.CoverPath == "" })
+							update(func(v *detail) { v.failed = v.failed || v.card.Series.CoverPath == "" })
 						}
 					}
 					return func() { update(func(v *detail) { v.card.Series.CoverPath = path }) }
