@@ -15,35 +15,41 @@ type heldPauseReports struct {
 
 func (b *heldPauseReports) Events() <-chan playback.Event { return b.reports }
 
-func TestLatePauseReports(t *testing.T) {
+func playWithHeldReports(t *testing.T) (*playback.Player, *heldPauseReports) {
+	t.Helper()
 	file, _ := clip(t)
-	b := newEngine(t)
-	a := &heldPauseReports{b, make(chan playback.Event)}
-	p := playback.New(a, playback.Options{})
-	defer p.Close()
-	ctx := t.Context()
-	must(t, p.Load(ctx, []playback.Item{{Path: file}}, 0))
-	a.reports <- wait(t, b, 1, playback.EventLoaded)
-	// Let the native player execute both commands while its notifications
-	// are held back. Only the delivery to the session is delayed.
-	report := func(paused bool) playback.Event {
-		t.Helper()
-		for {
-			if e := wait(t, b, 1, playback.EventPaused); e.Flag == paused {
-				return e
-			}
+	b := &heldPauseReports{newEngine(t), make(chan playback.Event)}
+	p := playback.New(b, playback.Options{})
+	t.Cleanup(func() { must(t, p.Close()) })
+	must(t, p.Load(t.Context(), []playback.Item{{Path: file}}, 0))
+	b.reports <- wait(t, b.Backend, 1, playback.EventLoaded)
+	return p, b
+}
+
+func (b *heldPauseReports) report(t *testing.T, paused bool) playback.Event {
+	t.Helper()
+	for {
+		if e := wait(t, b.Backend, 1, playback.EventPaused); e.Flag == paused {
+			return e
 		}
 	}
+}
+
+func TestLatePauseReports(t *testing.T) {
+	p, b := playWithHeldReports(t)
+	ctx := t.Context()
+	// Let the native player execute both commands while its notifications
+	// are held back. Only the delivery to the session is delayed.
 	must(t, p.Toggle(ctx))
-	first := report(true)
+	first := b.report(t, true)
 	must(t, p.Toggle(ctx))
-	second := report(false)
-	a.reports <- first
+	second := b.report(t, false)
+	b.reports <- first
 	if state := p.Snapshot().State; state != playback.StatePlaying {
 		t.Errorf("first report rolled session back to %s", state)
 	}
 	must(t, p.Toggle(ctx))
-	a.reports <- second
+	b.reports <- second
 	_, err := p.Tracks(ctx) // drain the worker before inspecting the native property
 	must(t, err)
 	must(t, b.with(ctx, func() error {
@@ -55,4 +61,59 @@ func TestLatePauseReports(t *testing.T) {
 	if state := p.Snapshot().State; state != playback.StatePaused {
 		t.Errorf("session after three presses: %s", state)
 	}
+}
+
+func TestToggleDuringExternalPause(t *testing.T) {
+	p, b := playWithHeldReports(t)
+	ctx := t.Context()
+	_, err := p.Tracks(ctx) // finish initial settings
+	must(t, err)
+	for _, external := range []bool{true, false} {
+		if !external {
+			must(t, p.Pause(ctx))
+			b.reports <- b.report(t, true)
+		}
+		must(t, b.SetPaused(ctx, external))
+		e := b.report(t, external)
+		// Deliver the external change first, then hold the property read
+		// behind the native gate until the session accepts the key press.
+		must(t, b.with(ctx, func() error {
+			b.reports <- e
+			return p.Toggle(ctx)
+		}))
+		_, err = p.Tracks(ctx)
+		must(t, err)
+		paused, err := b.Paused(ctx)
+		must(t, err)
+		if got := p.Snapshot().State; paused == external || (got == playback.StatePaused) != paused {
+			t.Fatalf("toggle after native pause=%t: native paused %t, session %s", external, paused, got)
+		}
+		// Let the observer see the toggle before the next write can coalesce it.
+		b.reports <- b.report(t, paused)
+	}
+}
+
+func TestMatchingReportDuringPauseRead(t *testing.T) {
+	p, b := playWithHeldReports(t)
+	ctx := t.Context()
+	_, err := p.Tracks(ctx) // finish initial settings
+	must(t, err)
+	// Keep the native reports in order. The resume matches the session
+	// snapshot, but playback has already paused again at the engine.
+	var reports []playback.Event
+	for _, paused := range []bool{true, false, true} {
+		must(t, b.SetPaused(ctx, paused))
+		reports = append(reports, b.report(t, paused))
+	}
+	must(t, b.with(ctx, func() error {
+		b.reports <- reports[0]
+		b.reports <- reports[1]
+		return nil
+	}))
+	_, err = p.Tracks(ctx)
+	must(t, err)
+	if got := p.Snapshot().State; got != playback.StatePaused {
+		t.Errorf("matching report discarded the native pause: %s", got)
+	}
+	b.reports <- reports[2]
 }

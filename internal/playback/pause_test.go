@@ -69,7 +69,7 @@ func (m *heldPauseRead) Paused(ctx context.Context) (bool, error) {
 }
 
 func TestPauseReadSuperseded(t *testing.T) {
-	for _, action := range []string{"play", "next", "external"} {
+	for _, action := range []string{"play", "toggle", "toggle twice", "next", "external", "resume", "late play"} {
 		t.Run(action, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := &heldPauseRead{NewMock(), make(chan struct{})}
@@ -82,12 +82,23 @@ func TestPauseReadSuperseded(t *testing.T) {
 				switch action {
 				case "play":
 					check(t, p.Play(ctx))
+				case "toggle", "toggle twice":
+					check(t, p.Toggle(ctx))
+					if action == "toggle twice" {
+						check(t, p.Toggle(ctx))
+					}
 				case "next":
 					check(t, p.Next(ctx))
+				case "resume":
+					emit(t, m.Mock, Event{Generation: 1, Kind: EventPaused, Flag: false})
+				case "late play":
+					// Deliver an old report without changing the engine itself.
+					check(t, m.send(ctx, Event{Generation: 1, Kind: EventPaused, Flag: false}))
+					synctest.Wait()
 				}
 				close(m.release)
 				synctest.Wait()
-				wantPaused := action == "external"
+				wantPaused := action == "external" || action == "late play" || action == "toggle twice"
 				if got := p.Snapshot(); (got.State == StatePaused) != wantPaused || m.State().Paused != wantPaused {
 					t.Fatalf("session %s, backend paused %t", got.State, m.State().Paused)
 				}

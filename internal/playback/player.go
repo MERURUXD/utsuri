@@ -49,7 +49,7 @@ type session struct {
 	list          []Item
 	subs          map[*subscription]bool
 	dead, paused  bool
-	pauseRevision uint64
+	pauseRead     *bool // only the latest queued read may publish its result
 	ownerSet      bool
 	timer         *time.Timer
 	lastPosition  time.Time
@@ -335,6 +335,7 @@ func (s *session) end(out Outcome, err error) {
 	s.flush()
 	s.load.stop()
 	s.cancel()
+	s.pauseRead = nil
 	if s.timer != nil {
 		s.timer.Stop()
 		s.timer = nil
@@ -415,9 +416,8 @@ func (s *session) event(e Event) {
 			s.seek()
 		}
 	case EventPaused:
-		s.pauseRevision++
-		if s.loaded() && s.paused != e.Flag {
-			s.checkPause()
+		if s.loaded() && (s.paused != e.Flag || s.pauseRead != nil) {
+			s.checkPause(false)
 		}
 	case EventBuffering:
 		s.Buffering = e.Flag
@@ -470,19 +470,25 @@ func (s *session) flush() {
 	}
 }
 
-// A conflicting report can be an old command's echo or a change made in
-// the engine window. Read behind queued writes, unless newer input wins.
-func (s *session) checkPause() {
-	ctx, revision := s.itemCtx, s.pauseRevision
+// While a conflicting report is unresolved, even a matching report can
+// be stale. Apply toggles to the engine's current state in command order.
+func (s *session) checkPause(toggle bool) {
+	ctx := s.itemCtx
 	var paused bool
+	s.pauseRead = &paused
 	s.queue = append(s.queue, job{ctx, func(ctx context.Context) error {
 		var err error
 		paused, err = s.backend.Paused(ctx)
+		if err == nil && toggle {
+			paused = !paused
+			return s.backend.SetPaused(ctx, paused)
+		}
 		return err
 	}, func(err error) {
-		if ctx.Err() != nil || revision != s.pauseRevision {
+		if ctx.Err() != nil || s.pauseRead != &paused {
 			return
 		}
+		s.pauseRead = nil
 		if err != nil {
 			s.warn(err)
 		} else if paused != s.paused {
@@ -492,7 +498,7 @@ func (s *session) checkPause() {
 }
 
 func (s *session) setPauseState(v bool) {
-	s.pauseRevision++
+	s.pauseRead = nil
 	s.flush()
 	s.load.reset()
 	s.paused = v
@@ -515,6 +521,10 @@ func (p *Player) pause(ctx context.Context, v, toggle bool) error {
 			return invalid()
 		}
 		if toggle {
+			if s.pauseRead != nil {
+				s.checkPause(true)
+				return nil
+			}
 			v = !s.paused
 		}
 		if s.State == StateOpening {
