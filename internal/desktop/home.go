@@ -134,12 +134,16 @@ func (d *desk) homePage() {
 					key   leadKey
 					cover string // can come later than the series
 				}
-				ui.DynamicOn(func() subject { v := chosen.Get(); return subject{v.key, v.cover} }, func(subject) { d.sceneBackdrop(ui.Untrack(chosen.Get), coming) })
+				ui.DynamicOn(func() subject { v := chosen.Get(); return subject{v.key, v.cover} }, func(subject) { d.sceneBackdrop(ui.Untrack(chosen.Get), coming, sizes) })
 				d.sceneWords(leads, chosen, sizes, in)
 				ui.Show(row, func() {
+					d.leadHeading(leads, sizes)
 					d.leadRow(leads, chosen, sizes, s.Of(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(func() s.Length { return s.Px(sizes.Get().row) }), in()))
 				})
-				d.metadataStrip(pageTop)
+				d.metadataStrip(pageTop, func() float32 {
+					z := sizes.Get()
+					return min(z.areaW*.6, z.coverLeft-d.edge()-16)
+				})
 			})
 		})
 		ui.Column().Style(s.PaddingLeft(d.left), s.X(d.drift), s.PaddingTop(func() float32 {
@@ -222,7 +226,7 @@ func (d *desk) sceneWords(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *
 			}
 			ui.DynamicOn(func() words { return words{chosen.Get(), sizes.Get().small} }, func(v words) {
 				if v.key == k {
-					ui.Column().Style(s.Align(s.Start), s.Width(s.Fill)).Children(func() { d.sceneText(v.lead, v.small) })
+					ui.Column().Style(s.Align(s.Start), s.Width(s.Fill)).Children(func() { d.sceneText(v.lead, v.small, sizes) })
 				}
 			})
 		})
@@ -238,19 +242,52 @@ func indexOf(list []lead, k leadKey) int {
 	return -1
 }
 
+func leadShelf(list []lead) string {
+	if len(list) > 0 {
+		switch list[0].kind {
+		case leadWaiting:
+			return "等更新"
+		case leadAdded:
+			return "最近添加"
+		case leadSeen:
+			return "看过的番剧"
+		}
+	}
+	return "接着看"
+}
+
+// When another card is off screen, the chevrons page by whole cards.
+// Looking further along the row never changes what is playing or selected.
+func (d *desk) leadHeading(leads *ui.Memo[[]lead], sizes *ui.Memo[sceneSizes]) {
+	rs, c := d.scroll("home/leads"), ui.Current()
+	ui.Themed(func() *ui.Theme {
+		return themeOf(c.Theme().Dark || d.front.night.Get(), d.shades.Get())
+	}).Style(s.Background(s.Transparent), s.Direction(s.Horizontal), s.Align(s.Center),
+		s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(d.edge()) }), s.Right(edge-6), s.Top(func() s.Length { return s.Px(sizes.Get().row - 34) }), s.Height(32), s.Gap(4)).Children(func() {
+		ui.Text(func() string { return leadShelf(leads.Get()) }).Role(ui.RoleHeading).Style(h2, s.Grow(1))
+		ui.Show(func() bool { return rs.MaxX() > 1 }, func() {
+			step := func(dir float32) {
+				z := sizes.Peek()
+				pitch := z.cardW + z.gap
+				n := max(1, float32(math.Floor(float64((ui.Untrack(d.room)+z.gap)/pitch))))
+				x, _, moving := rs.Target()
+				if !moving {
+					x = rs.X()
+				}
+				to := float32(math.Round(float64(x/pitch))) + dir*n
+				rs.ScrollTo(min(max(0, to*pitch), rs.MaxX()), 0, ui.Animation{Duration: openTime, Ease: glide})
+			}
+			iconButton("向前", iconChevronLeft, 32, func() { step(-1) }).Disabled(func() bool { return rs.X() < 1 })
+			iconButton("向后", iconChevronRight, 32, func() { step(1) }).Disabled(func() bool { return rs.X() >= rs.MaxX()-1 })
+		})
+	})
+}
+
 // leadRow is where another series is chosen. It scrolls sideways across the
 // whole window, so that what leaves at the left passes under the sidebar.
 func (d *desk) leadRow(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *ui.Memo[sceneSizes], place s.Attr) {
 	const above = 10
-	label := func() string {
-		switch v := leads.Get(); {
-		case len(v) > 0 && v[0].kind == leadWaiting:
-			return "等更新"
-		case len(v) > 0 && v[0].kind == leadAdded:
-			return "新添加"
-		}
-		return "接着看"
-	}
+	label := func() string { return leadShelf(leads.Get()) }
 	rs := d.scroll("home/leads")
 	ui.DynamicOn(func() [3]float32 { z := sizes.Get(); return [3]float32{z.cardW, z.cardH, z.gap} }, func(z [3]float32) {
 		w, h, gap := z[0], z[1], z[2]
@@ -271,9 +308,9 @@ func (d *desk) leadRow(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *ui.
 				ui.Show(func() bool { return len(d.shelf.Get().pending) > 0 }, func() { d.pendingCard(w, h) })
 				ui.Show(func() bool { return len(leads.Get()) > 0 }, func() {
 					at := ui.AnimateTo(func() float32 { return float32(max(0, indexOf(leads.Get(), chosen.Get().key))) * (w + gap) }, slide)
-					ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Left(-6), s.Top(-6), s.Width(w+12), s.Height(h+12), s.X(at.Get)).Draw(func(p *ui.Painter, r ui.Rect) {
-						p.Border(r, p.Theme().Resolve(ink), 3, 18)
-						p.Border(ui.Rect{X: r.X + 3, Y: r.Y + 3, W: r.W - 6, H: r.H - 6}, p.Theme().Resolve(ground), 3, 15)
+					ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Left(-5), s.Top(-5), s.Width(w+10), s.Height(h+10), s.X(at.Get)).Draw(func(p *ui.Painter, r ui.Rect) {
+						p.Border(r, p.Theme().Resolve(ink), 2, 17)
+						p.Border(ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}, p.Theme().Resolve(ground), 3, 15)
 					})
 				})
 			})
@@ -303,7 +340,12 @@ func (d *desk) leadCard(v lead, chosen *ui.Memo[lead], w, h float32) {
 		d.leadMenu(m, v)
 	})
 	card.Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(w), s.NoShrink(true), s.Radius(12), settle).Children(func() {
-		ui.Box().Style(s.Width(w), s.Height(h), s.NoShrink(true), s.Radius(12), s.Shadow(rest), raise, s.GroupHover(s.Shadow(lift), s.Y(-3))).Children(func() {
+		ui.Box().Style(s.Width(w), s.Height(h), s.NoShrink(true), s.Radius(12), s.Shadow(rest), raise, s.Dynamic(func() s.Attr {
+			if on() {
+				return s.Of()
+			}
+			return s.GroupHover(s.Shadow(lift), s.Y(-3))
+		})).Children(func() {
 			ui.Box().Style(cover, s.Radius(12), s.Overflow(s.Clip), s.Background(ground)).Children(func() { d.leadPicture(v, w, h) })
 			ui.Show(func() bool { return on() && v.plays() }, func() { playHint() })
 		})
@@ -311,8 +353,8 @@ func (d *desk) leadCard(v lead, chosen *ui.Memo[lead], w, h float32) {
 		if v.kind == leadNew && !v.away {
 			tint, weight = accent, s.Semibold
 		}
-		ui.Text(v.title).Style(strong, cut, s.MarginTop(10), s.TextAlign(s.Start)).TooltipTruncated()
-		ui.Text(v.note).Style(small, cut, s.TextAlign(s.Start), s.TextColor(tint), s.FontWeight(weight))
+		ui.Text(v.title).Style(strong, cut, s.MarginTop(8), s.TextAlign(s.Start)).TooltipTruncated()
+		ui.Text(v.note).Style(small, cut, s.FontFeatures("tnum"), s.TextAlign(s.Start), s.TextColor(tint), s.FontWeight(weight), s.MarginTop(2)).TooltipTruncated()
 	})
 }
 
@@ -388,7 +430,7 @@ func (d *desk) pendingCard(w, h float32) {
 func playHint() {
 	ui.Row().PassThrough(true).Style(cover, center, s.Opacity(0), s.GroupHover(s.Opacity(1)), s.GroupFocusWithin(s.Opacity(1)),
 		ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: hoverTime}})).Children(func() {
-		ui.Row().Style(s.Height(40), s.Width(40), s.Radius(12), s.Background(white), s.TextColor(onWhite), s.Justify(s.Center), s.Shadow(lift)).Children(func() {
+		ui.Row().Style(s.Height(40), s.Width(40), s.Radius(20), s.Background(white), s.TextColor(onWhite), s.Justify(s.Center), s.Shadow(lift)).Children(func() {
 			glyph(iconPlay, 18)
 		})
 	})

@@ -29,12 +29,24 @@ type sceneSizes struct {
 func sceneOf(m heroMetrics, row bool) sceneSizes {
 	k := (m.heroH - 458) / (645 - 458)
 	between := func(small, wide float32) float32 { return float32(math.Round(float64(small + (wide-small)*k))) }
-	z := sceneSizes{heroMetrics: m, high: between(546, 760), bottom: between(368, 546), row: between(378, 570), cardW: 209, cardH: 118, gap: 14, text: 540}
-	if m.small {
-		z.cardW, z.cardH, z.gap, z.text = 177, 100, 10, 390
+	z := sceneSizes{
+		heroMetrics: m, bottom: between(316, 482), row: between(378, 548), cardW: 224, cardH: 126, gap: 16, text: 540,
 	}
+	if m.small {
+		z.cardW, z.cardH, z.gap, z.text = 188, 106, 12, 390
+	}
+	// Keep room for the whole caption and use the same rhythm before the
+	// next shelf, whether the screen is wide or only one row is showing.
+	z.high = z.row + z.cardH + 76
 	if !row {
-		z.high, z.bottom = between(422, 609), between(352, 517)
+		z.high, z.bottom = between(420, 609), between(352, 517)
+	} else if h := z.row - 44 - z.coverTop; h < z.coverH {
+		// Keep the poster centered over the right side, clear of both
+		// chevrons, even just after the change to the larger cover.
+		w := float32(math.Round(float64(h * 2 / 3)))
+		inset := (z.coverW - w) / 2
+		z.coverLeft, z.coverRight = z.coverLeft+inset, z.coverRight+inset
+		z.coverW, z.coverH = w, h
 	}
 	return z
 }
@@ -120,7 +132,7 @@ func wideSide(m heroMetrics, scale float32) int {
 }
 
 // sceneBackdrop is the picture of the chosen series, or what stands in for it.
-func (d *desk) sceneBackdrop(v lead, coming bool) {
+func (d *desk) sceneBackdrop(v lead, coming bool, sizes *ui.Memo[sceneSizes]) {
 	c, id := ui.Current(), v.key.series
 	k := d.sceneLook(id)
 	wide := func() string {
@@ -184,11 +196,13 @@ func (d *desk) sceneBackdrop(v lead, coming bool) {
 				paintScene(p, r, m, ui.Untrack(func() s.Color { return wash(dark) }), ui.Untrack(wide) != "", !dark && ui.Untrack(func() bool { return d.nightly(v) }), v.cover == "")
 			})
 			ui.Show(func() bool { return wide() == "" && v.cover != "" }, func() {
-				ui.DynamicOn(func() bool { return d.heroMetrics().coverW < 300 }, func(bool) {
-					m := ui.Untrack(d.heroMetrics)
-					ui.Box().Style(s.Position(s.Absolute), s.Top(m.coverTop), s.Right(m.coverRight), s.Width(m.coverW), s.Height(m.coverH), s.Radius(14),
-						s.Shadow(s.BoxShadow{Y: 14, Blur: 40, Color: s.RGBA(4, 8, 24, 0.38)})).Children(func() {
-						d.art(v.tone(), v.cover, m.coverW, m.coverH).Style(cover, s.Radius(14), carry(coverKey{series: id}, true))
+				ui.Box().Style(s.Position(s.Absolute), s.Top(func() float32 { return sizes.Get().coverTop }),
+					s.Right(func() float32 { return sizes.Get().coverRight }),
+					s.Width(func() s.Length { return s.Px(sizes.Get().coverW) }), s.Height(func() s.Length { return s.Px(sizes.Get().coverH) }),
+					s.Radius(14), s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: s.RGBA(4, 8, 24, .28)})).Children(func() {
+					// Use the same two decode sizes as the detail view during resize.
+					ui.DynamicOn(func() float32 { return d.heroMetrics().coverH }, func(h float32) {
+						d.art(v.tone(), v.cover, h*2/3, h).Style(cover, s.Radius(14), carry(coverKey{series: id}, true))
 					})
 				})
 			})
@@ -220,7 +234,7 @@ func paintScene(p *ui.Painter, r ui.Rect, m heroMetrics, wash s.Color, pictured,
 		}
 	case plain:
 		x := r.W - m.areaW
-		band(x, 0, m.areaW, m.heroH, 90, []ui.GradientStop{{Color: wash, At: 0}, {Color: wash.Alpha(.9), At: .18}, {Color: wash.Alpha(.7), At: .33}, {Color: wash.Alpha(0), At: .67}})
+		band(x, 0, m.areaW, m.heroH, 90, []ui.GradientStop{{Color: wash, At: 0}, {Color: wash.Alpha(.96), At: .24}, {Color: wash.Alpha(.84), At: .45}, {Color: wash.Alpha(.6), At: .56}, {Color: wash.Alpha(0), At: .74}})
 		band(x, 0, m.areaW, 155, 180, []ui.GradientStop{{Color: wash.Alpha(.7), At: 0}, {Color: wash.Alpha(0), At: 1}})
 	default:
 		band(left, 0, m.imgW, m.heroH, 90, washLeftStops(wash, 0.88))
@@ -264,7 +278,7 @@ func (d *desk) filled(file string, side int, in s.Attr, t tone, stage bool) {
 }
 
 // sceneText is the title, the episode and the buttons over the picture.
-func (d *desk) sceneText(v lead, small bool) {
+func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 	id := v.key.series
 	ui.DynamicOn(func() *chosenLogo {
 		if id == 0 || d.artOf(id).Backdrop == "" {
@@ -274,7 +288,16 @@ func (d *desk) sceneText(v lead, small bool) {
 	}, func(logo *chosenLogo) {
 		if logo != nil && logo.bitmap != nil {
 			w, h, _ := logoDisplaySize(logo.w, logo.h, small)
-			ui.Image(logo.bitmap).Fit(ui.Contain).Role(ui.RoleHeading).Label(v.title).Style(s.Width(w), s.Height(h), s.MarginLeft(-2), s.NoShrink(true), fade)
+			// A vertical wordmark shares the space above the playback
+			// controls with the optional consent prompt.
+			controls := float32(12 + 24 + 20 + 52)
+			if small {
+				controls = 12 + 24 + 16 + 44
+			}
+			room := func() float32 { return min(h, sizes.Get().bottom-pageTop-d.stripSpace()-controls-8) }
+			ui.Image(logo.bitmap).Fit(ui.Contain).Role(ui.RoleHeading).Label(v.title).Style(
+				s.Width(func() s.Length { return s.Px(w * room() / h) }), s.Height(func() s.Length { return s.Px(room()) }),
+				s.MarginLeft(-2), s.NoShrink(true), fade)
 			return
 		}
 		size := float32(52)
@@ -284,19 +307,24 @@ func (d *desk) sceneText(v lead, small bool) {
 		if small {
 			size = float32(math.Round(float64(size * 0.7)))
 		}
-		ui.Text(v.title).Role(ui.RoleHeading).Style(s.FontSize(size), s.FontWeight(s.Bold), s.TextColor(heroFill), s.LineHeight(1.26), s.MaxLines(2), fade)
+		ui.Text(v.title).Role(ui.RoleHeading).Style(s.FontSize(size), s.FontWeight(s.Bold), s.TextColor(heroFill), s.LineHeight(1.22), s.MaxLines(2), s.LetterSpacing(-.6), fade).TooltipTruncated()
 	})
-	gap, font, z, icon := float32(20), float32(17), huge52, float32(44)
+	gap, font, z, icon := float32(20), float32(16), huge52, float32(44)
 	if small {
-		gap, font, z = 14, 15, large44
+		gap, font, z, icon = 16, 15, large44, 40
 	}
-	ui.Row().Style(s.MarginTop(gap), s.Gap(font), s.FontSize(font), s.FixedLineHeight(26), s.Width(s.Fill)).Children(func() {
+	ui.Row().Style(s.MarginTop(12), s.Gap(10), s.FontSize(font), s.FontFeatures("tnum"), s.FixedLineHeight(24), s.Width(s.Fill)).Children(func() {
 		ui.Text(v.name).Style(s.FontWeight(s.Semibold), s.TextColor(heroFill), s.NoShrink(true))
-		if v.sub != "" {
-			ui.Text(v.sub).Style(s.TextColor(soft), cut)
+		sub := v.sub
+		if sub == "" && (v.kind == leadStarted || v.kind == leadNew) {
+			sub = v.note
+		}
+		if sub != "" && sub != v.name {
+			ui.Box().AccessHidden(true).Style(s.Size(s.Px(3)), s.NoShrink(true), s.Radius(1.5), s.Background(soft.Alpha(.66)))
+			ui.Text(sub).Style(s.TextColor(soft), cut, s.MinWidth(0)).TooltipTruncated()
 		}
 	})
-	ui.Row().Style(s.Gap(6), s.MarginTop(gap), s.NoShrink(true)).Children(func() {
+	ui.Row().Style(s.Gap(10), s.MarginTop(gap), s.NoShrink(true)).Children(func() {
 		page := func() { d.openSeries(id, "") }
 		if v.kind >= leadWaiting {
 			button("番剧页", dressing{dress: secondary, size: z, icon: iconList}, page).Style(s.Background(washDown), s.Hover(s.Background(wash)))
@@ -309,14 +337,13 @@ func (d *desk) sceneText(v lead, small bool) {
 				label = "开始播放"
 			}
 			heroButton(label, iconPlay, !small, func() { d.play(v.request(), v.origin()) }).Disabled(!v.plays())
-			ui.Box().Style(s.Width(4))
 			if id != 0 {
-				iconButton("番剧页", iconList, icon, page)
+				roundButton("番剧页", iconList, icon, dressing{dress: glassy}, page)
 			} else {
-				iconButton("去确认", iconQuestion, icon, func() { d.open(route{page: pagePending}) })
+				roundButton("去确认", iconQuestion, icon, dressing{dress: glassy}, func() { d.open(route{page: pagePending}) })
 			}
 		}
-		iconButton("更多", iconMore, icon, nil).PopoverMenuButton(func(m *ui.Menu) { d.leadMenu(m, v) })
+		roundButton("更多", iconMore, icon, dressing{dress: glassy}, nil).PopoverMenuButton(func(m *ui.Menu) { d.leadMenu(m, v) })
 	})
 }
 

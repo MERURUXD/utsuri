@@ -188,6 +188,56 @@ func TestHomeChoosesThenPlays(t *testing.T) {
 }
 
 // What is on show stays until the user chooses another or it leaves the row.
+func TestHomePosterClearsPager(t *testing.T) {
+	for _, side := range []float32{sideWidth, railWidth} {
+		for width := float32(900); width <= 1680; width += 5 {
+			m := computeHeroMetrics(width, side, width-side-2*edge)
+			z := sceneOf(m, true)
+			if z.coverTop+z.coverH > z.row-34 || z.coverLeft+z.coverW+z.coverRight != width {
+				t.Fatalf("poster crossed the pager or its margins at width %v: %+v", width, z)
+			}
+			if one := sceneOf(m, false); one.coverW != m.coverW || one.coverH != m.coverH {
+				t.Fatalf("single poster shrank with no row at %v", width)
+			}
+		}
+	}
+}
+
+func TestHomePagesByWholeCardsWithoutChangingSeries(t *testing.T) {
+	r := newRig(t, "海雾与口琴", "铁皮花园", "初夏列车", "浮岛来信", "蓝色星群", "白昼与海", "风之声", "夜航笔记")
+	r.Resize(900, 600)
+	r.see("新添加")
+	r.rest()
+	before := r.chosen()
+	row := r.desk.scroll("home/leads")
+	pitch := sceneOf(r.desk.heroMetricsPeek(), true)
+	if before == "" || row.MaxX() <= 0 {
+		t.Fatalf("missing choice or overflow: %q, %v", before, row.MaxX())
+	}
+	r.press("向后")
+	r.rest()
+	if got, want := row.X(), 3*(pitch.cardW+pitch.gap); got != want {
+		t.Fatalf("first page reached %v, want %v", got, want)
+	}
+	r.press("向后")
+	r.rest()
+	if row.X() != row.MaxX() {
+		t.Fatalf("final page at %v of %v", row.X(), row.MaxX())
+	}
+	r.press("向前")
+	r.rest()
+	r.press("向前")
+	r.rest()
+	if row.X() != 0 || before != r.chosen() || len(r.mocks) != 0 || r.desk.player.Peek() != nil {
+		t.Fatalf("paging left the row at %v and changed %q to %q or played it", row.X(), before, r.chosen())
+	}
+	r.Resize(2200, 1000)
+	r.rest()
+	if _, ok := r.AccessNamed("向后"); ok {
+		t.Fatal("page button remained when all cards fit")
+	}
+}
+
 func TestHomeKeepsTheChosenSeries(t *testing.T) {
 	r, _ := twoStarted(t)
 	const garden = "铁皮花园，第 1 集"

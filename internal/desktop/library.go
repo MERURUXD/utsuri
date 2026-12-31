@@ -32,7 +32,7 @@ func (d *desk) library() {
 	dlg := d.newEditDialog()
 	list := d.collection
 	d.collect(list)
-	d.metadataStrip(pageTop + choicesH)
+	d.metadataStrip(pageTop+choicesH, d.room)
 	// The filter stays as the page leaves for another.
 	filter := ui.NewSignal(d.at.Peek().filter)
 	ui.Watch(func() domain.SeriesFilter {
