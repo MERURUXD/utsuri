@@ -150,8 +150,58 @@ func TestDetailRatingFailureAfterSwitch(t *testing.T) {
 	}
 }
 
+func TestDetailRatingReadFailure(t *testing.T) {
+	r := ratingRig(t)
+	if err := r.app.Rate(t.Context(), 43, 8); err != nil {
+		t.Fatal(err)
+	}
+	r.desk.openSeries(r.desk.shelf.Peek().cards[0].Series.ID, "")
+	r.see("我的评分 8，力荐")
+	drainDownloads(r)
+
+	r.desk.calls.rate = func(context.Context, int, int) error {
+		return domain.E(domain.CodeInternal, "rate", nil)
+	}
+	r.desk.calls.rating = func(context.Context, int) (domain.Rating, error) {
+		return domain.Rating{}, domain.E(domain.CodeInternal, "rating", nil)
+	}
+	r.press("清除")
+	drainDownloads(r)
+	if !r.Checked("打 8 分，力荐") || !r.HasExactText("我的评分 8，力荐") || !r.HasExactText("清除") || !r.HasText("出错了，请重试") {
+		t.Errorf("failed clear and reread lost the confirmed score: %v", r.Texts())
+	}
+
+	r.press("第二季")
+	drainDownloads(r)
+	group, ok := r.AccessByRole(ui.RoleRadioGroup, "给这一季打分")
+	if !ok || group.Busy || !r.HasExactText("无法读取评分") || r.HasExactText("清除") || r.HasExactText("还没打分") {
+		t.Errorf("unreadable season inherited a rating or appeared unrated: %v", r.Texts())
+	}
+	r.press("第一季")
+	drainDownloads(r)
+	if !r.Checked("打 8 分，力荐") {
+		t.Errorf("returning to the first season lost its confirmed score: %v", r.Texts())
+	}
+	r.desk.account.Set(accountView{me: domain.Account{ID: 17}})
+	drainDownloads(r)
+	if !r.HasExactText("无法读取评分") || r.HasExactText("清除") || !r.HasExactText("重试") {
+		t.Fatalf("unreadable account should offer retry without the previous score: %v", r.Texts())
+	}
+	r.desk.calls.rating = func(_ context.Context, id int) (domain.Rating, error) {
+		return domain.Rating{Subject: id}, nil
+	}
+	r.press("重试")
+	drainDownloads(r)
+	if !r.HasExactText("还没打分") || r.HasExactText("重试") {
+		t.Errorf("retry did not confirm the unrated season: %v", r.Texts())
+	}
+	if missed := r.StaticEffects(); len(missed) > 0 {
+		t.Errorf("static effects: %v", missed)
+	}
+}
+
 func TestDetailRatingWriteOrder(t *testing.T) {
-	for _, outcome := range []string{"save", "clear", "both fail", "second fails"} {
+	for _, outcome := range []string{"save", "clear", "both fail", "second fails", "second and reread fail"} {
 		t.Run(outcome, func(t *testing.T) {
 			r := ratingRig(t)
 			var stored atomic.Int32
@@ -184,7 +234,7 @@ func TestDetailRatingWriteOrder(t *testing.T) {
 						early.Store(true)
 					}
 				}
-				if outcome == "both fail" || outcome == "second fails" && n != 6 {
+				if outcome == "both fail" || n != 6 && (outcome == "second fails" || outcome == "second and reread fail") {
 					return domain.E(domain.CodeInternal, "rate", nil)
 				}
 				stored.Store(int32(n))
@@ -205,6 +255,12 @@ func TestDetailRatingWriteOrder(t *testing.T) {
 			switch outcome {
 			case "both fail":
 				want = 8
+			case "second and reread fail":
+				// Only the first write can confirm the rollback value.
+				r.desk.calls.rating = func(context.Context, int) (domain.Rating, error) {
+					return domain.Rating{}, domain.E(domain.CodeInternal, "rating", nil)
+				}
+				fallthrough
 			case "second fails":
 				want = 6
 			default:

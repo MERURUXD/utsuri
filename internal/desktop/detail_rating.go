@@ -116,7 +116,12 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 		}, ui.Animation{Duration: enterTime, Ease: glide})
 	}
 
-	const loading = -1 // distinct from a confirmed, unrated season
+	// Zero means the season is confirmed unrated.
+	const (
+		loading    = -1
+		readFailed = -2
+	)
+	confirmed := make(map[ratingKey]int)
 	score := ui.NewSignal(loading)
 	hovered := ui.NewSignal(0)
 	focused := ui.NewSignal(0)
@@ -134,7 +139,7 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 	pillAlpha := ui.NewAnimated(0, ui.Animation{Duration: menuTime})
 	ui.Watch(score.Get, func(next, prev int) {
 		switch {
-		case next == loading:
+		case next < 0:
 			pillAlpha.Jump(0)
 		case next > 0 && prev <= 0:
 			pillX.Jump(float32(next-1) * ratingPitch)
@@ -157,7 +162,11 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 	loadRating := func(k ratingKey, pull bool) {
 		ratingTurn++
 		mine := ratingTurn
-		score.Set(loading)
+		if last, ok := confirmed[k]; !pull && ok {
+			score.Set(last)
+		} else {
+			score.Set(loading)
+		}
 		if k.subID <= 0 {
 			return
 		}
@@ -175,7 +184,14 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 				if !alive() || mine != ratingTurn {
 					return
 				}
-				score.Set(rt.Score)
+				if err == nil {
+					confirmed[k] = rt.Score
+				}
+				if last, ok := confirmed[k]; ok {
+					score.Set(last)
+				} else {
+					score.Set(readFailed)
+				}
 				if !pull || k.owner == 0 {
 					return
 				}
@@ -199,6 +215,7 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 						if !alive() || mine != ratingTurn {
 							return
 						}
+						confirmed[k] = fresh.Score
 						score.Set(fresh.Score)
 					}
 				})
@@ -234,12 +251,18 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 				return nil
 			}
 			err := d.calls.rate(app.ForAccount(ctx, k.owner), subID, next)
-			return func() {
+			if ctx.Err() != nil {
+				return nil
+			}
+			// Queue the confirmation before releasing the next write: it
+			// may fail and need this value before its own reread completes.
+			d.c.Post(func() {
 				latest := d.calls.ratingWrites[k] == done
 				if latest {
 					delete(d.calls.ratingWrites, k)
 				}
 				if err == nil {
+					confirmed[k] = next
 					d.syncRatings()
 					return
 				}
@@ -254,7 +277,8 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 					loadRating(k, false)
 				}
 				d.fail(failure(err))
-			}
+			})
+			return nil
 		})
 	}
 
@@ -312,6 +336,9 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 							ui.Text(func() string {
 								p := preview()
 								sc := score.Get()
+								if sc == readFailed {
+									return "无法读取评分"
+								}
 								if p > 0 && p != sc {
 									return fmt.Sprintf("%d 分，%s", p, ratingWords[p])
 								}
@@ -336,6 +363,11 @@ func (d *desk) seriesLowerSection(v *detail, tab *ui.Signal[int], alive func() b
 									return muted
 								}),
 							)
+							ui.Show(func() bool { return score.Get() == readFailed }, func() {
+								button("重试", dressing{dress: link, size: small32}, func() {
+									loadRating(ratingKey{subID: st.sub.ID, owner: d.account.Peek().me.ID}, true)
+								}).Style(s.MarginRight(-10))
+							})
 							ui.Show(func() bool { return score.Get() > 0 }, func() {
 								button("清除", dressing{dress: ghost, size: small32}, func() {
 									setRating(st.sub.ID, 0)
