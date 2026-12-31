@@ -152,7 +152,7 @@ func (d *desk) collectionSettings() {
 			})
 		}
 		auto := flag("观看时自动收藏", "", !o.NoAutoCollect, false, func(p *domain.SyncOptions, on bool) { p.NoAutoCollect = !on })
-		if !d.App.AccountAvailable() {
+		if !d.App.AccountAvailable() || d.account.Peek().me.ID == 0 {
 			group("收藏", auto)
 			return
 		}

@@ -82,7 +82,7 @@ func TestAccountSettings(t *testing.T) {
 	draw()
 	w.Scroll(ui.Point{X: 300, Y: 440}, 0, 600)
 	draw()
-	if !w.HasText("登录后获取资料并同步收藏和进度") {
+	if !w.HasText("登录后发送番名并同步收藏和进度") {
 		t.Fatal("missing privacy note")
 	}
 	click("登录")
@@ -202,7 +202,7 @@ func TestCollectionSettingsAndImport(t *testing.T) {
 				t.Fatal(w.Texts())
 			}
 			click("退出登录")
-			if d.collectedAs(52) != domain.Wish || d.account.Peek().me.ID != 0 || !switched("观看时自动收藏") || switched("公开自动收藏") {
+			if d.collectedAs(52) != domain.Wish || d.account.Peek().me.ID != 0 || !switched("观看时自动收藏") || w.HasText("公开自动收藏") {
 				t.Fatal("did not restore the offline account")
 			}
 			if len(w.Untracked()) != 0 || len(w.StaticEffects()) != 0 {

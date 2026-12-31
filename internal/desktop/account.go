@@ -17,12 +17,12 @@ type accountView struct {
 	problem       string // why the last sign-in failed
 }
 
-func (d *desk) loadAccount() {
+func (d *desk) loadAccount(notify bool) {
 	if !d.App.AccountAvailable() {
 		return
 	}
 	v := d.account.Peek()
-	if v.busy || v.waiting || v.me.ID != 0 {
+	if v.busy || v.waiting || d.ctx.Err() != nil {
 		return
 	}
 	v.busy = true
@@ -31,7 +31,10 @@ func (d *desk) loadAccount() {
 		me, _, err := d.App.Account(ctx)
 		return func() {
 			if err != nil {
-				d.Logger.Warn("read account", "error", err)
+				d.Logger.Warn("read account", "code", domain.CodeOf(err))
+				if notify {
+					d.fail("无法读取账号，请重试")
+				}
 				d.account.Set(accountView{me: v.me})
 				return
 			}
@@ -54,25 +57,10 @@ func (d *desk) syncRatings() {
 }
 
 func (d *desk) accountGroup() {
-	if v := d.account.Peek(); !v.busy && !v.waiting {
-		v.busy = true
-		d.account.Set(v)
-		d.run(func(ctx context.Context) func() {
-			me, _, err := d.App.Account(ctx)
-			return func() {
-				if err != nil {
-					d.fail("无法读取账号，请重试")
-					d.account.Set(accountView{me: v.me})
-					return
-				}
-				d.account.Set(accountView{me: me})
-				d.completeAccount(me)
-			}
-		})
-	}
+	ui.Current().Post(func() { d.loadAccount(true) })
 	group("Bangumi", func() {
 		ui.DynamicOn(d.account.Get, func(v accountView) {
-			label, note, action, do := "账号", "登录后获取资料并同步收藏和进度", "登录", d.beginSignIn
+			label, note, action, do := "账号", "登录后发送番名并同步收藏和进度", "登录", d.beginSignIn
 			if v.problem != "" {
 				note = v.problem
 			}
