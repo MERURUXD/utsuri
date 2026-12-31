@@ -83,9 +83,15 @@ func (a *App) bilibiliWorks(ctx context.Context, t danmakuTarget) (works []danma
 		if err != nil {
 			return nil, false, err
 		}
-		titles = append(titles, s.Series.Title)
+		titles = append(titles, s.Series.Title, s.Series.OriginalTitle)
+		titles = append(titles, s.Series.Aliases...)
 	}
+	seen := make(map[string]bool)
 	for _, title := range titles {
+		if title == "" || seen[title] {
+			continue
+		}
+		seen[title] = true
 		for _, w := range a.d.Bilibili.Named(title) {
 			if !slices.Contains(works, w) && len(works) < searchedWorks {
 				works = append(works, w)
@@ -102,7 +108,7 @@ func subjectTitles(m domain.Metadata, id int) []string {
 	}
 	for _, s := range subjects {
 		if id > 0 && s.ID == id {
-			return []string{s.Title, s.Original}
+			return subjectNames(s)
 		}
 	}
 	return nil
@@ -117,20 +123,12 @@ func (t danmakuTarget) among(list []danmaku.SeasonEpisode) []danmaku.SeasonEpiso
 		}
 		return nil
 	}
-	want, ok := episodeNumber(t.view.Episode)
-	if t.placed {
-		want, ok = t.place.Number, true
-		if !slices.ContainsFunc(list, func(e danmaku.SeasonEpisode) bool { return e.Number == 1 }) {
-			// Bangumi may start over where Bilibili counts on.
-			if want = t.place.Episode.Sort; want <= t.place.Number {
-				want = t.place.Whole
-			}
-			ok = want > 0
-		}
-	}
+	// A missing first episode does not prove that the season counts on.
+	// Return both readings if both occur, so neither is auto-selected.
+	wanted := t.numbers()
 	var out []danmaku.SeasonEpisode
 	for _, e := range list {
-		if ok && e.Number == want {
+		if slices.Contains(wanted, e.Number) {
 			out = append(out, e)
 		}
 	}

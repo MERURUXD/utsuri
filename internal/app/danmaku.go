@@ -426,21 +426,48 @@ func (a *App) danmakuTarget(ctx context.Context, id domain.AssetID) (t danmakuTa
 	return t, true, nil
 }
 
-// followDanmaku looks up an unlinked regular episode using the work chosen by
-// hand for another episode of the same season, only when the work title matches
-// exactly and exactly one episode there has the same number. The service has a
-// work for each season, as Bangumi has, whatever way the files are numbered.
+// numbers uses only the readings that cannot name a different episode of
+// this subject. Without a placement we have just the number on the file.
+func (t danmakuTarget) numbers() []float64 {
+	if t.placed {
+		return t.place.Numbers()
+	}
+	if n, ok := episodeNumber(t.view.Episode); ok && n > 0 {
+		return []float64{n}
+	}
+	return nil
+}
+
+// workTitles admits other exact names only if both the user's choice and
+// the alternative belong to this subject alone.
+func (t danmakuTarget) workTitles(work string) []string {
+	if t.placed {
+		names := subjectTitles(t.known, t.place.Subject)
+		exclude := func(s domain.Subject) {
+			if s.ID != t.place.Subject {
+				others := subjectNames(s)
+				names = slices.DeleteFunc(names, func(name string) bool { return slices.Contains(others, name) })
+			}
+		}
+		exclude(t.known.Subject)
+		for _, part := range t.known.More {
+			exclude(part.Subject)
+		}
+		if slices.Contains(names, work) {
+			return names
+		}
+	}
+	return []string{work}
+}
+
+// followDanmaku needs a work chosen by hand for the same season and exactly
+// one matching episode across its known names and numbers.
 func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client *danmaku.Client) (danmaku.Episode, bool, error) {
 	t, ok, err := a.danmakuTarget(ctx, assetID)
 	if err != nil || !ok || t.view.Episode.Kind != domain.EpisodeRegular {
 		return danmaku.Episode{}, false, err
 	}
-	var wanted []float64
-	if t.placed {
-		wanted = t.place.Numbers()
-	} else if n, ok := episodeNumber(t.view.Episode); ok && n > 0 {
-		wanted = []float64{n}
-	}
+	wanted := t.numbers()
 	if len(wanted) == 0 {
 		return danmaku.Episode{}, false, nil
 	}
@@ -448,6 +475,7 @@ func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client 
 	if err != nil || work == "" {
 		return danmaku.Episode{}, false, err
 	}
+	names := t.workTitles(work)
 	for _, number := range wanted {
 		results, err := client.Search(ctx, work, formatEpisodeNumber(number))
 		if err != nil {
@@ -459,11 +487,11 @@ func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client 
 		}
 		var matched []danmaku.Episode
 		for _, r := range results {
-			if r.Anime != work {
+			if r.Anime == "" || !slices.Contains(names, r.Anime) {
 				continue
 			}
 			n, ok := parseDanmakuEpisodeNumber(r.Title)
-			if !ok || n != number {
+			if !ok || !slices.Contains(wanted, n) {
 				continue
 			}
 			if !slices.ContainsFunc(matched, func(e danmaku.Episode) bool { return e.ID == r.ID }) {
@@ -537,7 +565,10 @@ func (a *App) danmakuWork(ctx context.Context, service domain.DanmakuService, id
 func sameDanmakuWork(places numbering.Map, a, b domain.EpisodeView, multiSeason bool) bool {
 	p, known := places.FindEpisode(a)
 	q, also := places.FindEpisode(b)
-	if known && also && !p.Doubt && !q.Doubt {
+	if p.Doubt || q.Doubt {
+		return false
+	}
+	if known && also {
 		return p.Subject == q.Subject
 	}
 	return sameDanmakuSeason(a, b, multiSeason)
