@@ -5,6 +5,7 @@ import (
 	"context"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -28,21 +29,15 @@ type downloadView struct {
 	body       func(*editDialog, ui.Element)
 	attempts   map[string]int
 	importing  string
-	refreshing map[string]bool
+	importSeq  atomic.Uint64
+	refreshing map[string]uint64
 }
 
 func (d *desk) watchDownloads() {
 	v := &d.downloads
 	v.modal = d.dialog(func(m *editDialog, p ui.Element) { v.body(m, p) })
 	v.attempts = map[string]int{}
-	v.refreshing = map[string]bool{}
-	// A successful scan precedes publication of the file-to-series index.
-	ui.Watch(d.shelf.Get, func(now, _ *shelf) {
-		if now != nil && len(v.refreshing) != 0 {
-			clear(v.refreshing)
-			d.refreshDownloads()
-		}
-	})
+	v.refreshing = map[string]uint64{}
 	ui.Watch(func() domain.DownloadLimits {
 		p := d.prefs.Get()
 		return domain.DownloadLimits{Active: 3, Upload: int64(p.DownloadUpload) * 1024, Seed: p.DownloadSeed}
@@ -74,6 +69,21 @@ func (d *desk) watchDownloads() {
 	})
 }
 
+// A read can only cover imports finished before it began. A failed read
+// ends the same wait without replacing the last usable library.
+func (d *desk) finishDownloadRefresh(through uint64) {
+	waiting := d.downloads.refreshing
+	before := len(waiting)
+	for hash, seq := range waiting {
+		if seq <= through {
+			delete(waiting, hash)
+		}
+	}
+	if len(waiting) < before {
+		d.refreshDownloads()
+	}
+}
+
 func (d *desk) refreshDownloads() {
 	if d.ctx.Err() != nil {
 		return
@@ -89,7 +99,7 @@ func (d *desk) refreshDownloads() {
 		case domain.DownloadQueued, domain.DownloadFetching, domain.DownloadChecking, domain.DownloadRunning:
 			next.active++
 		case domain.DownloadDone:
-			if dl.Hash == v.importing || v.refreshing[dl.Hash] || !dl.Imported && v.attempts[dl.Hash] < 2 {
+			if dl.Hash == v.importing || v.refreshing[dl.Hash] != 0 || !dl.Imported && v.attempts[dl.Hash] < 2 {
 				next.pending[dl.Hash] = true
 			}
 			if old.states != nil && old.states[dl.Hash] != domain.DownloadDone && d.player.Peek() == nil {
@@ -123,7 +133,7 @@ func (d *desk) importNext(list *downloadList) {
 		return
 	}
 	for _, dl := range list.items {
-		if !list.pending[dl.Hash] || v.refreshing[dl.Hash] {
+		if !list.pending[dl.Hash] || v.refreshing[dl.Hash] != 0 {
 			continue
 		}
 		v.importing = dl.Hash
@@ -155,7 +165,7 @@ func (d *desk) importNext(list *downloadList) {
 					// Offline roots wait until the next launch.
 					v.attempts[dl.Hash] = 2
 					if !offline {
-						v.refreshing[dl.Hash] = true
+						v.refreshing[dl.Hash] = v.importSeq.Add(1)
 					}
 					if importedFollow {
 						d.notify("follow-imported-"+dl.Hash, followEpisodeText(importedTitle, importedEp, "已入库"), "")

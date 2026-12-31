@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -267,33 +268,61 @@ func TestDownloadPage(t *testing.T) {
 
 type delayedDownloadCatalog struct {
 	app.Catalog
-	release chan struct{}
+	hold    atomic.Bool
+	started chan struct{}
+	release chan error
 }
 
-func (c delayedDownloadCatalog) Series(ctx context.Context, q domain.SeriesQuery) ([]domain.SeriesCard, error) {
+func (c *delayedDownloadCatalog) Pending(ctx context.Context) ([]domain.AssetView, error) {
+	if !c.hold.Load() {
+		return c.Catalog.Pending(ctx)
+	}
+	// The reload already has its series list. Hold it without holding SQLite.
 	select {
-	case <-c.release:
-		return c.Catalog.Series(ctx, q)
+	case c.started <- struct{}{}:
+	default:
+	}
+	select {
+	case err := <-c.release:
+		if err != nil {
+			return nil, err
+		}
+		return c.Catalog.Pending(ctx)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 }
 
-func TestDownloadWaitsForImport(t *testing.T) {
+func downloadImportRig(t *testing.T, subject int) (*rig, *fakeDownloads, *delayedDownloadCatalog) {
+	t.Helper()
 	const title = "晴空列车 S01E01.mkv"
+	f := &fakeDownloads{items: []domain.Download{{
+		Hash: "episode", Title: title, Subject: subject, State: domain.DownloadRunning,
+		Files: []string{title}, Size: 10 << 20, Done: 9 << 20,
+	}}}
+	c := &delayedDownloadCatalog{started: make(chan struct{}, 1), release: make(chan error, 1)}
+	r := newRigWith(t, func(d *app.Deps, media string) {
+		d.Downloads, d.Releases = f, f
+		c.Catalog, d.Catalog = d.Catalog, c
+		f.items[0].Folder = media
+	}, "海雾")
+	drainDownloads(r)
+	r.press("下载")
+	r.rest()
+	if err := os.WriteFile(filepath.Join(f.items[0].Folder, title), []byte("new episode"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.hold.Store(true)
+	return r, f, c
+}
+
+func TestDownloadWaitsForImport(t *testing.T) {
 	for _, subject := range []int{0, 51} {
-		f := &fakeDownloads{items: []domain.Download{{
-			Hash: "episode", Title: title, Subject: subject, State: domain.DownloadRunning,
-			Files: []string{title}, Size: 10 << 20, Done: 9 << 20,
-		}}}
-		r := downloadRig(t, f, "海雾")
-		r.press("下载")
-		r.rest()
-		if err := os.WriteFile(filepath.Join(f.items[0].Folder, title), []byte("new episode"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		release := make(chan struct{})
-		r.app.Catalog = delayedDownloadCatalog{r.app.Catalog, release}
+		r, f, catalog := downloadImportRig(t, subject)
+		title := f.items[0].Title
+		old := r.desk.shelf.Peek()
+		r.desk.reload()
+		r.until("snapshot before import", func() bool { return len(catalog.started) > 0 })
 		checkPending := func(phase string) {
 			t.Helper()
 			row, ok := r.AccessByRole(ui.RoleButton, title)
@@ -311,10 +340,13 @@ func TestDownloadWaitsForImport(t *testing.T) {
 			r.rest()
 			checkPending("scan")
 		}()
-		r.desk.requests.Wait()
-		r.rest()
+		r.until("import finished", func() bool { return r.desk.downloads.importing == "" })
 		checkPending("library reload")
-		close(release)
+		catalog.release <- nil
+		r.until("old snapshot published", func() bool { return r.desk.shelf.Peek() != old })
+		r.rest()
+		checkPending("old snapshot")
+		close(catalog.release)
 		drainDownloads(r)
 		row, ok := r.AccessByRole(ui.RoleButton, title)
 		if !ok || row.Disabled || row.Busy || r.HasText("正在入库") || f.marks != 1 {
@@ -325,6 +357,28 @@ func TestDownloadWaitsForImport(t *testing.T) {
 		if r.desk.at.Peek().page != pageSeries || r.HasText("找不到番剧") {
 			t.Fatal(r.Texts())
 		}
+	}
+}
+
+func TestDownloadImportEndsOnReloadFailure(t *testing.T) {
+	r, f, catalog := downloadImportRig(t, 0)
+	title := f.items[0].Title
+	old := r.desk.shelf.Peek()
+	catalog.release <- domain.E(domain.CodeUnavailable, "read library", nil)
+	close(catalog.release)
+	f.items[0].Done = f.items[0].Size
+	f.items[0].State = domain.DownloadDone
+	f.signal()
+	drainDownloads(r)
+	row, ok := r.AccessByRole(ui.RoleButton, title)
+	if !ok || row.Busy || !row.Disabled || r.HasText("正在入库") || r.desk.shelf.Peek() != old || f.marks != 1 {
+		t.Errorf("failed reload: busy=%t disabled=%t imports=%d, %v", row.Busy, row.Disabled, f.marks, r.Texts())
+	}
+	r.desk.reload()
+	drainDownloads(r)
+	row, ok = r.AccessByRole(ui.RoleButton, title)
+	if !ok || row.Busy || row.Disabled || f.marks != 1 {
+		t.Fatal("refresh did not recover", r.Texts())
 	}
 }
 

@@ -272,14 +272,18 @@ func (d *desk) reload() {
 	d.run(func(ctx context.Context) func() {
 		ctx = app.ForAccount(ctx, owner)
 		for {
+			imports := d.downloads.importSeq.Load()
 			v, err := d.read(ctx, sort)
-			if err != nil {
-				if ctx.Err() == nil {
+			if ctx.Err() == nil {
+				if err != nil {
 					d.Logger.Error("read library", "error", err)
 				}
-			} else if ctx.Err() == nil {
 				d.c.Post(func() {
 					if ctx.Err() != nil || loads != d.loads || owner != d.account.Peek().me.ID {
+						return
+					}
+					defer d.finishDownloadRefresh(imports)
+					if err != nil {
 						return
 					}
 					if old := d.shelf.Peek(); old != nil {
