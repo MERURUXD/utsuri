@@ -289,3 +289,69 @@ func TestDanmakuLateFallback(t *testing.T) {
 		t.Fatalf("late fallback: %+v %v %+v", v, err, f.linked(t))
 	}
 }
+
+func TestDanmakuUnusableBilibiliTriesPrimaryOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name, backup, primary string
+		wantError             bool
+	}{
+		{"empty", "<i/>", dandanComments, false},
+		{"failed", "broken", dandanComments, false},
+		{"both empty", "<i/>", `{"comments":[]}`, false},
+		{"both failed", "broken", "broken", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDanmakuFixture(t)
+			before := f.save(t, domain.Bilibili, domain.OriginAuto)
+			f.backup, f.primary = tc.backup, tc.primary
+			got, err := f.Danmaku(t.Context(), f.path, DanmakuOptions{})
+			if (err != nil) != tc.wantError || got.CanUpgrade || !slices.Equal(f.calls, []string{"/101.xml", "/api/v2/match", "/api/v2/comment/5"}) {
+				t.Fatalf("result %+v, error %v, calls %v", got, err, f.calls)
+			}
+			if tc.primary == dandanComments {
+				if got.Link.Service != domain.Dandanplay || got.Link != f.linked(t) || len(got.Comments) != 1 || got.Comments[0].Text != "primary" {
+					t.Fatalf("missed immediate replacement: %+v", got)
+				}
+			} else if f.linked(t) != before {
+				t.Fatalf("lost original link: %+v", f.linked(t))
+			}
+		})
+	}
+}
+
+func TestDanmakuSavedBilibiliStopsAfterUncertainPrimary(t *testing.T) {
+	f := newDanmakuFixture(t)
+	before := f.save(t, domain.Bilibili, domain.OriginAuto)
+	f.backup, f.match = "broken", `{"matches":[{"episodeId":5}]}`
+	v, err := f.Danmaku(t.Context(), f.path, DanmakuOptions{})
+	followOK(t, err)
+	if v.CanUpgrade || len(v.Candidates) != 1 || f.linked(t) != before || !slices.Equal(f.calls, []string{"/101.xml", "/api/v2/match"}) {
+		t.Fatalf("uncertain primary: %+v %v", v, f.calls)
+	}
+}
+
+func TestDanmakuSavedBilibiliStopsOnCancellation(t *testing.T) {
+	f := newDanmakuFixture(t)
+	before := f.save(t, domain.Bilibili, domain.OriginAuto)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.onRequest = func(path string) {
+		if path == "/101.xml" {
+			cancel()
+		}
+	}
+	v, err := f.Danmaku(ctx, f.path, DanmakuOptions{})
+	if !errors.Is(err, context.Canceled) || v.CanUpgrade || f.linked(t) != before || !slices.Equal(f.calls, []string{"/101.xml"}) {
+		t.Fatalf("canceled backup: %+v %v %v", v, err, f.calls)
+	}
+}
+
+func TestDanmakuSavedBilibiliUsesRawComments(t *testing.T) {
+	f := newDanmakuFixture(t)
+	before := f.save(t, domain.Bilibili, domain.OriginAuto)
+	v, err := f.Danmaku(t.Context(), f.path, DanmakuOptions{Filter: danmaku.Filter{Block: []string{"backup"}}})
+	followOK(t, err)
+	if !v.CanUpgrade || len(v.Comments) != 0 || v.Total != 1 || v.Link != before || !slices.Equal(f.calls, []string{"/101.xml"}) {
+		t.Fatalf("filtered backup: %+v %v", v, f.calls)
+	}
+}

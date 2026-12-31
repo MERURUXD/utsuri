@@ -296,9 +296,13 @@ func (s *Store) SavePrefs(ctx context.Context, p domain.AssetPrefs) error {
 }
 
 func (s *Store) DanmakuLink(ctx context.Context, id domain.AssetID) (domain.DanmakuLink, error) {
+	return danmakuLink(ctx, s.db, id)
+}
+
+func danmakuLink(ctx context.Context, db database, id domain.AssetID) (domain.DanmakuLink, error) {
 	l := domain.DanmakuLink{AssetID: id}
 	var shift int64
-	err := s.db.QueryRowContext(ctx, "SELECT service,episode_id,title,shift,origin FROM danmaku_links WHERE asset_id=?", id).Scan(&l.Service, &l.EpisodeID, &l.Title, &shift, &l.Origin)
+	err := db.QueryRowContext(ctx, "SELECT service,episode_id,title,shift,origin FROM danmaku_links WHERE asset_id=?", id).Scan(&l.Service, &l.EpisodeID, &l.Title, &shift, &l.Origin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.DanmakuLink{}, nil
 	}
@@ -307,10 +311,32 @@ func (s *Store) DanmakuLink(ctx context.Context, id domain.AssetID) (domain.Danm
 }
 
 func (s *Store) SaveDanmakuLink(ctx context.Context, l domain.DanmakuLink) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO danmaku_links(asset_id,service,episode_id,title,shift,origin) VALUES(?,?,?,?,?,?)
+	return saveDanmakuLink(ctx, s.db, l)
+}
+
+func saveDanmakuLink(ctx context.Context, db database, l domain.DanmakuLink) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO danmaku_links(asset_id,service,episode_id,title,shift,origin) VALUES(?,?,?,?,?,?)
 		ON CONFLICT DO UPDATE SET service=excluded.service,episode_id=excluded.episode_id,title=excluded.title,shift=excluded.shift,origin=excluded.origin
 		WHERE excluded.origin='manual' OR origin='auto'`, l.AssetID, cmp.Or(l.Service, domain.Dandanplay), l.EpisodeID, l.Title, l.Shift.Milliseconds(), l.Origin)
 	return fail(err)
+}
+
+// SaveAutoDanmakuLink compares under the same immediate transaction as the
+// write so that an unlink cannot fall between the check and an upsert.
+func (s *Store) SaveAutoDanmakuLink(ctx context.Context, link, expected domain.DanmakuLink) (bool, error) {
+	if link.Origin != domain.OriginAuto {
+		return false, domain.E(domain.CodeInvalidArgument, "automatic danmaku link", nil)
+	}
+	saved := false
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		current, err := danmakuLink(ctx, tx, link.AssetID)
+		if err != nil || current != expected || current.Origin == domain.OriginManual {
+			return err
+		}
+		saved = true
+		return saveDanmakuLink(ctx, tx, link)
+	})
+	return saved && err == nil, err
 }
 
 func (s *Store) DeleteDanmakuLink(ctx context.Context, id domain.AssetID) error {

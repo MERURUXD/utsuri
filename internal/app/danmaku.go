@@ -106,10 +106,8 @@ func (a *App) Danmaku(ctx context.Context, path string, o DanmakuOptions) (Danma
 		return Danmaku{}, nil
 	}
 	var result Danmaku
-	if linked && (link.Origin == domain.OriginManual || link.Service == domain.Bilibili) {
-		// Never delay an existing Bilibili link for another file lookup.
+	if linked && link.Origin == domain.OriginManual {
 		result, err = a.downloadDanmaku(ctx, link, o.Refresh)
-		result.CanUpgrade = link.Origin == domain.OriginAuto && a.d.Danmaku != nil && ctx.Err() == nil
 	} else {
 		result, err = a.autoDanmaku(ctx, v, link, o.Refresh)
 	}
@@ -150,7 +148,14 @@ type danmakuMatch struct {
 func (a *App) autoDanmaku(ctx context.Context, v domain.AssetView, previous domain.DanmakuLink, refresh bool) (Danmaku, error) {
 	var empty, candidates Danmaku
 	var failed error
-	for _, service := range a.DanmakuServices() {
+	// Try a saved Bilibili link first, but visit each service only once.
+	// Only a usable saved link leaves dandanplay for a background job.
+	services := a.DanmakuServices()
+	preferBilibili := previous.Service == domain.Bilibili && previous.Origin == domain.OriginAuto
+	if preferBilibili {
+		slices.Reverse(services)
+	}
+	for _, service := range services {
 		result, err := a.tryDanmaku(ctx, v, previous, service, refresh)
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || domain.CodeOf(err) == domain.CodeCanceled {
 			code := domain.CodeCanceled
@@ -175,7 +180,9 @@ func (a *App) autoDanmaku(ctx context.Context, v domain.AssetView, previous doma
 			continue
 		}
 		link := result.Link
-		if link != previous && link.AssetID != 0 && previous.Origin != domain.OriginManual {
+		if link == previous {
+			result.CanUpgrade = preferBilibili && a.d.Danmaku != nil
+		} else if link.AssetID != 0 && previous.Origin != domain.OriginManual {
 			if err := a.saveAutoDanmaku(ctx, previous, link); err != nil {
 				return Danmaku{}, err
 			}
@@ -209,16 +216,13 @@ func (a *App) tryDanmaku(ctx context.Context, v domain.AssetView, previous domai
 }
 
 // Matching and downloading can take long enough for a choice to be changed
-// or removed. The store also guards manual links at the write itself.
+// or removed. Only the store can compare and write without an intervening edit.
 func (a *App) saveAutoDanmaku(ctx context.Context, previous, link domain.DanmakuLink) error {
-	current, err := a.DanmakuLink(ctx, link.AssetID)
-	if err != nil {
-		return err
-	}
-	if current != previous || ctx.Err() != nil {
+	saved, err := a.SaveAutoDanmakuLink(ctx, link, previous)
+	if err == nil && !saved {
 		return domain.E(domain.CodeCanceled, "danmaku link changed", context.Canceled)
 	}
-	return a.SaveDanmakuLink(ctx, link)
+	return err
 }
 
 // UpgradeDanmaku checks an existing automatic Bilibili link for a better
