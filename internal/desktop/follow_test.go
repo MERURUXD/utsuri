@@ -1153,6 +1153,8 @@ func TestFollowEditStartChoices(t *testing.T) {
 		choices           int
 	}{
 		{3, 0, 4, "保留原起点", "第 3 集", 3},
+		{5, 0, 0, "保留原起点", "第 5 集", 3},
+		{1, 0, 0, "补齐已播出的", "", 2},
 		{5, 5, 4, "从下一集开始", "第 5 集", 2},
 		{1, 1, 0, "从下一集开始", "第 1 集", 1},
 		{1, 5, 4, "补齐已播出的", "", 2},
@@ -1243,4 +1245,42 @@ func TestFollowStatusUsesCollection(t *testing.T) {
 	status("第 2 集迟迟未更新")
 	f.Strategy = domain.FollowCollect
 	status("第 1 集迟迟未更新")
+}
+
+func TestFollowEditWithoutCurrentSchedule(t *testing.T) {
+	// The original follow began after episode two. Its start was later
+	// moved to five, so asking again for the first episode after creation
+	// would re-enable downloads the user has already ruled out.
+	f := domain.Follow{
+		Subject: domain.Subject{ID: 42, Title: "星海列车"},
+		Root:    t.TempDir(), Auto: true,
+		CreatedAt: time.Date(2026, 4, 13, 12, 0, 0, 0, time.UTC),
+		Rule:      domain.FollowRule{Group: "星砂", From: 5},
+		Episodes: []domain.FollowEpisode{
+			{Number: 2, AirDate: "2026-04-10", State: domain.FollowEarly},
+			{Number: 3, AirDate: "2026-04-17", State: domain.FollowEarly},
+			{Number: 4, AirDate: "2026-04-24", State: domain.FollowEarly},
+			{Number: 5, AirDate: "2026-05-01", State: domain.FollowWaiting},
+		},
+	}
+	fr := newFollowRig(t, followRigOpts{follows: []domain.Follow{f}, hooks: followHooks{
+		options: func(context.Context, domain.Subject) (domain.FollowOptions, error) {
+			return domain.FollowOptions{Groups: []domain.FollowGroup{{Name: "星砂"}}}, nil
+		},
+	}})
+	if _, err := fr.app.AddRoot(t.Context(), f.Root); err != nil {
+		t.Fatal(err)
+	}
+	fr.desk.showFollow(f.Subject)
+	drainDownloads(fr.rig)
+	if choice, ok := fr.AccessByRole(ui.RoleRadio, "从下一集开始"); !ok || !choice.Disabled {
+		t.Error("unknown next episode must not reset an existing start")
+	}
+	fr.press("从下一集开始")
+	fr.press("保存")
+	drainDownloads(fr.rig)
+	got := fr.store.snapshot()[0]
+	if !got.CheckRequested || got.Rule.From != 5 || len(got.Episodes) != 4 || got.Episodes[1].State != domain.FollowEarly || got.Episodes[2].State != domain.FollowEarly || got.Episodes[3].State != domain.FollowWaiting {
+		t.Fatalf("start changed to %g and episodes became %+v", got.Rule.From, got.Episodes)
+	}
 }

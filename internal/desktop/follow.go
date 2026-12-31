@@ -489,7 +489,13 @@ func (d *desk) showFollow(sub domain.Subject) {
 					case 0:
 						choice("从下一集开始", next, "暂无下一集")
 					case domain.FollowUpcoming:
-						choice("从下一集开始", next, "集数待定")
+						// Upcoming is relative to the original creation date. Switching
+						// back to it could include episodes before the saved start.
+						if editing && existing.Rule.From != next {
+							choice("从下一集开始", 0, "暂时无法确定集数")
+						} else {
+							choice("从下一集开始", next, "集数待定")
+						}
 					default:
 						choice("从下一集开始", next, "第 "+number(next)+" 集")
 					}
