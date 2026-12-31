@@ -562,7 +562,7 @@ func (d *desk) versions(e domain.EpisodeView, key any, compact func() bool) {
 		return label
 	}, dressing{dress: secondary, size: small32, trail: iconChevronDown}, func() {
 		open.Set(!open.Peek())
-	}).Label(label).HasPopup(ui.PopupMenu).Style(s.Padding(0, 8, 0, 12), s.Gap(4), s.FontSize(12))
+	}).Label(label).Description(episodeName(e.Episode)).HasPopup(ui.PopupMenu).Style(s.Padding(0, 8, 0, 12), s.Gap(4), s.FontSize(12))
 	now := local(e)
 	floating(b, open, ui.Placement{Align: s.End}, 420, func() {
 		for _, a := range e.Assets {

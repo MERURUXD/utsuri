@@ -559,19 +559,41 @@ func moreEpisodes(n int, expanded *ui.Signal[bool]) {
 	}
 }
 
+// Playback and the versions popover are siblings. MyGo presents a button's
+// descendants as its label, so a nested version picker would be unreachable.
+// An unavailable episode has no input handler or tab stop. Keep the context
+// menu on the enclosing card so local files can still be managed offline.
+func (d *desk) episodeAction(ep app.SeasonEpisode, a *domain.AssetView, key any, label, sub string) ui.Element {
+	if a == nil {
+		return ui.Box().Role(ui.RoleButton).AccessDisabled(true).Label(label).Description(cmp.Or(sub, "无文件")).Style(cover)
+	}
+	return ui.ButtonBase().Label(label).Description(sub).Style(cover).OnClick(func() {
+		d.play(app.PlayRequest{EpisodeID: ep.Local.Episode.ID}, key)
+	})
+}
+
 // The two episode layouts share a caption. Keep the title on the same
 // baseline even when this episode has a progress track under the caption.
-func episodeCaption(title, sub string, current, aired bool, progress float64) {
-	ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4)).Children(func() {
+func episodeCaption(action ui.Element, title, sub string, current, aired bool, progress float64) {
+	caption := ui.Column().AccessHidden(true).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4)).Children(func() {
 		ui.Text(title).Style(strong, cut, s.TextAlign(s.Start),
-			s.When(!aired, s.FontWeight(s.Medium), s.TextColor(muted))).TooltipTruncated()
+			s.When(!aired, s.FontWeight(s.Medium), s.TextColor(muted)))
 		if sub != "" {
 			ui.Text(sub).Style(small, cut, s.TextAlign(s.Start), s.FontFeatures("tnum"),
-				s.When(current, s.FontWeight(s.Semibold), s.TextColor(accent))).TooltipTruncated()
+				s.When(current, s.FontWeight(s.Semibold), s.TextColor(accent)))
 		}
 		if progress > 0 {
 			done(progress, 4, false).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(-6))
 		}
+	})
+	// Keep the text out of the hit path. Both hover and keyboard focus on
+	// the action can reveal the caption without covering the version picker.
+	clipped := caption.Truncated()
+	action.Tooltip(func() string {
+		if clipped.Get() {
+			return strings.TrimSpace(title + " " + sub)
+		}
+		return ""
 	})
 }
 
@@ -604,11 +626,7 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 	sub := d.episodeSubline(ep, a, k, v)
 	accessLabel := strings.TrimSpace(name + " " + title)
 
-	card := ui.ButtonBase().Group().Label(accessLabel).OnClick(func() {
-		if ep.Local != nil && a != nil {
-			d.play(app.PlayRequest{EpisodeID: ep.Local.Episode.ID}, key)
-		}
-	})
+	card := ui.Row().Group()
 	card.Style(
 		s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start),
 		s.Width(w), s.Gap(12), s.NoShrink(true),
@@ -617,8 +635,9 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 		d.attachEpisodeMenu(card, *ep.Local, a, v, key, dlg)
 	}
 	card.Children(func() {
+		action := d.episodeAction(ep, a, key, accessLabel, sub)
 		// Picture container (with optional 2+2 current ring drawn outside without shifting layout).
-		ui.Box().Style(s.Width(w), s.Height(h), s.NoShrink(true)).Children(func() {
+		ui.Box().AccessHidden(true).Style(s.Width(w), s.Height(h), s.NoShrink(true)).Children(func() {
 			if isCurrent {
 				ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Insets(-4)).Draw(func(p *ui.Painter, r ui.Rect) {
 					p.Border(r, accent, 2, 16)
@@ -675,7 +694,7 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 
 		// Text row below picture.
 		ui.Row().Style(s.Gap(8), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
-			episodeCaption(line1, sub, k > 0 || isCurrent, ep.Aired, 0)
+			episodeCaption(action, line1, sub, k > 0 || isCurrent, ep.Aired, 0)
 			if ep.Local != nil && len(ep.Local.Assets) > 1 {
 				d.versions(*ep.Local, key, nil)
 			}
@@ -758,17 +777,11 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 	sub := d.episodeSubline(ep, a, k, v)
 	accessLabel := strings.TrimSpace(name + " " + title)
 
-	card := ui.ButtonBase().Group().Label(accessLabel).OnClick(func() {
-		if ep.Local != nil && a != nil {
-			d.play(app.PlayRequest{EpisodeID: ep.Local.Episode.ID}, key)
-		}
-	})
+	card := ui.Row().Group()
 	card.Style(
 		s.Grow(1), s.Basis(0), s.MinWidth(0), s.Height(72),
-		s.Radius(16), s.Background(surface), s.Padding(0, 16),
+		s.Radius(16), s.Padding(0, 16),
 		s.Gap(12), s.Justify(s.Start), s.Align(s.Center),
-		s.When(a == nil, s.Background(surface.Alpha(0.52))),
-		fadeColors, s.Hover(s.Background(raised)), s.Pressed(s.Background(raisedUp)),
 	)
 	// Keep the episode identifier intact at the narrow end of each grid
 	// breakpoint. Only the secondary control and its spacing need to shrink.
@@ -782,6 +795,10 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 		d.attachEpisodeMenu(card, *ep.Local, a, v, key, dlg)
 	}
 	card.Children(func() {
+		action := d.episodeAction(ep, a, key, accessLabel, sub).Style(
+			s.Radius(16), s.Background(surface.Alpha(0.52)),
+			s.When(a != nil, s.Background(surface), fadeColors, s.Hover(s.Background(raised)), s.Pressed(s.Background(raisedUp))),
+		)
 		// A file with no title already says "第 n 集" in its caption.
 		playMark := title == "" && ep.Aired
 		left := ui.Box().AccessHidden(true).Style(s.MinWidth(40), s.Height(40), s.NoShrink(true),
@@ -809,7 +826,7 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 				})
 			}
 		})
-		episodeCaption(line1, sub, k > 0 || isCurrent, ep.Aired, k)
+		episodeCaption(action, line1, sub, k > 0 || isCurrent, ep.Aired, k)
 		if ep.Local != nil && len(ep.Local.Assets) > 1 {
 			d.versions(*ep.Local, key, compact)
 		}

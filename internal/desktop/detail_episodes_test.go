@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,5 +35,100 @@ func TestDetailEpisodeNumberFits(t *testing.T) {
 			t.Errorf("episode %v lost its full number in the watched, multi-version card", n)
 		}
 		w.Close()
+	}
+}
+
+func TestDetailEpisodeControls(t *testing.T) {
+	for _, layout := range []string{"number", "still"} {
+		t.Run(layout, func(t *testing.T) {
+			r := newRig(t, "纸船")
+			r.see("最近添加")
+			d := r.desk
+			eps, err := r.app.Episodes(t.Context(), d.shelf.Peek().cards[0].Series.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eps[0].Assets[0].Asset.Release.Group = "云朵组"
+			eps[1].Assets[0].Path = ""
+			eps[1].Assets[0].Asset.Release.Group = "星河组"
+			eps[0].Assets = append(eps[0].Assets, eps[1].Assets[0])
+			const title = "在山谷尽头的车站等一班开往明天的列车"
+			eps[2].Episode.Title = title
+			episodes := []app.SeasonEpisode{
+				{Local: &eps[0], Aired: true},
+				{Local: &eps[1], Aired: true},
+				{Number: 4, Aired: true},
+				{Number: 5},
+				{Local: &eps[2], Aired: true},
+			}
+			w := ui.NewTester(func() {
+				v := &detail{eps: eps}
+				art := ui.NewSignal(&domain.Artwork{})
+				ui.Row().Style(s.Width(s.Fill)).Children(func() {
+					for _, ep := range episodes {
+						if layout == "still" {
+							d.stillCard(ep, v, art, 256, nil)
+						} else {
+							d.numberCard(ep, v, nil)
+						}
+					}
+				})
+			}, 1280, 460)
+			defer w.Close()
+			w.Advance(time.Second)
+			for _, name := range []string{"第 2 集", "第 4 集", "第 5 集"} {
+				if name == "第 5 集" && layout == "still" {
+					name += " 尚未播出"
+				}
+				if a, ok := w.AccessNamed(name); !ok || !a.Disabled || a.Focusable || a.Description == "" {
+					t.Errorf("%q must explain unavailability and skip focus: found=%v disabled=%v focusable=%v description=%q", name, ok, a.Disabled, a.Focusable, a.Description)
+				}
+			}
+			if err := w.Click("第 2 集"); err != nil || d.player.Peek() != nil {
+				t.Fatalf("offline episode started playback: %v", err)
+			}
+			if err := w.RightClick("第 2 集"); err != nil || !slices.Contains(w.Menu(), "标记为看过") || !slices.Contains(w.Menu(), "更正识别…") {
+				t.Fatalf("offline episode lost its context menu: %v %q", err, w.Menu())
+			}
+			w.Key(0, ui.KeyEscape)
+			if a, ok := w.AccessNamed("2 个版本"); !ok || !a.Focusable || a.Disabled || a.Description != "第 1 集" {
+				t.Errorf("version trigger must be accessible for its episode: found=%v focusable=%v description=%q", ok, a.Focusable, a.Description)
+			}
+			if err := w.Focus("第 1 集"); err != nil {
+				t.Fatal(err)
+			}
+			w.Key(0, ui.KeyTab)
+			if !w.Focused("2 个版本") {
+				t.Fatal("Tab skipped the versions")
+			}
+			w.Key(0, ui.KeyEnter)
+			w.Advance(time.Second)
+			if !w.HasText("云朵组") || !w.HasText("星河组") {
+				t.Fatal("Enter did not open versions")
+			}
+			if !slices.ContainsFunc(w.AccessAll(), func(a ui.AccessInfo) bool {
+				return a.Role == ui.RoleRadio && strings.Contains(a.Name, "星河组") && a.Disabled
+			}) {
+				t.Error("missing version was not exposed as disabled")
+			}
+			w.Key(0, ui.KeyEscape)
+			w.Advance(time.Second)
+			if !w.Focused("2 个版本") {
+				t.Error("Escape did not restore version focus")
+			}
+			w.Key(0, ui.KeyTab)
+			if !w.Focused("第 3 集 " + title) {
+				t.Error("Tab stopped on an unavailable episode")
+			}
+			w.Advance(time.Second)
+			if tip, ok := w.AccessByRole(ui.RoleTooltip, ""); !ok || !strings.Contains(tip.Name, title) {
+				t.Errorf("focus did not reveal the full title: %q", tip.Name)
+			}
+			play, _ := w.AccessNamed("第 3 集 " + title)
+			w.ClickAt(ui.Point{X: play.Bounds.X + 90, Y: play.Bounds.Y + play.Bounds.H - 26})
+			if p := d.player.Peek(); p == nil || p.req.EpisodeID != eps[2].Episode.ID {
+				t.Error("clicking the caption did not play the requested episode")
+			}
+		})
 	}
 }
