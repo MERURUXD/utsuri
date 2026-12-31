@@ -506,8 +506,8 @@ func (p *player) jump(e domain.EpisodeView) {
 
 func (p *player) retry() {
 	s := p.snap.Peek()
-	if s.Generation <= 1 {
-		// Opening the initial request can fail before we have a playlist.
+	if p.open.Peek() == nil || s.Index < 0 || s.Item.Path == "" {
+		// Only repeat the original request if no playlist item was resolved.
 		p.restart(p.req)
 	} else if domain.CodeOf(s.Err) == domain.CodeBackendUnavailable {
 		p.restart(app.PlayRequest{Path: s.Item.Path, NoNext: p.req.NoNext})

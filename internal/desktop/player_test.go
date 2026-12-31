@@ -171,3 +171,41 @@ func TestPlayerRetryBeforeFirstOpen(t *testing.T) {
 		return p != nil && p.playing() && r.HasText("第 1 集")
 	})
 }
+
+func TestPlayerRetryFirstItemAfterWatch(t *testing.T) {
+	for _, shutdown := range []bool{false, true} {
+		name := "file"
+		if shutdown {
+			name = "backend"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, "星海")
+			p, m := startMedia(r, listen(r))
+			r.until("first item identified", func() bool { return p.bill.Peek() != nil && p.bill.Peek().ep != nil })
+			r.until("player shown", r.desk.under.Peek)
+			s, b := p.snap.Peek(), p.bill.Peek()
+			if p.req.SeriesID == 0 || s.Generation != 1 {
+				t.Fatalf("expected series request for the first item: %+v", p.req)
+			}
+			if err := r.app.SetWatched(t.Context(), b.ep.Episode.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			if shutdown {
+				emitPlayerEvent(t, m, playback.EventShutdown, playback.OutcomeNone)
+			} else {
+				emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeError)
+			}
+			r.see("重试")
+			r.Advance(enterTime)
+			next, err := r.app.SeriesByID(t.Context(), p.req.SeriesID)
+			if err != nil || next.Next == nil || next.Next.ID == b.ep.Episode.ID {
+				t.Fatalf("series must now point to another episode: %+v, %v", next.Next, err)
+			}
+			r.press("重试")
+			r.until("reopened first item", func() bool { cur := r.desk.player.Peek(); return cur != nil && cur.playing() })
+			if got := r.desk.player.Peek().snap.Peek().Item.Path; got != s.Item.Path {
+				t.Fatalf("retry followed series progress to %q instead of %q", got, s.Item.Path)
+			}
+		})
+	}
+}
