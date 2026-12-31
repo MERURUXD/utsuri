@@ -137,6 +137,24 @@ func TestSubjectOwned(t *testing.T) {
 	}
 }
 
+func TestSubjectOpenedDuringCalendarMatch(t *testing.T) {
+	r := metadataRig(t, func(*http.Request) (int, string) { return 404, "" }, "夏影")
+	r.desk.set(func(p *settings.Settings) { p.Schedule = true })
+	e := schedule.Entry{ID: 7, Title: "夏影", Weekday: time.Monday}
+	w := &week{Week: schedule.Week{FetchedAt: time.Now()}}
+	w.Days[time.Monday] = []schedule.Entry{e}
+	r.desk.week.Set(w)
+	r.desk.matchWeek()
+	// The user opens the unbound calendar entry before the title match
+	// gets back to the window. A subject ID lookup alone cannot find it.
+	r.desk.openEntry(w, e)
+	drainDownloads(r)
+	id := r.desk.shelf.Peek().cards[0].Series.ID
+	if r.desk.week.Peek().owned[7] != id || r.desk.at.Peek().series != id || !r.shows("播放第 1 集") {
+		t.Fatalf("matched %v but opened %v, want %v", r.desk.week.Peek().owned[7], r.desk.at.Peek().series, id)
+	}
+}
+
 func TestSubjectImportDuringCalendarRefresh(t *testing.T) {
 	const file = "晴空列车 S01E01.mkv"
 	dl := &fakeDownloads{items: []domain.Download{{

@@ -26,14 +26,15 @@ func (d *desk) matchWeek() {
 			if d.shelf.Peek() != library {
 				return
 			}
-			if d.week.Peek() == w && !(maps.Equal(w.owned, owned) && reflect.DeepEqual(w.airing, airing)) {
+			current := d.week.Peek() == w
+			if current && !(maps.Equal(w.owned, owned) && reflect.DeepEqual(w.airing, airing)) {
 				next := *w
 				next.owned, next.airing = owned, airing
 				d.week.Set(&next)
 			}
-			// A refresh can replace the cached week while the import is
-			// being matched. The same open subject still owns its result.
-			if d.at.Peek() == open {
+			// The current week also covers a card opened during the lookup.
+			// A replaced week can only complete the original open subject.
+			if current || d.at.Peek() == open {
 				d.matchListed(owned)
 			}
 		}
