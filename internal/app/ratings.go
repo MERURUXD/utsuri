@@ -23,6 +23,9 @@ func (a *App) Rate(ctx context.Context, subject, score int) error {
 		return domain.E(domain.CodeInvalidArgument, "rate", nil)
 	}
 	return a.editCollection(ctx, subject, func(r *domain.SyncRecord) {
+		if score > 0 && r.Missing && r.Status.Base == 0 {
+			r.Missing = false
+		}
 		setValue(&r.Score, score, false, a.d.Clock())
 		if score == 0 && !r.Score.Known && r.Score.Sent == nil {
 			r.Score.Dirty = false

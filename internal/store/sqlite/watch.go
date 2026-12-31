@@ -81,6 +81,9 @@ func (s *Store) SaveCheckpoint(ctx context.Context, c watch.Checkpoint) error {
 		}
 		if c.Completed {
 			owner := s.owner.Load()
+			if c.Owner != nil {
+				owner = int64(*c.Owner)
+			}
 			// One file spanning several episodes has no per-episode coverage.
 			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO sync_watch(owner,episode,watched,manual,at)
  SELECT ?,min(episode_id),1,0,? FROM episode_assets WHERE asset_id=? HAVING count(*)=1`, owner, c.At.UnixMilli(), p.AssetID); err != nil {

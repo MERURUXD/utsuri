@@ -130,6 +130,9 @@ func (c *collectionSync) one(id int, observed *domain.Collection, refresh bool) 
 		if r.Status.Conflict != nil || r.Missing {
 			return
 		}
+		if c.options.NoAutoCollect && r.Status.Auto && r.Status.Base == 0 && r.Status.Value == int(domain.Doing) {
+			r.Status = domain.SyncValue{Known: true}
+		}
 		if r.Status.Value == 0 && r.Score.Dirty && r.Score.Value != 0 && r.Score.Conflict == nil {
 			setValue(&r.Status, int(domain.Doing), true, c.now)
 		}
@@ -176,10 +179,10 @@ func (c *collectionSync) one(id int, observed *domain.Collection, refresh bool) 
 	if !hasEdits && (!refresh || observed.Type == 0) {
 		return nil
 	}
-	return c.syncEpisodes(id)
+	return c.syncEpisodes(id, false)
 }
 
-func (c *collectionSync) syncEpisodes(id int) error {
+func (c *collectionSync) syncEpisodes(id int, readOnly bool) error {
 	list, err := c.d.OAuth.EpisodeStates(c.ctx, c.token, id)
 	if err != nil {
 		return err
@@ -194,7 +197,7 @@ func (c *collectionSync) syncEpisodes(id int) error {
 	ready := map[int][]int{}
 	seen := map[int]bool{}
 	advanced := false
-	err = c.edit(id, func(r *domain.SyncRecord) {
+	err = c.EditMappedSync(c.ctx, c.owner, id, targets, func(r *domain.SyncRecord) {
 		r.Checked = c.now
 		r.Failure = ""
 		for _, v := range list {
@@ -246,10 +249,25 @@ func (c *collectionSync) syncEpisodes(id int) error {
 	if err != nil {
 		return err
 	}
+	if readOnly {
+		return nil
+	}
 	for _, value := range []int{0, 2} {
 		keys := ready[value]
 		slices.Sort(keys)
 		for batch := range slices.Chunk(keys, 100) {
+			if err = c.latestWatch(); err != nil {
+				return err
+			}
+			current, e := c.localTargets(c.ctx, id)
+			if e != nil {
+				return e
+			}
+			for _, key := range batch {
+				if current[key] == 0 || current[key] != targets[key] {
+					return domain.E(domain.CodeConflict, "episode mapping changed", nil)
+				}
+			}
 			err = c.send(id, batch, value, func(ids []int) error {
 				return c.d.OAuth.SetEpisodeStates(c.ctx, c.token, id, ids, value)
 			})

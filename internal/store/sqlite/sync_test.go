@@ -200,7 +200,7 @@ func TestSyncWatchReceiptSuperseded(t *testing.T) {
 	// The same remote observation is visible only for the owner without
 	// an outstanding local correction.
 	for _, owner := range []int{23, 17} {
-		check(t, s.EditSync(ctx, owner, []int{42}, 0, func(r *domain.SyncRecord) {
+		check(t, s.EditMappedSync(ctx, owner, 42, map[int]domain.EpisodeID{402: ep}, func(r *domain.SyncRecord) {
 			r.Episodes[402] = &domain.SyncedEpisode{Local: ep, SyncValue: domain.SyncValue{Known: true, Value: 2, Base: 2, Changed: at}}
 		}))
 		s.SetSyncOwner(owner)

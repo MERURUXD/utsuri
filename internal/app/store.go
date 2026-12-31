@@ -68,6 +68,7 @@ type Catalog interface {
 	SyncRecord(ctx context.Context, owner, subject int) (domain.SyncRecord, error)
 	SyncRecords(ctx context.Context, owner int, pending bool) ([]domain.SyncRecord, error)
 	EditSync(ctx context.Context, owner int, ids []int, receipt int64, edit func(*domain.SyncRecord)) error
+	EditMappedSync(ctx context.Context, owner, subject int, targets map[int]domain.EpisodeID, edit func(*domain.SyncRecord)) error
 	WatchChanges(ctx context.Context, owner int) ([]domain.WatchChange, error)
 
 	Prefs(ctx context.Context, id domain.AssetID) (domain.AssetPrefs, error) // zero value when absent

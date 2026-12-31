@@ -16,6 +16,7 @@ type Checkpoint struct {
 	History  domain.WatchHistory // ID must be set
 	// Completed marks the episodes the asset belongs to at commit time, since it
 	// may have been reassigned while playing. Each viewing count increments.
+	Owner     *int // account at playback start, even if it changed before the checkpoint
 	Completed bool
 	At        time.Time
 }

@@ -146,12 +146,29 @@ func (a *App) readAccount(ctx context.Context) (credentials, error) {
 	return c, nil
 }
 
+func (a *App) currentOwner() int {
+	a.account.vault.Lock()
+	defer a.account.vault.Unlock()
+	return a.account.owner
+}
+
+type intendedAccount struct{}
+
+// ForAccount binds work queued by an account-specific view to the login
+// visible at the time of the action, including the signed-out library.
+func ForAccount(ctx context.Context, id int) context.Context {
+	return context.WithValue(ctx, intendedAccount{}, id)
+}
+
 func (a *App) Account(ctx context.Context) (domain.Account, bool, error) {
 	a.account.vault.Lock()
 	defer a.account.vault.Unlock()
 	c, err := a.readAccount(ctx)
 	if err == nil {
 		a.switchOwner(c.Account.ID)
+		if id, bound := ctx.Value(intendedAccount{}).(int); bound && id != c.Account.ID {
+			return domain.Account{}, false, domain.E(domain.CodeCanceled, "account changed", nil)
+		}
 	}
 	return c.Account, c.Account.ID != 0, err
 }

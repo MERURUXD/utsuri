@@ -96,7 +96,9 @@ func run() (err error) {
 	}
 	deps.Scanner = scanner
 	deps.OAuth.ClientID, deps.OAuth.ClientSecret = id, secret
-	deps.Vault = vault{}
+	if id != "" && secret != "" {
+		deps.Vault = vault{}
+	}
 	deps.Artwork = artwork.New(artworkAddress())
 	deps.ArtworkDir = filepath.Join(*data, "artwork")
 	deps.Bangumi = &bangumi.Client{}

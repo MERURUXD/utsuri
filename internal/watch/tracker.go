@@ -15,6 +15,7 @@ type Tracker struct {
 	resolve func(playback.Item) (domain.AssetID, bool)
 	// OnError runs synchronously on the Run goroutine. Set it before Run.
 	OnError func(error)
+	Owner   func() int
 }
 
 func New(store Store, policy Policy, clock func() time.Time, resolve func(playback.Item) (domain.AssetID, bool)) *Tracker {
@@ -25,6 +26,7 @@ func New(store Store, policy Policy, clock func() time.Time, resolve func(playba
 }
 
 type viewing struct {
+	owner                   *int
 	history                 domain.WatchHistory
 	linked, started, loaded bool
 	saved                   bool // our progress is in the store
@@ -192,7 +194,7 @@ func (t *Tracker) persist(ctx context.Context, v *viewing, now time.Time, startO
 			progress.Coverage = v.coverage
 		}
 	}
-	c := Checkpoint{History: v.history, Progress: progress, At: now, Completed: v.completed && !v.counted}
+	c := Checkpoint{Owner: v.owner, History: v.history, Progress: progress, At: now, Completed: v.completed && !v.counted}
 	if err := t.store.SaveCheckpoint(ctx, c); err != nil {
 		return err
 	}
@@ -298,6 +300,9 @@ func (t *Tracker) Run(ctx context.Context, updates <-chan playback.Update) error
 				active = &viewing{history: domain.WatchHistory{
 					AssetID: id, StartedAt: now, StartPos: s.Position, EndPos: s.Position,
 				}}
+				if t.Owner != nil {
+					active.owner = new(t.Owner())
+				}
 				flush(ctx, now, true)
 			}
 			if active.observe(u, now, at, t.policy) {

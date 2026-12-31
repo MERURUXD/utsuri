@@ -328,3 +328,40 @@ func TestSyncLocalWatchBeforeFirstLogin(t *testing.T) {
 		t.Fatal(s.writes)
 	}
 }
+
+func TestSyncQueuedActionBelongsToVisibleAccount(t *testing.T) {
+	a := ratingApp(t, nil)
+	ctx := ForAccount(t.Context(), 0)
+	signInRating(t, a)
+	for _, err := range []error{a.SetWatched(ctx, 1, true), a.Rate(ctx, 9, 8), a.SetCollection(ctx, domain.Subject{ID: 9}, domain.Doing), a.SetSyncOptions(ctx, domain.SyncOptions{Public: true})} {
+		if domain.CodeOf(err) != domain.CodeCanceled {
+			t.Fatal(err)
+		}
+	}
+	rows, err := a.SyncRecords(t.Context(), 5, false)
+	followOK(t, err)
+	if len(rows) > 0 {
+		t.Fatal(rows)
+	}
+}
+
+func TestSyncPlaybackOwnerSurvivesSwitch(t *testing.T) {
+	ctx := t.Context()
+	a := ratingApp(t, nil)
+	e := syncShow(t, a, 1)[0]
+	at := a.d.Clock()
+	h := domain.WatchHistory{AssetID: e.Assets[0].Asset.ID, StartedAt: at}
+	id, err := a.d.Store.StartHistory(ctx, h)
+	followOK(t, err)
+	h.ID = id
+	owner := a.currentOwner()
+	signInRating(t, a)
+	followOK(t, a.d.Store.SaveCheckpoint(ctx, watch.Checkpoint{History: h, Progress: domain.PlaybackProgress{AssetID: h.AssetID}, At: at, Completed: true, Owner: &owner}))
+	for _, user := range []int{0, 5} {
+		rows, err := a.WatchChanges(ctx, user)
+		followOK(t, err)
+		if (len(rows) == 1) != (user == 0) {
+			t.Fatal(user, rows)
+		}
+	}
+}

@@ -79,6 +79,16 @@ func (s *Store) SyncRecord(ctx context.Context, owner, id int) (domain.SyncRecor
 // must not perform I/O. A watch receipt is consumed only by the transaction
 // that queued the exact edit, never a later toggle of the same episode.
 func (s *Store) EditSync(ctx context.Context, owner int, ids []int, receipt int64, edit func(*domain.SyncRecord)) error {
+	return s.editSync(ctx, owner, ids, receipt, nil, edit)
+}
+
+// Only a fresh, unambiguous mapping may publish episode state. Subject-only
+// edits (such as a rating) never resurrect invalidated season projections.
+func (s *Store) EditMappedSync(ctx context.Context, owner, subject int, targets map[int]domain.EpisodeID, edit func(*domain.SyncRecord)) error {
+	return s.editSync(ctx, owner, []int{subject}, 0, targets, edit)
+}
+
+func (s *Store) editSync(ctx context.Context, owner int, ids []int, receipt int64, targets map[int]domain.EpisodeID, edit func(*domain.SyncRecord)) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		if receipt != 0 {
 			res, err := tx.ExecContext(ctx, "DELETE FROM sync_watch WHERE owner=? AND id=?", owner, receipt)
@@ -94,6 +104,7 @@ func (s *Store) EditSync(ctx context.Context, owner int, ids []int, receipt int6
 			if err != nil {
 				return err
 			}
+			hadEpisodes := len(r.Episodes) > 0
 			if r.Episodes == nil {
 				r.Episodes = make(map[int]*domain.SyncedEpisode)
 			}
@@ -105,11 +116,14 @@ func (s *Store) EditSync(ctx context.Context, owner int, ids []int, receipt int6
 			if _, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO sync_subjects VALUES(?,?,?,?,?,?)", owner, id, r.Pending(), string(data), r.Checked.UnixMilli(), r.Status.Value); err != nil {
 				return err
 			}
+			if targets == nil && (!hadEpisodes || len(r.Episodes) > 0) {
+				continue
+			}
 			if _, err = tx.ExecContext(ctx, "DELETE FROM sync_projection WHERE owner=? AND subject=?", owner, id); err != nil {
 				return err
 			}
-			for _, ep := range r.Episodes {
-				if ep.Local == 0 || !ep.Project && ep.Value != 2 {
+			for key, ep := range r.Episodes {
+				if ep.Local == 0 || targets[key] != ep.Local || !ep.Project && ep.Value != 2 {
 					continue
 				}
 				if _, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO sync_projection

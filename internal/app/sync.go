@@ -39,6 +39,7 @@ func (a *App) RunCollectionSync(ctx context.Context, changed func()) {
 	}
 	delay := time.Duration(0)
 	failures := 0
+	lastOwner := a.currentOwner()
 	for ctx.Err() == nil {
 		timer := time.NewTimer(delay)
 		select {
@@ -46,10 +47,21 @@ func (a *App) RunCollectionSync(ctx context.Context, changed func()) {
 			timer.Stop()
 			return
 		case <-a.syncWake:
-			timer.Stop()
+			// Coalesce bursts of marks, e.g. checking several episodes in a row.
+			timer.Reset(500 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 		case <-timer.C:
 		}
 		did, err := a.syncCollections(ctx, syncScheduled, 0)
+		if owner := a.currentOwner(); owner != lastOwner {
+			lastOwner, did = owner, true
+			a.wakeFollows()
+		}
 		if did && ctx.Err() == nil && changed != nil {
 			changed()
 		}
@@ -142,11 +154,16 @@ func (a *App) syncCollections(ctx context.Context, mode syncMode, id int) (bool,
 		if e != nil {
 			return false, e
 		}
+		var refresh bool
 		e = c.edit(id, func(r *domain.SyncRecord) {
 			if !r.Score.Dirty && !r.Status.Dirty {
 				c.mergeSubject(r, row)
+				refresh = !r.Pending() && c.now.Sub(r.Checked) >= 15*time.Minute
 			}
 		})
+		if e == nil && refresh {
+			e = c.syncEpisodes(id, true)
+		}
 		return c.changed, e
 	}
 	var remote map[int]domain.Collection

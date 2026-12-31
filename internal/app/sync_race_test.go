@@ -151,6 +151,37 @@ func TestSyncRaceUndoDuringEpisodeRead(t *testing.T) {
 	}
 }
 
+func TestSyncRaceUndoBetweenEpisodeBatches(t *testing.T) {
+	ctx := t.Context()
+	s := collectionServer{t: t, status: int(domain.Doing), state: []int{2, 0}}
+	a := ratingApp(t, s.serve)
+	signInRating(t, a)
+	eps := syncShow(t, a, 2)
+	followOK(t, a.SyncCollections(ctx))
+	followOK(t, a.SetWatched(ctx, eps[0].Episode.ID, false))
+	followOK(t, a.SetWatched(ctx, eps[1].Episode.ID, true))
+
+	// The first PATCH clears episode 11. Undo 12 before its batch starts.
+	s.afterWrite = func() {
+		s.afterWrite = nil
+		if !slices.Equal(s.writes, []string{"episodes [11] 0"}) {
+			t.Fatalf("unexpected first batch: %v", s.writes)
+		}
+		followOK(t, a.SetWatched(ctx, eps[1].Episode.ID, false))
+	}
+	followOK(t, a.SyncCollections(ctx))
+	if s.afterWrite != nil {
+		t.Fatal("first batch never ran")
+	}
+	// A later compensating PATCH must not hide a stale upload.
+	followOK(t, a.SyncCollections(ctx))
+	got, err := a.EpisodeByID(ctx, eps[1].Episode.ID)
+	followOK(t, err)
+	if got.Watch.Watched || !slices.Equal(s.state, []int{0, 0}) || !slices.Equal(s.writes, []string{"episodes [11] 0"}) {
+		t.Fatalf("undo between batches lost: local watched %t, remote %v, writes %v", got.Watch.Watched, s.state, s.writes)
+	}
+}
+
 func TestSyncRaceRelinkBeforeRetry(t *testing.T) {
 	ctx := t.Context()
 	s := collectionServer{t: t, state: []int{0}, broken: true}

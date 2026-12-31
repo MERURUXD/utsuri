@@ -145,7 +145,14 @@ func (a *App) ResolveSyncConflict(ctx context.Context, c SyncConflict, keepLocal
 		return domain.E(domain.CodeConflict, "collection changed", nil)
 	}
 	resolved := false
-	err = a.EditSync(ctx, me.ID, []int{c.Subject}, 0, func(r *domain.SyncRecord) {
+	var targets map[int]domain.EpisodeID
+	if c.Episode != 0 {
+		targets, err = a.localTargets(ctx, c.Subject)
+		if err != nil {
+			return err
+		}
+	}
+	err = a.EditMappedSync(ctx, me.ID, c.Subject, targets, func(r *domain.SyncRecord) {
 		v := &r.Status
 		if c.Rating {
 			v = &r.Score

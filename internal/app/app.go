@@ -102,6 +102,14 @@ func (a *App) Search(ctx context.Context, text string) ([]domain.SeriesCard, err
 }
 
 func (a *App) SetWatched(ctx context.Context, id domain.EpisodeID, v bool) error {
+	// Keep the view's account stable through the short local transaction.
+	if owner, bound := ctx.Value(intendedAccount{}).(int); bound {
+		a.account.vault.Lock()
+		defer a.account.vault.Unlock()
+		if owner != a.account.owner {
+			return domain.E(domain.CodeCanceled, "watch account changed", nil)
+		}
+	}
 	err := a.d.Store.SetWatched(ctx, id, v, a.d.Clock())
 	if err == nil {
 		a.wakeSync()
