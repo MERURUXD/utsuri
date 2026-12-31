@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"utsuri/internal/artwork"
@@ -47,12 +48,14 @@ type Deps struct {
 // App exposes the catalog operations alongside the composed use cases.
 type App struct {
 	Catalog
-	d          Deps
-	account    accountState
-	follows    followState
-	ratingGate chan struct{}
-	art        artworkState
-	coverGate  chan struct{}
+	d         Deps
+	account   accountState
+	follows   followState
+	syncGate  chan struct{}
+	syncWake  chan struct{}
+	statusMu  sync.Mutex
+	art       artworkState
+	coverGate chan struct{}
 }
 
 func New(d Deps) *App {
@@ -68,7 +71,7 @@ func New(d Deps) *App {
 	d.PreferredLanguages = slices.Clone(d.PreferredLanguages)
 	return &App{
 		Catalog: d.Catalog, d: d, coverGate: make(chan struct{}, 4),
-		ratingGate: make(chan struct{}, 1), art: newArtworkState(),
+		syncGate: make(chan struct{}, 1), syncWake: make(chan struct{}, 1), art: newArtworkState(),
 		follows: followState{active: make(map[int]*followWork), recheck: make(map[int]bool), creating: make(map[int]bool)},
 	}
 }
@@ -99,7 +102,11 @@ func (a *App) Search(ctx context.Context, text string) ([]domain.SeriesCard, err
 }
 
 func (a *App) SetWatched(ctx context.Context, id domain.EpisodeID, v bool) error {
-	return a.d.Store.SetWatched(ctx, id, v, a.d.Clock())
+	err := a.d.Store.SetWatched(ctx, id, v, a.d.Clock())
+	if err == nil {
+		a.wakeSync()
+	}
+	return err
 }
 
 func (a *App) Assign(ctx context.Context, id domain.AssetID, e domain.Episode, season *int) error {

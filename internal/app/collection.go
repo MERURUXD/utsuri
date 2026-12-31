@@ -16,6 +16,9 @@ import (
 // Title is one entry of what the user watches: a series of the library with
 // the follow that belongs to it, or a followed subject that has no file yet.
 type Title struct {
+	// Collections keeps each season's status and rating, newest first.
+	Collections []domain.Collection
+	primary     domain.Subject
 	// Card has the Series.ID 0 without a file, and then only what the subject
 	// tells.
 	Card domain.SeriesCard
@@ -37,6 +40,17 @@ type Title struct {
 	Upcoming *domain.SubjectEpisode
 }
 
+// Subject identifies an online title even without a file or download rule.
+func (t Title) Subject() domain.Subject {
+	if len(t.Collections) > 0 {
+		return t.Collections[0].Subject
+	}
+	if t.Follow != nil {
+		return t.Follow.Subject
+	}
+	return t.primary
+}
+
 // In reports whether a filter lets t through.
 func (t Title) In(f domain.SeriesFilter) bool {
 	switch f {
@@ -51,6 +65,10 @@ func (t Title) In(f domain.SeriesFilter) bool {
 // Collection lists the titles whose names contain text, the newest season
 // first, those without a date last and otherwise in the order of sort.
 func (a *App) Collection(ctx context.Context, text string, sort domain.SeriesSort) ([]Title, error) {
+	me, _, err := a.Account(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out, rest, err := a.titles(ctx, domain.SeriesQuery{Text: text, Sort: sort})
 	if err != nil {
 		return nil, err
@@ -64,6 +82,10 @@ func (a *App) Collection(ctx context.Context, text string, sort domain.SeriesSor
 		if named(f.Subject, text) {
 			out = append(out, a.unowned(f))
 		}
+	}
+	out, err = a.collectedTitles(ctx, me.ID, out, text)
+	if err != nil {
+		return nil, err
 	}
 	slices.SortStableFunc(out, func(a, b Title) int { return cmp.Compare(b.AirDate, a.AirDate) })
 	return out, nil
@@ -182,7 +204,7 @@ func (a *App) followsBySeries(ctx context.Context, follows []domain.Follow) (map
 }
 
 func (a *App) titleOf(c domain.SeriesCard, m domain.Metadata, eps []domain.EpisodeView, follows []domain.Follow) Title {
-	t := Title{Card: c, AirDate: newestSeason(c.Series, m, follows), Follow: a.expecting(follows)}
+	t := Title{primary: m.Subject, Card: c, AirDate: newestSeason(c.Series, m, follows), Follow: a.expecting(follows)}
 	for _, v := range eps {
 		if !v.Episode.Kind.Extra() && !v.Watch.Watched && slices.ContainsFunc(v.Assets, func(a domain.AssetView) bool { return a.Path != "" }) {
 			t.Ready = append(t.Ready, v.Episode)
@@ -381,4 +403,88 @@ func named(sub domain.Subject, text string) bool {
 	return slices.ContainsFunc(subjectNames(sub), func(name string) bool {
 		return strings.Contains(strings.ToLower(name), low) || key != "" && strings.Contains(parser.MatchKey(name), key)
 	})
+}
+
+// A subject id is evidence of identity. A similar title alone is not enough
+// to combine a sequel, remake or film with a library series.
+func (a *App) collectedTitles(ctx context.Context, owner int, titles []Title, text string) ([]Title, error) {
+	rows, err := a.SyncRecords(ctx, owner, false)
+	if err != nil || len(rows) == 0 {
+		return titles, err
+	}
+	var ids []int
+	for _, r := range rows {
+		if r.Status.Value != 0 {
+			ids = append(ids, r.Subject.ID)
+		}
+	}
+	linked, err := a.SeriesOfSubjects(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	local := map[domain.SeriesID]int{}
+	bySubject := map[int]int{}
+	for i, t := range titles {
+		if t.Card.Series.ID != 0 {
+			local[t.Card.Series.ID] = i
+		}
+		if t.Follow != nil {
+			bySubject[t.Follow.Subject.ID] = i
+		}
+	}
+	for _, r := range rows {
+		sub := r.Subject
+		if r.Status.Value == 0 {
+			continue
+		}
+		i, found := local[linked[sub.ID]]
+		if !found {
+			i, found = bySubject[sub.ID]
+		}
+		if !found {
+			if !named(sub, text) {
+				continue
+			}
+			if sid := linked[sub.ID]; sid != 0 {
+				card, e := a.SeriesByID(ctx, sid)
+				if e != nil {
+					return nil, e
+				}
+				i = len(titles)
+				local[sid] = i
+				titles = append(titles, Title{Card: card, AirDate: sub.AirDate, primary: sub})
+			} else {
+				i = len(titles)
+				s := domain.Series{Title: sub.Title, OriginalTitle: sub.Original, Aliases: sub.Aliases, AirDate: sub.AirDate, Kind: sub.Kind}
+				card := domain.SeriesCard{Series: s}
+				for _, ep := range r.Episodes {
+					if ep.Value == 2 {
+						card.Watched++
+					}
+				}
+				titles = append(titles, Title{Card: card, Missing: sub.Episodes, AirDate: sub.AirDate})
+			}
+		}
+		t := &titles[i]
+		t.Collections = append(t.Collections, r.Collection())
+		t.AirDate = max(t.AirDate, sub.AirDate)
+	}
+	for i := range titles {
+		t := &titles[i]
+		if len(t.Collections) == 0 {
+			continue
+		}
+		slices.SortStableFunc(t.Collections, func(x, y domain.Collection) int {
+			return cmp.Or(cmp.Compare(y.Subject.AirDate, x.Subject.AirDate), cmp.Compare(y.Subject.ID, x.Subject.ID))
+		})
+		switch t.Collections[0].Type {
+		case domain.Wish:
+			t.Stage = domain.FilterUnwatched
+		case domain.Done:
+			t.Stage = domain.FilterWatched
+		case domain.Doing:
+			t.Stage = domain.FilterWatching
+		}
+	}
+	return titles, nil
 }

@@ -27,6 +27,9 @@ type accountState struct {
 
 	vault   sync.Mutex
 	refresh *tokenRefresh
+	owner   int
+	session context.Context
+	end     context.CancelFunc
 }
 
 type tokenRefresh struct {
@@ -118,6 +121,7 @@ func (a *App) saveCredentials(ctx context.Context, c credentials) error {
 	if err != nil || a.d.Vault.Set(accountKey, data) != nil {
 		return domain.E(domain.CodeInternal, "save account", nil)
 	}
+	a.switchOwner(c.Account.ID)
 	return nil
 }
 
@@ -146,6 +150,9 @@ func (a *App) Account(ctx context.Context) (domain.Account, bool, error) {
 	a.account.vault.Lock()
 	defer a.account.vault.Unlock()
 	c, err := a.readAccount(ctx)
+	if err == nil {
+		a.switchOwner(c.Account.ID)
+	}
 	return c.Account, c.Account.ID != 0, err
 }
 
@@ -189,6 +196,7 @@ func (a *App) deleteAccount() error {
 		return domain.E(domain.CodeUnavailable, "delete account", nil)
 	}
 	a.account.refresh = nil
+	a.switchOwner(0)
 	return nil
 }
 
@@ -244,4 +252,29 @@ func (a *App) Token(ctx context.Context) (string, error) {
 		}
 	}
 	return f.token, f.err
+}
+
+// Called under account.vault. A token captured by a job is never exchanged for
+// another user's token. Retiring the session also cancels in-flight requests.
+func (a *App) switchOwner(owner int) {
+	s := &a.account
+	if owner == s.owner && s.session != nil {
+		return
+	}
+	if s.end != nil {
+		s.end()
+	}
+	s.session, s.end = context.WithCancel(context.Background())
+	s.owner = owner
+	if a.Catalog != nil {
+		a.SetSyncOwner(owner)
+	}
+	a.wakeSync()
+}
+
+func (a *App) wakeSync() {
+	select {
+	case a.syncWake <- struct{}{}:
+	default:
+	}
 }

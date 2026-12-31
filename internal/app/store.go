@@ -61,12 +61,14 @@ type Catalog interface {
 	SaveSeenEpisodes(ctx context.Context, id int, eps []domain.SubjectEpisode, at time.Time) error
 	SaveSeenArtwork(ctx context.Context, id int, r domain.ArtworkRecord) error
 	RatingSeries(ctx context.Context, subject int) ([]domain.SeriesID, error)
-	LoadRating(ctx context.Context, subject int) (domain.Rating, error)
-	SaveRating(ctx context.Context, r domain.Rating) error
-	PendingRatings(ctx context.Context) ([]domain.Rating, error)
-	BeginRating(ctx context.Context, r domain.Rating) (bool, error)
-	FinishRating(ctx context.Context, r domain.Rating) error
-	ImportRating(ctx context.Context, r domain.Rating, expected time.Time) (bool, error)
+	SetSyncOwner(int)
+	DueSync(ctx context.Context, owner int, active, old time.Time, limit int) ([]domain.SyncRecord, error)
+	SyncState(ctx context.Context, owner int) (domain.SyncStatus, error)
+	SaveSyncState(ctx context.Context, owner int, v domain.SyncStatus) error
+	SyncRecord(ctx context.Context, owner, subject int) (domain.SyncRecord, error)
+	SyncRecords(ctx context.Context, owner int, pending bool) ([]domain.SyncRecord, error)
+	EditSync(ctx context.Context, owner int, ids []int, receipt int64, edit func(*domain.SyncRecord)) error
+	WatchChanges(ctx context.Context, owner int) ([]domain.WatchChange, error)
 
 	Prefs(ctx context.Context, id domain.AssetID) (domain.AssetPrefs, error) // zero value when absent
 	SavePrefs(ctx context.Context, p domain.AssetPrefs) error

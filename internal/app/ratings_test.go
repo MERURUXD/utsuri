@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,8 @@ func signInRating(t *testing.T, a *App) {
 func TestRateCollection(t *testing.T) {
 	ctx := t.Context()
 	var requests []string
-	status := 404
+	status := 204
+	scores := map[string]int{}
 	a := ratingApp(t, func(r *http.Request) (int, string) {
 		if r.Header.Get("Authorization") != "Bearer dummy" {
 			t.Fatal("authorization")
@@ -46,12 +48,28 @@ func TestRateCollection(t *testing.T) {
 			b, _ := io.ReadAll(r.Body)
 			body = string(b)
 		}
+		if strings.HasSuffix(r.URL.Path, "/episodes") && r.Method == "GET" {
+			return 200, `{"total":1,"data":[{"episode":{"id":11,"subject_id":9,"type":0,"ep":1},"type":0,"updated_at":0}]}`
+		}
+		id := strings.TrimPrefix(r.URL.Path, "/v0/users/-/collections/")
+		if r.Method == "GET" {
+			id = strings.TrimPrefix(r.URL.Path, "/v0/users/alice/collections/")
+			score, ok := scores[id]
+			if !ok {
+				return 404, ""
+			}
+			n, _ := strconv.Atoi(id)
+			return 200, subjectReply(n, 3, score, true, 1)
+		}
 		requests = append(requests, strings.TrimSpace(r.Method+" "+r.URL.Path+" "+body))
 		if r.Method == "POST" {
-			return 204, ""
-		}
-		if r.Method == "GET" {
-			return 200, `{"rate":9}`
+			scores[id] = 0
+		} else if status == 204 {
+			var v struct{ Rate int }
+			if err := json.Unmarshal([]byte(body), &v); err != nil {
+				t.Fatal(err)
+			}
+			scores[id] = v.Rate
 		}
 		return status, `{"error":"dummy"}`
 	})
@@ -82,6 +100,7 @@ func TestRateCollection(t *testing.T) {
 	followOK(t, a.SyncRatings(ctx))
 	followOK(t, a.Rate(ctx, 9, 0))
 	followOK(t, a.SyncRatings(ctx))
+	scores["9"] = 9
 	if changed, err := a.PullRating(ctx, 9); !changed || err != nil {
 		t.Fatal(changed, err)
 	}
@@ -91,12 +110,12 @@ func TestRateCollection(t *testing.T) {
 	}
 	followOK(t, a.Rate(ctx, 10, 4))
 	followOK(t, a.SyncRatings(ctx))
-	expect(t, strings.Join(requests, "\n"), `PATCH /v0/users/-/collections/9 {"rate":8}
-POST /v0/users/-/collections/9 {"rate":8,"type":2}
+	expect(t, strings.Join(requests, "\n"), `POST /v0/users/-/collections/9 {"type":3,"private":true}
+PATCH /v0/users/-/collections/9 {"rate":8}
+PATCH /v0/users/-/collections/9/episodes {"episode_id":[11],"type":2}
 PATCH /v0/users/-/collections/9 {"rate":0}
-GET /v0/users/alice/collections/9
-PATCH /v0/users/-/collections/10 {"rate":4}
-POST /v0/users/-/collections/10 {"rate":4,"type":3}`)
+POST /v0/users/-/collections/10 {"type":3,"private":true}
+PATCH /v0/users/-/collections/10 {"rate":4}`)
 	status = 401
 	followOK(t, a.Rate(ctx, 9, 5))
 	if err := a.SyncRatings(ctx); err == nil || strings.Contains(err.Error(), "dummy") {
@@ -112,19 +131,26 @@ func TestRatingInFlight(t *testing.T) {
 	for _, pull := range []bool{false, true} {
 		started, release := make(chan struct{}), make(chan struct{})
 		calls := 0
+		score := 0
 		a := ratingApp(t, func(r *http.Request) (int, string) {
+			if r.Method == "GET" {
+				if pull && calls == 0 {
+					calls++
+					close(started)
+					<-release
+				}
+				return 200, subjectReply(7, 3, score, true, 1)
+			}
 			calls++
-			if calls == 1 {
+			if !pull && calls == 1 {
 				close(started)
 				<-release
-			}
-			if r.Method == "GET" {
-				return 200, `{"rate":4}`
 			}
 			var payload map[string]int
 			if json.NewDecoder(r.Body).Decode(&payload) != nil || len(payload) != 1 {
 				t.Error("unexpected patch")
 			}
+			score = payload["rate"]
 			return 204, ""
 		})
 		signInRating(t, a)
@@ -177,6 +203,9 @@ func TestRefusedRatingHoldsUpNoOther(t *testing.T) {
 	a := ratingApp(t, func(r *http.Request) (int, string) {
 		if strings.HasSuffix(r.URL.Path, "/9") {
 			return 400, "{}"
+		}
+		if r.Method == "GET" {
+			return 200, subjectReply(10, 3, 0, true, 1)
 		}
 		return 204, ""
 	})
