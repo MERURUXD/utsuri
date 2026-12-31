@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"context"
+	"image/color"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"utsuri/internal/app"
 	"utsuri/internal/domain"
+	"utsuri/internal/settings"
 )
 
 func TestDetailEpisodeNumberFits(t *testing.T) {
@@ -145,5 +148,62 @@ func TestDetailEpisodeControls(t *testing.T) {
 				t.Error("clicking the caption did not play the requested episode")
 			}
 		})
+	}
+}
+
+func TestStillRowFetchesAfterResize(t *testing.T) {
+	sn := app.Season{Number: 1}
+	for n := 1; n <= 12; n++ {
+		sn.Episodes = append(sn.Episodes, app.SeasonEpisode{
+			Online: domain.SubjectEpisode{ID: n, Number: float64(n)}, Aired: true,
+		})
+	}
+	want := color.NRGBA{G: 180, B: 160, A: 255}
+	file := writeSolidPNG(t, t.TempDir(), "still.png", 160, 90, want)
+	d := &desk{ctx: t.Context(), prefs: ui.NewSignal(settings.Default())}
+	d.gallery = newGallery(d.run)
+	d.calls.fetchListedStill = func(context.Context, domain.Metadata, int) (domain.Still, error) {
+		return domain.Still{File: file, Veiled: file}, nil
+	}
+	art := ui.NewSignal(&domain.Artwork{})
+	rs := ui.NewScrollState()
+	w := ui.NewTester(func() {
+		d.c = ui.Current()
+		d.side = ui.AnimateTo(d.sideTarget, ui.Animation{})
+		v := &detail{}
+		f := newStillFetcher(d, 1, art, func() bool { return true })
+		f.view, f.ctx = ui.NewSignal(v), d.ctx
+		d.stillRow(v, sn, art, rs, map[int]bool{}, f, nil)
+	}, 900, 260)
+	defer w.Close()
+	load := func() {
+		d.requests.Wait() // fetch
+		w.Frame()
+		d.requests.Wait() // decode
+		w.Advance(time.Second)
+	}
+	load()
+	if art.Peek().Listed[1].File == "" || art.Peek().Listed[6].File != "" {
+		t.Fatalf("unexpected initial fetch at 900: %v", art.Peek().Listed)
+	}
+
+	w.Resize(2200, 260)
+	load()
+	card, ok := w.Find("第 6 集")
+	next, found := w.Find("第 7 集")
+	if !ok || !found || rs.X() != 0 || card.X+card.W > 2200 || next.X >= 2200 {
+		t.Fatalf("expected episodes 6 and 7 in view without scrolling: %v %v at x=%v", card, next, rs.X())
+	}
+	img := w.Image()
+	for _, r := range []ui.Rect{card, next} {
+		if got := img.RGBAAt(int(r.X)+40, int(r.Y)+40); got != color.RGBA(want) {
+			t.Errorf("still at x=%v after resize: got %v, want %v (%d fetched)", r.X, got, want, len(art.Peek().Listed))
+		}
+	}
+	if art.Peek().Listed[12].File != "" {
+		t.Error("resizing fetched the rest of the season")
+	}
+	if len(w.Untracked())+len(w.StaticEffects()) != 0 {
+		t.Fatal(w.Untracked(), w.StaticEffects())
 	}
 }

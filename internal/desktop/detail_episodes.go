@@ -489,17 +489,15 @@ func (d *desk) stillRow(
 			}
 		}
 	}
-	// Request stills for visible + adjacent cards as the row scrolls.
-	ui.Watch(func() int {
-		w := cardW()
-		return int(rs.X() / (w + 20))
-	}, func(first, _ int) {
-		w := float32(292)
-		if d.roomPeek() < 900 {
-			w = 220
-		}
-		visible := max(2, int(math.Ceil(float64((d.roomPeek()+20)/(w+20)))))
-		fetcher.fetchRange(sn.Episodes, first-2, first+visible+2)
+	// Resizing can expose more cards without moving the first one.
+	type cardRange struct{ lo, hi int }
+	ui.Watch(func() cardRange {
+		pitch := cardW() + 20
+		first := int(rs.X() / pitch)
+		visible := max(2, int(math.Ceil(float64((d.room()+20)/pitch))))
+		return cardRange{first - 2, first + visible + 2}
+	}, func(r, _ cardRange) {
+		fetcher.fetchRange(sn.Episodes, r.lo, r.hi)
 	})
 
 	ui.DynamicOn(cardW, func(w float32) {
