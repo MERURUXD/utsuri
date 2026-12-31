@@ -221,7 +221,7 @@ func (p *explorePage) wall(g exploreSizes) {
 				on := p.on.Peek()
 				switch {
 				case v.phase == phaseWaiting:
-					p.waiting(p.shape)
+					return
 				case v.phase == phaseShape:
 					p.shape()
 				case v.phase == phaseFailed:
@@ -284,7 +284,10 @@ func (p *explorePage) series(on *findings, bare bool) {
 	if on.turn > 0 && !on.cascade {
 		in = arriving(on.way, 0, 0)
 	}
-	ui.Column().Disabled(p.holding).DimDisabled(false).Style(in).Children(func() {
+	// Disabled reports the cards to assistive technology. IgnoreInput also
+	// keeps a secondary click from reaching a card's own context menu.
+	holding := ui.NewMemo(p.holding)
+	ui.Column().Disabled(holding).DimDisabled(false).IgnoreInput(holding).Style(in).Children(func() {
 		cascade, cols, n := on.cascade, showGrid(ui.Untrack(p.room), bare).cols, 0
 		wait := tileWait
 		if on.turn > 0 {

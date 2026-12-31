@@ -307,6 +307,128 @@ func TestExploreKeepsCardsUntilTheNextSeasonCanReplaceThem(t *testing.T) {
 	}
 }
 
+func TestExploreWaitsForCurrentSeason(t *testing.T) {
+	r := newExploreRig(t, func(v searched) (int, []searchHit, int) {
+		if len(v.Filter.Tag) != 0 {
+			<-v.gone
+			return 0, nil, 503
+		}
+		return 1, []searchHit{{7, "雪原", ""}}, 200
+	})
+	// The calendar starts with the page, but the previous season arrives first.
+	replies := make(chan int, 2)
+	r.desk.Schedule = schedule.New("", &http.Client{Transport: metadataTransport(func(req *http.Request) (int, string) {
+		select {
+		case status := <-replies:
+			return status, `[{"weekday":{"id":1},"items":[{"id":8,"name":"深海"}]}]`
+		case <-req.Context().Done():
+			return 503, ""
+		}
+	})})
+	r.Resize(1000, 600)
+	r.open(schedule.Week{})
+	r.press(seasonLabel(1))
+	r.wait("雪原")
+	r.rest()
+	before := r.at("雪原")
+	r.press(seasonLabel(0))
+	r.Advance(100 * time.Millisecond)
+	if card, ok := r.AccessNamed("雪原"); !ok || !card.Disabled || card.Bounds != before {
+		t.Fatal("returning to the pending calendar cleared or enabled the previous season")
+	}
+	r.ClickAt(before.Center())
+	r.RightClickAt(before.Center())
+	if r.desk.at.Peek().page != pageExplore || len(r.Menu()) != 0 {
+		t.Fatal("opened a card of the previous season or its menu")
+	}
+	r.Advance(findWait + enterTime)
+	// Only the placeholder grid is tall enough to scroll in this window.
+	scroll := r.desk.scroll(scrollExplore)
+	height := scroll.MaxY()
+	if height <= 0 || r.named("雪原") {
+		t.Fatal("the slow calendar did not replace the cards with placeholders")
+	}
+	for range 2 {
+		r.press("日常")
+		r.Advance(100 * time.Millisecond)
+		if scroll.MaxY() != height {
+			t.Fatal("switching between pending requests cleared the placeholders")
+		}
+	}
+	replies <- 503
+	r.see("加载失败")
+	r.press("重试")
+	r.press(seasonLabel(1))
+	r.wait("雪原")
+	replies <- 200
+	r.until("retried calendar", func() bool { return !r.desk.week.Peek().busy })
+	r.rest()
+	if card, ok := r.AccessNamed("雪原"); !ok || card.Disabled || r.named("深海") {
+		t.Fatal("a late calendar answer replaced the selected season")
+	}
+	r.press(seasonLabel(0))
+	r.wait("深海")
+	if card, _ := r.AccessNamed("深海"); card.Disabled || r.named("雪原") {
+		t.Fatal("the retried calendar did not replace the wall")
+	}
+	r.rest()
+	r.RightClickAt(r.at("深海").Center())
+	if !slices.Contains(r.Menu(), "想看") {
+		t.Fatal("the new season's menu is unavailable")
+	}
+	r.CloseMenu()
+	if untracked, static := r.Untracked(), r.StaticEffects(); len(untracked)+len(static) > 0 {
+		t.Errorf("untracked reads %q, static effects %q", untracked, static)
+	}
+}
+
+func TestExploreScrollResetsOnlyOnReplacement(t *testing.T) {
+	answer := make(chan struct{})
+	r := newExploreRig(t, func(v searched) (int, []searchHit, int) {
+		select {
+		case <-answer:
+			var hits []searchHit
+			for i := range 20 {
+				hits = append(hits, searchHit{100 + i, fmt.Sprintf("往季%d", i), ""})
+			}
+			return len(hits), hits, 200
+		case <-v.gone:
+			return 0, nil, 503
+		}
+	})
+	var w schedule.Week
+	for i := range currentStep + 10 {
+		w.Days[time.Monday] = append(w.Days[time.Monday], schedule.Entry{ID: i + 1, Title: fmt.Sprintf("本季%d", i)})
+	}
+	r.Resize(1000, 600)
+	r.open(w)
+	r.wait("本季0")
+	scroll := r.desk.scroll(scrollExplore)
+	scroll.ScrollTo(0, scroll.MaxY())
+	last := fmt.Sprintf("本季%d", currentStep+9)
+	r.wait(last)
+	scroll.ScrollTo(0, scroll.MaxY())
+	r.rest()
+	y, before := scroll.Y(), r.at(last)
+	if y == 0 || before.Empty() {
+		t.Fatal("did not reach the second page")
+	}
+	for _, back := range []int{1, 0, 1} {
+		r.press(seasonLabel(back))
+		r.Advance(80 * time.Millisecond)
+		card, ok := r.AccessNamed(last)
+		if !ok || card.Bounds != before || scroll.Y() != y || card.Disabled != (back != 0) {
+			t.Fatalf("season %d moved the old wall from %v to %v or lost its last card", back, y, scroll.Y())
+		}
+	}
+	close(answer)
+	r.wait("往季0")
+	r.rest()
+	if scroll.Y() != 0 || scroll.MaxY() <= 0 || r.at("往季0").Empty() {
+		t.Fatal("the replacement did not start at the top")
+	}
+}
+
 func TestExploreSearch(t *testing.T) {
 	release := make(chan struct{})
 	r := newExploreRig(t, func(v searched) (int, []searchHit, int) {

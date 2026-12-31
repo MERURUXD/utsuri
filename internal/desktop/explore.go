@@ -253,46 +253,37 @@ func (p *explorePage) load(c *ui.Context, a ask, force bool) {
 				}
 			}
 		}
-		if old.ask != a {
-			p.scroll(scrollExplore).ScrollTo(0, 0)
-			p.current.Set(currentStep)
-		}
 	}
 	if a == (ask{season: p.now, by: a.by}) {
-		next.current = true
-		p.on.Set(&next)
 		if force {
 			p.loadWeek(true)
 		}
+		// Only this choice follows the shared calendar. Leaving it cancels
+		// the wait, not the calendar request.
+		ui.Watch(p.weekPhase, func(state, _ phase) {
+			p.busy.Set(state == phaseWaiting)
+			if state == phaseWaiting {
+				p.waitFor(c, next, stays)
+				return
+			}
+			v := next
+			v.current, v.phase = true, state
+			p.replace(v)
+		})
 		return
 	}
 	put := func(list domain.SubjectList) {
 		v := next
-		if now := p.on.Peek(); now != nil && now.phase == phaseShape {
-			v.turn, v.way, v.cascade = now.turn+1, 0, true
-		}
 		v.list = list
 		p.lists[a] = list
-		p.on.Set(&v)
+		p.replace(v)
 	}
 	list, known := p.lists[a]
 	late := func() {}
 	if known {
 		put(list)
-	} else if old == nil || old.phase != phaseShape {
-		// Keep a populated wall until we have its replacement. A second
-		// choice made over placeholders should leave them in place too.
-		if old == nil || old.phase != phaseShown || !stays && len(p.items.Peek()) == 0 {
-			wait := next
-			wait.phase = phaseWaiting
-			p.on.Set(&wait)
-		}
-		late = c.After(findWait, func() {
-			shape := next
-			shape.phase = phaseShape
-			p.on.Set(&shape)
-		})
-		ui.OnCleanup(late)
+	} else {
+		late = p.waitFor(c, next, stays)
 	}
 	q := a.query()
 	p.busy.Set(true)
@@ -332,20 +323,52 @@ func (p *explorePage) load(c *ui.Context, a ask, force bool) {
 				return
 			}
 			next.phase = phaseFailed
-			p.on.Set(&next)
+			p.replace(next)
 		})
 	})
 }
 
-// phase of the current season follows the schedule.
-func (p *explorePage) phase() phase {
-	v := p.on.Get()
-	if v == nil {
-		return phaseWaiting
+// Keep the old cards until the answer or the placeholders replace them.
+// Another choice made over placeholders keeps them in place too.
+func (p *explorePage) waitFor(c *ui.Context, next findings, stays bool) func() {
+	old := p.on.Peek()
+	if old != nil && old.phase == phaseShape {
+		return func() {}
 	}
-	if !v.current {
+	if old == nil || old.phase != phaseShown || !stays && len(p.items.Peek()) == 0 {
+		next.phase = phaseWaiting
+		p.replace(next)
+	}
+	cancel := c.After(findWait, func() {
+		next.phase = phaseShape
+		p.replace(next)
+	})
+	ui.OnCleanup(cancel)
+	return cancel
+}
+
+func (p *explorePage) replace(v findings) {
+	if old := p.on.Peek(); old != nil {
+		// The scroll offset and page count belong to the visible wall.
+		if old.ask != v.ask {
+			p.scroll(scrollExplore).ScrollTo(0, 0)
+			p.current.Set(currentStep)
+		}
+		if old.phase == phaseShape && v.phase == phaseShown {
+			v.turn, v.way, v.cascade = old.turn+1, 0, true
+		}
+	}
+	p.on.Set(&v)
+}
+
+func (p *explorePage) phase() phase {
+	if v := p.on.Get(); v != nil {
 		return v.phase
 	}
+	return phaseWaiting
+}
+
+func (p *explorePage) weekPhase() phase {
 	switch w := p.week.Get(); {
 	case w == nil || w.busy && w.FetchedAt.IsZero():
 		return phaseWaiting
