@@ -143,8 +143,13 @@ func (d *desk) metadataStrip(top float32) {
 			text = "从 TMDB 获取横图、Logo 和剧照"
 			answer = func(on bool) { d.set(func(v *settings.Settings) { v.Artwork, v.ArtworkAsked = on, true }) }
 		}
-		ui.Row().Style(s.Position(s.Absolute), s.Top(top), s.Left(func() s.Length { return s.Px(d.edge()) }), s.Right(edge), s.ZIndex(3), s.Height(48), s.Padding(0, 12, 0, 16), s.Gap(6), s.Radius(12), s.Background(surface), s.Shadow(rest)).Children(func() {
-			ui.Text(text).Style(s.FontSize(14), s.Grow(1), s.MinWidth(0))
+		// Leave the right of a home scene clear. The notice is short and has
+		// no reason to cover the art between the words and the two choices.
+		ui.Row().Style(s.Position(s.Absolute), s.Top(top), s.Left(func() s.Length { return s.Px(d.edge()) }),
+			s.Right(edge), s.MaxWidth(496), s.ZIndex(3), s.MinHeight(48), s.Padding(8, 10, 8, 14), s.Gap(4),
+			s.Radius(16), s.Background(surface), s.Shadow(rest)).Children(func() {
+			glyph(duoFilm, 20).Style(s.TextColor(muted), s.MarginRight(6))
+			ui.Text(text).Style(s.FontSize(13), s.FixedLineHeight(19), s.TextColor(soft), s.Grow(1), s.MinWidth(0))
 			button("暂不", dressing{dress: ghost}, func() { answer(false) })
 			button("开启", dressing{dress: link}, func() { answer(true) })
 		})

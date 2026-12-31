@@ -30,17 +30,22 @@ type blank struct {
 // blankPage centers a blank beside the sidebar, its middle a little above the
 // middle of the page.
 func (d *desk) blankPage(v blank) {
-	ui.Column().Style(cover, s.Align(s.Center), s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(pageTop), rise).Children(func() {
+	ui.Column().Style(cover, s.Align(s.Center), s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(func() float32 {
+		if d.at.Get().page == pageLibrary {
+			return d.top() + d.stripSpace()
+		}
+		return pageTop
+	}), rise).Children(func() {
 		ui.Box().Style(s.Grow(2), s.Basis(0))
 		if v.picture != nil {
-			ui.Box().AccessHidden(true).Style(s.MarginBottom(18), s.NoShrink(true)).Children(v.picture)
+			ui.Box().AccessHidden(true).Style(s.MarginBottom(20), s.NoShrink(true)).Children(v.picture)
 		}
-		ui.Text(v.title).Role(ui.RoleHeading).Style(h2, s.TextAlign(s.Center), s.MaxWidth(480))
+		ui.Text(v.title).Role(ui.RoleHeading).Style(h2, s.TextAlign(s.Center), s.MaxWidth(480), s.MaxLines(2)).TooltipTruncated()
 		if v.text != "" {
 			ui.Text(v.text).Style(s.FontSize(14), s.TextColor(muted), s.TextAlign(s.Center), s.MaxWidth(400), s.LineHeight(1.6), s.MarginTop(6))
 		}
 		if v.actions != nil {
-			ui.Row().Style(s.Gap(10), s.MarginTop(20), s.NoShrink(true)).Children(v.actions)
+			ui.Row().Style(s.Gap(12), s.MarginTop(24), s.NoShrink(true)).Children(v.actions)
 		}
 		ui.Box().Style(s.Grow(3), s.Basis(0))
 	})
@@ -82,30 +87,31 @@ func (w wires) faint(k float32) s.Color {
 	return t.Resolve(surface).Mix(t.Resolve(muted), k)
 }
 
-func (w wires) slot(x, y, wide, high float32) { w.p.Fill(w.at(x, y, wide, high), w.faint(0.14), 3*w.k) }
-func (w wires) bar(x, y, wide float32)        { w.p.Fill(w.at(x, y, wide, 3), w.faint(0.28), 1.5*w.k) }
-func (w wires) title(x, y, wide float32)      { w.p.Fill(w.at(x, y, wide, 4), w.faint(0.52), 2*w.k) }
-
-func (w wires) poster(x, y float32) {
-	w.card(x, y, 27, 42)
-	w.slot(x+3, y+3, 21, 24)
-	w.title(x+3, y+30, 17)
-	w.bar(x+3, y+36, 10)
+// A small version of the wall at first run. Keep even the picture in
+// muted ink so the actual Add button is the one that draws the eye.
+func wireWall() {
+	ui.Box().Style(s.Width(236), s.Height(144)).Children(func() {
+		poster := func(x, y, angle float32, moon float32) {
+			ui.Box().Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(80), s.Height(116), s.Rotate(angle), s.Radius(12), s.Background(surface), s.Shadow(rest), s.BorderWidth(1), s.BorderColor(border)).Draw(func(p *ui.Painter, r ui.Rect) {
+				v := wires{p, r, 1}
+				ink := v.faint
+				slot := v.at(7, 7, 66, 76)
+				p.Clip(slot, 6, func() {
+					p.FillGradient(slot, ui.LinearGradient{Angle: 180, From: ink(.25), To: ink(.07)}, 6)
+					p.Fill(v.at(moon, 22, 17, 17), p.Theme().Resolve(surface), 9)
+					hill := new(ui.Path).MoveTo(r.X+6, r.Y+67).LineTo(r.X+25, r.Y+43).LineTo(r.X+45, r.Y+63).LineTo(r.X+58, r.Y+51).LineTo(r.X+75, r.Y+70).LineTo(r.X+75, r.Y+86).LineTo(r.X+6, r.Y+86).Close()
+					p.FillPath(hill, ink(.29))
+				})
+				p.Fill(v.at(9, 91, 49, 5), ink(.46), 2.5)
+				p.Fill(v.at(9, 101, 31, 4), ink(.23), 2)
+			})
+		}
+		poster(16, 18, -11, 17)
+		poster(140, 18, 11, 49)
+		poster(78, 3, 0, 42)
+		ui.Row().Style(s.Position(s.Absolute), s.Left(135), s.Top(92), s.Size(s.Px(36)), s.Radius(18), s.Background(quiet), s.BorderWidth(3), s.BorderColor(ground), center).Children(func() { glyph(iconPlus, 18).Style(s.TextColor(white)) })
+	})
 }
-
-// The wall of posters, with the one step there is to take.
-var wireWall = wire(func(w wires) {
-	w.poster(14, 24)
-	w.poster(46.5, 24)
-	w.poster(79, 24)
-	c := w.at(97, 57, 15, 15)
-	t := w.p.Theme()
-	w.p.Fill(ui.Rect{X: c.X - 3, Y: c.Y - 3, W: c.W + 6, H: c.H + 6}, t.Resolve(ground), c.W)
-	w.p.Fill(c, t.Resolve(quiet), c.W/2)
-	x, y, a := c.X+c.W/2, c.Y+c.H/2, 3.2*w.k
-	w.p.Line(x-a, y, x+a, y, 2.5, white)
-	w.p.Line(x, y-a, x, y+a, 2.5, white)
-})
 
 // A week of which one day is open.
 var wireWeek = wire(func(w wires) {
@@ -131,7 +137,7 @@ var wireWeek = wire(func(w wires) {
 // addFirst is where every page starts while there is no folder.
 func (d *desk) addFirst() {
 	d.blankPage(blank{wireWall, "添加番剧文件夹", "也可以把文件夹拖进窗口", func() {
-		accentButton("添加文件夹", iconPlus, func() { d.addFolder(d.PickFolder()) })
+		button("添加文件夹", dressing{dress: primary, size: large44, icon: iconPlus}, func() { d.addFolder(d.PickFolder()) })
 	}})
 }
 
@@ -167,7 +173,7 @@ func (d *desk) noMatch(text string, elsewhere bool) {
 	}
 	title := "没有找到“" + text + "”"
 	d.c.Announce(title)
-	d.blankPage(blank{nil, title, hint, func() {
+	d.blankPage(blank{duo(duoSearch, 48), title, hint, func() {
 		if elsewhere {
 			accentButton("查看全部", iconGrid, func() { d.open(route{page: pageLibrary}) })
 		}
