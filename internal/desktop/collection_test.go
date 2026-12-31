@@ -28,14 +28,16 @@ func TestCollectionWall(t *testing.T) {
 		return 404, ""
 	})
 	r.press("追番")
-	r.rest()
-	r.desk.requests.Wait()
-	r.rest()
-	list := &collected{titles: []app.Title{collectedTitle(7, domain.Wish), collectedTitle(8, domain.OnHold), collectedTitle(9, domain.Dropped)}}
-	shelf := *r.desk.shelf.Peek()
-	shelf.titles = list.titles
-	r.desk.shelf.Set(&shelf)
-	r.desk.collection.Set(list)
+	drainDownloads(r)
+	// Refresh the mounted wall from the same store as its search results.
+	for i, kind := range []domain.CollectionType{domain.Wish, domain.OnHold, domain.Dropped} {
+		sub := collectedTitle(7+i, kind).Subject()
+		if err := r.desk.App.SetCollection(t.Context(), sub, kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.desk.reload()
+	drainDownloads(r)
 	r.rest()
 	if !r.shows("全部 1") || !r.shows("星海 7，想看") || r.shows("星海 8，搁置") {
 		t.Fatal(r.Texts())

@@ -113,7 +113,7 @@ type desk struct {
 	requests sync.WaitGroup // finite work started by run
 	c        *ui.Context
 	gallery  *gallery
-	loads    *guard // a new queue for each account, even on a return to the same ID
+	loads    *guard     // a new queue for each account, even on a return to the same ID
 	scans    sync.Mutex // one scan at a time
 
 	savingCollection map[int]bool

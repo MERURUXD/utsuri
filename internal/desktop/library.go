@@ -75,11 +75,11 @@ func (d *desk) library() {
 // collect keeps list up to date with the library, the follows and the search.
 func (d *desk) collect(list *ui.Signal[*collected]) {
 	type key struct {
-		text     string
-		sort     domain.SeriesSort
-		shelf    *shelf
-		owner    int
-		follows  *followList
+		text    string
+		sort    domain.SeriesSort
+		shelf   *shelf
+		owner   int
+		follows *followList
 	}
 	ui.Watch(func() key {
 		return key{d.query.Get(), d.sort.Get(), d.shelf.Get(), d.account.Get().me.ID, d.follows.list.Get()}
