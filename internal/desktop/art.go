@@ -154,8 +154,14 @@ func (g *gallery) hold(k pictureSource) *ui.Signal[ui.ImageSource] {
 
 func (g *gallery) acquire(k pictureSource) *frame {
 	f := g.items[k]
-	if f == nil {
-		f = &frame{image: ui.NewSignal[ui.ImageSource](nil), failed: ui.NewSignal(false), bytes: k.estimate()}
+	if f != nil {
+		f.refs++
+		if f.idle != nil {
+			g.idle.Remove(f.idle)
+			f.idle = nil
+		}
+	} else {
+		f = &frame{refs: 1, image: ui.NewSignal[ui.ImageSource](nil), failed: ui.NewSignal(false), bytes: k.estimate()}
 		g.items[k] = f
 		g.used += f.bytes
 		g.run(func(ctx context.Context) func() {
@@ -176,11 +182,7 @@ func (g *gallery) acquire(k pictureSource) *frame {
 			}
 			return func() { f.image.Set(b) }
 		})
-	} else if f.idle != nil {
-		g.idle.Remove(f.idle)
-		f.idle = nil
 	}
-	f.refs++
 	ui.OnCleanup(func() {
 		if f.refs--; f.refs == 0 {
 			// A rescan can repair an invalid file at the same path.

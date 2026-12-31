@@ -130,3 +130,16 @@ func TestPosterRetriesRepairedFile(t *testing.T) {
 		win.Close()
 	}
 }
+
+func TestImmediatePosterFailure(t *testing.T) {
+	g := newGallery(func(job func(context.Context) func()) { job(t.Context())() })
+	k := picture{filepath.Join(t.TempDir(), "missing.png"), 96}
+	win := ui.NewTester(func() { g.hold(k) }, 64, 96)
+	if g.items[k] == nil || g.items[k].refs != 1 {
+		t.Error("an immediate failure discarded a mounted poster")
+	}
+	win.Close()
+	if len(g.items) != 0 || g.used != 0 {
+		t.Error("an unmounted failure still takes space")
+	}
+}
