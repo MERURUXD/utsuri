@@ -63,6 +63,47 @@ func TestPlayerOpeningKeepsTitleAndBackUntilControlsWork(t *testing.T) {
 	}
 }
 
+func TestPlayerOpeningNextKeepsPreviousSurfaceOutOfControls(t *testing.T) {
+	r, p, m := heldPlayer(t)
+	// The same video surface stays ready while mpv opens the next file.
+	p.started.Set(true)
+	r.Advance(time.Second)
+	r.Key(0, ui.KeyN)
+	r.until("second file opening", func() bool {
+		return len(m.State().Opens) == 2 && p.snap.Peek().State == playback.StateOpening
+	})
+	r.Advance(time.Second)
+	if !r.shows("返回") || !r.HasText("正在打开") || p.showTransport() || r.shows("播放位置") {
+		t.Errorf("old picture presented as a loaded file: %v", r.Texts())
+	}
+	emitPlayerEvent(t, m, playback.EventLoaded, playback.OutcomeNone)
+	r.until("second file controls", func() bool { return p.showTransport() && r.shows("播放位置") })
+}
+
+func TestPlayerOpeningRecommendationUsesRequestedSeries(t *testing.T) {
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	r := newRigWith(t, func(deps *app.Deps, _ string) {
+		deps.Engine = func() (playback.Backend, error) {
+			<-gate
+			return playback.NewMock(), nil
+		}
+	}, "春风", "星海")
+	r.until("library", func() bool {
+		v := r.desk.shelf.Peek()
+		return v != nil && len(v.cards) == 2
+	})
+	cards := r.desk.shelf.Peek().cards
+	// Recommendations reuse the original card as the return destination.
+	r.desk.play(app.PlayRequest{SeriesID: cards[1].Series.ID}, heroKey{cards[0].Series.ID})
+	p := r.desk.player.Peek()
+	r.until("picture covers the page", r.desk.under.Peek)
+	if title, _ := p.names(); title != cards[1].Series.Title {
+		t.Errorf("opening recommendation %q under %q", cards[1].Series.Title, title)
+	}
+}
+
 func TestPlayerControlLayout(t *testing.T) {
 	r, p := danmakuPlayer(t, "")
 	r.SetTitleBar(ui.TitleBar{Height: 52, Left: 74, ControlsLeft: 14, Bottom: 33})

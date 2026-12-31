@@ -93,6 +93,10 @@ func (p *player) view() {
 }
 
 func (p *player) sourceSeries() domain.SeriesID {
+	// Recommendations keep the original return target across series.
+	if p.req.SeriesID != 0 {
+		return p.req.SeriesID
+	}
 	switch k := p.origin.(type) {
 	case cardKey:
 		return k.series
@@ -105,7 +109,7 @@ func (p *player) sourceSeries() domain.SeriesID {
 	case stillKey:
 		return p.at.Get().series
 	}
-	return p.req.SeriesID
+	return 0
 }
 
 // source is the color of what was pressed.
@@ -191,7 +195,7 @@ func (p *player) stage(root ui.Element, secondPress *ui.Signal[bool]) {
 					ui.Row().Material(glassFor(glass.Panel, false)).Style(s.Height(48), s.Padding(0, 20), s.Gap(12), s.Radius(24)).Children(func() {
 						ui.Spinner().Style(s.Size(s.Px(20)), s.TextColor(white))
 						ui.Text(func() string {
-							if p.started.Get() {
+							if p.started.Get() && p.snap.Get().State != playback.StateOpening {
 								return "正在缓冲"
 							}
 							if at := p.snap.Get().Item.Start; at > 0 {
@@ -263,7 +267,8 @@ func playerShade(angle float32) s.Attr {
 func (p *player) statusVisible() bool { return p.err.Get() != nil || p.end.Get() != endNone }
 
 func (p *player) transportUnavailable() bool {
-	return p.statusVisible() || p.open.Get() == nil || p.snap.Get().State == playback.StateOpening && !p.started.Get()
+	// The surface can still be showing the previous episode while opening.
+	return p.statusVisible() || p.open.Get() == nil || p.snap.Get().State == playback.StateOpening
 }
 
 func (p *player) showTransport() bool { return p.controls() && !p.transportUnavailable() }
