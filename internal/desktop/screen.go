@@ -355,7 +355,10 @@ func (p *player) timeline() {
 					}
 				}).OnPointerMove(func(x, _ float32) { over.Set(min(max(float64(x-knobW/2)/float64(max(bar.Bounds().W-knobW, 1)), 0), 1)) })
 			size := bar.Size()
-			ui.Show(func() bool { return over.Get() >= 0 && p.showTransport() && p.snap.Get().Duration > 0 }, func() {
+			// The pointer crosses the timeline on the way to every menu.
+			ui.Show(func() bool {
+				return over.Get() >= 0 && p.hold.Get() == 0 && p.showTransport() && p.snap.Get().Duration > 0
+			}, func() {
 				// Anchor to the hovered instant, letting MyGo keep the full
 				// timestamp in the window, even at either end after a resize.
 				anchor := ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Size(s.Px(1)), s.Left(func() s.Length {
@@ -387,10 +390,20 @@ func menuIcon(label string, icon *mark) ui.Element {
 
 func (p *player) menu(b ui.Element, width float32, fn func(shut func())) {
 	open := ui.NewSignal(false)
+	shut := func() { open.Set(false) }
 	b.HasPopup(ui.PopupMenu).TooltipPlacement(aboveTimeline).Style(s.When(open.Get, s.Background(picked))).OnClick(func() { open.Set(!open.Peek()) })
+	// A long label's tooltip is a layer of its own. Close the menu in
+	// one Escape whether focus is on its button or inside the panel.
+	b.OnKey(func(k ui.KeyEvent) bool {
+		if k.Key != ui.KeyEscape || k.Mods != 0 || !open.Peek() {
+			return false
+		}
+		shut()
+		return true
+	})
 	ui.Watch(p.statusVisible, func(on, _ bool) {
 		if on {
-			open.Set(false)
+			shut()
 		}
 	})
 	ui.Watch(open.Get, func(on, was bool) {
@@ -398,7 +411,9 @@ func (p *player) menu(b ui.Element, width float32, fn func(shut func())) {
 			p.keep(on)
 		}
 	})
-	floating(b, open, aboveTimeline, width, func() { fn(func() { open.Set(false) }) })
+	floating(b, open, aboveTimeline, width, func() {
+		ui.Column().Style(s.NoShrink(true), s.Gap(2)).OnShortcut(0, ui.KeyEscape, shut).Children(func() { fn(shut) })
+	})
 }
 
 func (p *player) speedMenu() {

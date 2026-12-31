@@ -290,3 +290,54 @@ func TestPlayerStatusExcludesTransport(t *testing.T) {
 		t.Fatal("menu inaccessible after recovery")
 	}
 }
+
+func TestPlayerMenuExcludesSeekPreview(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.Resize(900, 600)
+	r.Advance(enterTime)
+	bar := r.at("播放位置")
+	cross := ui.Point{X: bar.X + bar.W*0.88, Y: bar.Y + bar.H/2}
+	for _, menu := range []string{"选集", "字幕和音轨", "弹幕", "倍速"} {
+		r.press(menu)
+		r.Advance(menuTime)
+		r.MoveTo(cross)
+		r.Advance(enterTime)
+		if p.hold.Peek() != 1 || r.HasText("往后") {
+			t.Errorf("moving across the timeline to %s did not leave the menu clear", menu)
+		}
+		r.Key(0, ui.KeyEscape)
+		r.Advance(menuTime)
+		if p.hold.Peek() != 0 || p.leaving {
+			t.Fatalf("Escape did not dismiss just %s", menu)
+		}
+	}
+	r.MoveTo(r.middle("播放位置"))
+	r.see("往后")
+}
+
+func TestPlayerMenuEscapeWithTooltip(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.Resize(900, 600)
+	r.until("episodes", func() bool { return p.bill.Peek() != nil && len(p.bill.Peek().eps) == 3 })
+	b := *p.bill.Peek()
+	b.eps = slices.Clone(b.eps)
+	b.eps[2].Episode.Title = strings.Repeat("列车经过的站台 ", 10)
+	p.bill.Set(&b)
+	r.press("选集")
+	r.Advance(menuTime)
+	row, ok := r.AccessByRole(ui.RoleRadio, episodeName(b.eps[2].Episode)+"　"+b.eps[2].Episode.Title)
+	if !ok {
+		t.Fatal("missing episode title")
+	}
+	v := row.Bounds
+	r.MoveTo(ui.Point{X: v.X + v.W/2, Y: v.Y + v.H/2})
+	r.Advance(time.Second)
+	if _, ok := r.AccessByRole(ui.RoleTooltip, ""); !ok {
+		t.Fatal("no tooltip for the clipped title")
+	}
+	r.Key(0, ui.KeyEscape)
+	r.Advance(menuTime)
+	if p.hold.Peek() != 0 || p.leaving || !r.Focused("选集") {
+		t.Fatal("Escape should dismiss the menu together with the title tip and restore focus")
+	}
+}
