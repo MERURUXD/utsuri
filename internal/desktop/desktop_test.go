@@ -31,6 +31,48 @@ func (fakeProber) Probe(context.Context, string) (domain.MediaInfo, error) {
 	return domain.MediaInfo{Duration: 24 * time.Minute, Width: 1920, Height: 1080}, nil
 }
 
+type brokenDuration struct{ fakeProber }
+
+func (p brokenDuration) Probe(ctx context.Context, path string) (domain.MediaInfo, error) {
+	if filepath.Base(path) == "broken.mkv" {
+		return domain.MediaInfo{}, domain.E(domain.CodeOpenFailed, "probe", nil)
+	}
+	return p.fakeProber.Probe(ctx, path)
+}
+
+type rejectedFile struct{ library.Store }
+
+func (s rejectedFile) SaveFiles(ctx context.Context, id domain.RootID, files []library.File) error {
+	for _, f := range files {
+		if f.Source.RelPath == "rejected.mkv" {
+			return domain.E(domain.CodeInvalidArgument, "save file", nil)
+		}
+	}
+	return s.Store.SaveFiles(ctx, id, files)
+}
+
+func TestRescanReplacesOldProbeFailure(t *testing.T) {
+	r := newRigWith(t, func(deps *app.Deps, _ string) {
+		deps.Scanner.Prober = brokenDuration{}
+		deps.Scanner.Store = rejectedFile{deps.Scanner.Store}
+	}, "海雾")
+	r.see("最近添加")
+	media := filepath.Join(r.dir, "media")
+	for _, name := range []string{"broken.mkv", "rejected.mkv"} {
+		if err := os.WriteFile(filepath.Join(media, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.desk.rescan()
+	r.see("部分文件扫描失败，请检查后重新扫描")
+	r.moveAndRescan(filepath.Join(media, "rejected.mkv"), filepath.Join(r.dir, "rejected.mkv"))
+	r.see("扫描完成，部分文件无法读取时长")
+	r.moveAndRescan(filepath.Join(media, "broken.mkv"), filepath.Join(r.dir, "broken.mkv"))
+	if r.HasText("无法读取时长") || r.HasText("部分文件扫描失败") {
+		t.Error("a successful scan kept an earlier failure")
+	}
+}
+
 type rig struct {
 	*testing.T
 	*ui.Tester

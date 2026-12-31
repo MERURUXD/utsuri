@@ -581,20 +581,27 @@ func (d *desk) scanRoots(roots []domain.LibraryRoot) {
 	d.run(func(ctx context.Context) func() {
 		d.scans.Lock()
 		defer d.scans.Unlock()
-		var problems int
-		var failed error
+		var incomplete, probeFailed bool
+		var scanErr error
 		for _, root := range roots {
 			r, err := d.scanRoot(ctx, root)
 			if ctx.Err() != nil {
 				return nil
 			}
 			if err != nil {
-				failed = err
+				scanErr = err
 				d.Logger.Error("scan", "root", root.Path, "error", err)
 			}
 			for _, p := range r.Problems {
-				problems++
 				d.Logger.Warn("scan", "path", p.Path, "error", p.Err)
+				if r.Offline {
+					continue // the folder already has a persistent notice in the library
+				}
+				if p.Probe {
+					probeFailed = true
+				} else {
+					incomplete = true
+				}
 			}
 			d.c.Post(d.reload)
 		}
@@ -602,12 +609,20 @@ func (d *desk) scanRoots(roots []domain.LibraryRoot) {
 			d.scan.Set(nil)
 			d.syncMetadata(false)
 			d.reload()
+			const id = "scan-problem"
+			var text string
 			switch {
-			case failed != nil:
-				d.fail(failure(failed))
-			case problems > 0:
-				d.fail("扫描完成，部分文件无法读取时长")
+			case scanErr != nil:
+				text = failure(scanErr)
+			case incomplete:
+				text = "部分文件扫描失败，请检查后重新扫描"
+			case probeFailed:
+				text = "扫描完成，部分文件无法读取时长"
+			default:
+				d.c.CloseToast(id)
+				return
 			}
+			d.c.AddToast(ui.Toast{ID: id, Title: text, Type: failed, Timeout: failLife})
 		}
 	})
 }

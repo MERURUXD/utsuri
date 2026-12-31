@@ -62,8 +62,9 @@ type Progress struct {
 }
 
 type Problem struct {
-	Path string
-	Err  error
+	Path  string
+	Err   error
+	Probe bool // file was read but its media information could not be probed
 }
 
 type Report struct {
@@ -96,7 +97,7 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 			progress(r.Progress)
 		}
 	}
-	problem := func(path string, err error) { r.Problems = append(r.Problems, Problem{path, err}) }
+	problem := func(path string, err error) { r.Problems = append(r.Problems, Problem{Path: path, Err: err}) }
 	var jobs []job
 	covers := map[string]string{}
 	season := regexp.MustCompile(`(?i)^(s(eason)?[ ._-]*[0-9]+|第[0-9一二三四五六七八九十]+季)(\b|$|[ ._-])`)
@@ -240,7 +241,7 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 				files = append(files, j.file)
 			}
 			if j.probeErr != nil {
-				problem(j.path, j.probeErr)
+				r.Problems = append(r.Problems, Problem{Path: j.path, Err: j.probeErr, Probe: true})
 			}
 		}
 		if len(files) > 0 {

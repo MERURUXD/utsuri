@@ -446,6 +446,9 @@ func TestLibraryCountsAnOfflineTitleOnlyWithoutAPlayableCopy(t *testing.T) {
 	r.see("海雾，未看")
 	disconnected := filepath.Join(r.dir, "disconnected")
 	r.moveAndRescan(usb, disconnected)
+	if r.HasText("无法读取时长") {
+		t.Error("an offline folder was mistaken for a duration probe failure")
+	}
 	if !r.HasExactText("“usb”未连接") || !r.shows("海雾，未看") {
 		t.Errorf("a playable copy remains: %q", r.Texts())
 	}
