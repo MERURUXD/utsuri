@@ -394,7 +394,17 @@ func (p *player) togglePlayback(clicks int) {
 	if p.err.Peek() != nil || p.end.Peek() != endNone {
 		return
 	}
-	p.do(func(ctx context.Context, pb *app.Playback) error {
+	var g playback.Generation
+	if clicks != 0 {
+		// A second press on a fading Next button can hit the picture.
+		// Only toggle a file that was ready at the time of the press.
+		s := p.snap.Peek()
+		if s.State == playback.StateOpening {
+			return
+		}
+		g = s.Generation
+	}
+	p.doFor(g, func(ctx context.Context, pb *app.Playback) error {
 		switch clicks {
 		case 1:
 			var err error
