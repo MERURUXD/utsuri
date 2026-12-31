@@ -169,7 +169,7 @@ func (d *desk) sceneBackdrop(v lead, coming bool, sizes *ui.Memo[sceneSizes]) {
 			ui.DynamicOn(wide, func(file string) {
 				if file == "" {
 					if v.cover == "" {
-						scenery(v.tone(), true).Style(s.Left(func() s.Length { return s.Px(d.side.Get()) }))
+						d.gallery.scenery(stagePrint(v.tone())).Style(s.Left(func() s.Length { return s.Px(d.side.Get()) }))
 						return
 					}
 					live(ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Width(func() s.Length { return s.Px(d.heroMetrics().imgW) })),
@@ -184,7 +184,7 @@ func (d *desk) sceneBackdrop(v lead, coming bool, sizes *ui.Memo[sceneSizes]) {
 						if coming {
 							in = settleIn
 						}
-						d.filled(file, side, in, v.tone(), true)
+						d.gallery.illustrated(picture{file, side}, stagePrint(v.tone()), in)
 					})
 				})
 			})
@@ -262,19 +262,6 @@ func paintScene(p *ui.Painter, r ui.Rect, m heroMetrics, wash s.Color, pictured,
 	if !plain {
 		band(0, 0, r.W, 90, 180, washTopStops(wash))
 	}
-}
-
-// filled shows a wide picture in all of its parent once it is read. A picture
-// at hand is there at once, unless the page comes in with it.
-func (d *desk) filled(file string, side int, in s.Attr, t tone, stage bool) {
-	img := d.gallery.illustrated(picture{file, side}, t, stage)
-	ready := img.Peek() != nil
-	ui.Show(func() bool { return img.Get() != nil }, func() {
-		el := ui.Image(func() ui.ImageSource { return img.Get() }).Fit(ui.Cover).AccessHidden(true).Style(cover, s.Width(s.Fill), s.Height(s.Fill))
-		if !ready {
-			el.Style(in)
-		}
-	})
 }
 
 // sceneText is the title, the episode and the buttons over the picture.

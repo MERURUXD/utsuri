@@ -25,10 +25,13 @@ func TestPosterFallback(t *testing.T) {
 		}, w, h)
 		defer window.Close()
 		start = window.Image()
-		if read != nil {
-			if post := read(t.Context()); post != nil {
+		for read != nil {
+			next := read
+			read = nil
+			if post := next(t.Context()); post != nil {
 				post()
 			}
+			window.Frame()
 		}
 		window.Advance(time.Second)
 		rest = window.Image()
@@ -61,5 +64,69 @@ func TestPosterFallback(t *testing.T) {
 	// silhouette should stop at the rounded corners.
 	if plain.At(w/2, 12) == plain.At(w/2, h-12) || plain.At(0, 0) != local.At(0, 0) {
 		t.Fatal("flat or unclipped fallback")
+	}
+}
+
+// A pair of equal prints should cost one decoding job. Changing display
+// density may require one more, but resizing or moving back should not.
+func TestLandscapeFollowsDisplayAndGalleryBudget(t *testing.T) {
+	var jobs int
+	g := newGallery(func(func(context.Context) func()) { jobs++ })
+	key := stagePrint(4)
+	w := ui.NewTester(func() {
+		g.scenery(key)
+		g.scenery(key)
+	}, 700, 400)
+	defer w.Close()
+	w.Resize(800, 420)
+	w.SetScale(2)
+	w.Resize(820, 440)
+	w.SetScale(1)
+	if jobs != 2 || g.used != key.estimate()+key.at(1).estimate() {
+		t.Fatalf("%d decodes, %d bytes after resize", jobs, g.used)
+	}
+	g.budget = 0
+	g.trim()
+	if len(g.items) != 1 || g.used != key.at(1).estimate() || g.items[key.at(1)].refs != 2 {
+		t.Errorf("active artwork not retained separately from idle: %d, %d", len(g.items), g.used)
+	}
+}
+
+// A bad file can be replaced in place. It may finish failing before or
+// after the last visible reference disappears.
+func TestPosterRetriesRepairedFile(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		var jobs []func(context.Context) func()
+		g := newGallery(func(job func(context.Context) func()) { jobs = append(jobs, job) })
+		active := ui.NewSignal(true)
+		name := filepath.Join(t.TempDir(), "poster.png")
+		k := picture{name, 180}
+		var current *ui.Signal[ui.ImageSource]
+		win := ui.NewTester(func() {
+			ui.Show(active.Get, func() { current = g.hold(k) })
+		}, 120, 180)
+		failed := jobs[0](t.Context())
+		if !late {
+			failed()
+		}
+		active.Set(false)
+		win.Frame()
+		if late {
+			failed()
+		}
+		if len(g.items) != 0 || g.used != 0 || g.idle.Len() != 0 {
+			t.Fatal("failed file retained after unmount")
+		}
+		writeSolidPNG(t, filepath.Dir(name), filepath.Base(name), 120, 180, color.NRGBA{3, 4, 5, 255})
+		active.Set(true)
+		win.Frame()
+		if len(jobs) != 2 {
+			t.Fatal("failed file was not retried")
+		}
+		jobs[1](t.Context())()
+		if current.Peek() == nil {
+			t.Fatal("no picture after repair")
+		}
+		win.Close()
 	}
 }

@@ -32,19 +32,51 @@ type printView struct {
 	random      *rand.Rand
 }
 
-func scenery(t tone, stage bool) ui.Element {
-	// The still is a single cached layer when the row moves over it.
-	return ui.Box().AccessHidden(true).PassThrough(true).Style(cover).Cache().Draw(func(p *ui.Painter, r ui.Rect) {
-		if r.H < 1 || r.W < 1 {
-			return
-		}
-		x := r.W / 2
-		if stage {
-			x = r.W * 0.73
-		}
-		scale := r.H / 360
-		v := printView{p, skies[int(t)%len(skies)], r.X + x, r.Y, scale, -x / scale, (r.W - x) / scale, rand.New(rand.NewPCG(uint64(t), 17))}
-		p.Clip(r, 0, func() { v.landscape(r, t) })
+// A few fixed crops keep a resize or a long scroll from filling the
+// window's path mask atlas. The whole print is rasterized off the UI
+// thread once and reused, just like a local picture.
+type landscape struct {
+	tone   tone
+	w, h   int
+	anchor float32 // horizontal position of the landmark, from zero to one
+}
+
+func posterPrint(t tone, h float32) landscape {
+	if h > 280 {
+		return landscape{t, 640, 960, .5}
+	}
+	return landscape{t, 360, 540, .5}
+}
+
+func stillPrint(t tone) landscape { return landscape{t, 448, 252, .5} }
+func stagePrint(t tone) landscape { return landscape{t, 2400, 1080, .73} }
+
+// Use a single tier per display density, independent of the exact
+// window or cell size. On a 1x display a full Retina bitmap costs 4x.
+func (l landscape) at(scale float32) landscape {
+	if scale <= 1 {
+		l.w, l.h = l.w/2, l.h/2
+	}
+	return l
+}
+
+func (l landscape) estimate() int { return 4 * l.w * l.h }
+
+func (l landscape) decode() *ui.Bitmap {
+	img := ui.RenderDraw(l.w, l.h, 1, func(p *ui.Painter, r ui.Rect) {
+		x, scale := r.W*l.anchor, r.H/360
+		v := printView{p, skies[int(l.tone)%len(skies)], r.X + x, r.Y, scale, -x / scale, (r.W - x) / scale, rand.New(rand.NewPCG(uint64(l.tone), 17))}
+		p.Clip(r, 0, func() { v.landscape(r, l.tone) })
+	})
+	return ui.NewBitmap(img)
+}
+
+func (g *gallery) scenery(l landscape) ui.Element {
+	c := ui.Current()
+	return ui.Box().AccessHidden(true).PassThrough(true).Style(cover).Children(func() {
+		ui.DynamicOn(func() landscape { return l.at(c.Scale().Get()) }, func(k landscape) {
+			showImage(g.hold(k), k.anchor, fade)
+		})
 	})
 }
 

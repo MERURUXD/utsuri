@@ -112,9 +112,9 @@ func (d *desk) showPicture(v func() show, key func(show) coverKey, w, h, radius 
 		case l.file != "":
 			el = d.artAt(l.tone, l.file, w, h, coverSide)
 		case l.missing:
-			el = sleeve(l.tone, w, h, mark)
+			el = d.sleeve(l.tone, h, mark)
 		default:
-			el = sleeve(l.tone, w, h, func() {})
+			el = d.sleeve(l.tone, h, func() {})
 		}
 		// The shadow must travel with the cover, leaving no empty frame.
 		el.Style(s.Position(s.Absolute), s.Radius(radius), s.Shadow(rest), carry(l.key, true), place)
