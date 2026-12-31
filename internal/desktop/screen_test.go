@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"utsuri/internal/app"
 	"utsuri/internal/domain"
 	"utsuri/internal/playback"
 )
@@ -360,6 +361,91 @@ func TestPlayerMenuEscapeWithTooltip(t *testing.T) {
 	if p.hold.Peek() != 0 || p.leaving || !r.Focused("选集") {
 		t.Fatal("Escape should dismiss the menu together with the title tip and restore focus")
 	}
+}
+
+func checkPlayerMenuCommands(r *rig, m *playback.Mock) {
+	r.Helper()
+	// Mute runs after any commands the menu leaked.
+	r.Key(0, ui.KeyM)
+	r.until("muted", func() bool { return m.State().Muted })
+	if s := m.State(); s.Volume != 100 || len(s.Seeks) != 0 || s.SubtitleDelay != 0 {
+		r.Fatalf("menu navigation changed playback: %+v", s)
+	}
+}
+
+func TestPlayerChoiceMenuKeys(t *testing.T) {
+	m := playback.NewMock()
+	m.Shaders = true
+	m.Streams = []playback.Track{
+		{Kind: playback.TrackSubtitle, ID: "s1", Language: "zh-Hans", Selected: true},
+		{Kind: playback.TrackSubtitle, ID: "s2", Language: "zh-Hant"},
+		{Kind: playback.TrackAudio, ID: "a1", Language: "ja", Selected: true},
+		{Kind: playback.TrackAudio, ID: "a2", Language: "en"},
+	}
+	r := newRigWith(t, func(d *app.Deps, _ string) {
+		d.Engine = func() (playback.Backend, error) { return m, nil }
+	}, "星海")
+	r.see("开始播放")
+	r.press("开始播放")
+	p := r.desk.player.Peek()
+	r.until("tracks", func() bool { return p.playing() && len(p.tracks.Peek().tracks) == 4 })
+	r.Advance(time.Second)
+
+	key := func(k ui.Key, label string) {
+		t.Helper()
+		r.Key(0, k)
+		if !r.Focused(label) {
+			t.Fatalf("expected focus on %q after %v", label, k)
+		}
+	}
+	for _, menu := range []struct{ name, current, next string }{
+		{"倍速", "1×", "1.25×"}, {"超分", "关闭", "省电"}, {"字幕和音轨", "简体", "繁体"},
+	} {
+		r.press(menu.name)
+		r.Advance(menuTime)
+		key(ui.KeyTab, menu.current)
+		key(ui.KeyDown, menu.next)
+		key(ui.KeyLeft, menu.current)
+		key(ui.KeyRight, menu.next)
+		if v, ok := r.AccessByRole(ui.RoleRadio, menu.current); !ok || !v.Checked {
+			t.Fatalf("arrows changed the selection in %s", menu.name)
+		}
+		if menu.name == "字幕和音轨" {
+			key(ui.KeyTab, "添加字幕文件…")
+			key(ui.KeyDown, "添加字幕文件…")
+			key(ui.KeyTab, "字幕提前")
+			key(ui.KeyRight, "字幕延后")
+			key(ui.KeyTab, "日语")
+			key(ui.KeyUp, "英语")
+		}
+		key(ui.KeyEscape, menu.name)
+		if p.hold.Peek() != 0 || p.leaving {
+			t.Fatalf("Escape did not dismiss just %s", menu.name)
+		}
+		r.Advance(menuTime)
+	}
+	checkPlayerMenuCommands(r, m)
+}
+
+func TestPlayerEmptyMenuKeys(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	m := <-r.mocks
+	r.until("identified episode", func() bool { return p.bill.Peek() != nil })
+	p.bill.Set(nil)
+	r.press("选集")
+	r.see("文件待确认")
+	r.Key(0, ui.KeyDown)
+	r.Key(0, ui.KeyRight)
+	r.Key(0, ui.KeyTab)
+	if p.hold.Peek() != 0 || !r.Focused("全屏") {
+		t.Fatal("Tab did not leave the empty menu")
+	}
+	checkPlayerMenuCommands(r, m)
+	r.Key(0, ui.KeyRight)
+	r.until("seek shortcut restored", func() bool { return p.snap.Peek().Position == 10*time.Second })
+	bar := r.at("播放位置")
+	r.Drag(bar.Center(), ui.Point{X: bar.X + bar.W*0.75, Y: bar.Center().Y})
+	r.until("timeline drag", func() bool { return p.snap.Peek().Position > 17*time.Minute })
 }
 
 func TestPlayerEpisodeMenuKeys(t *testing.T) {

@@ -390,7 +390,15 @@ func menuIcon(label string, icon *mark) ui.Element {
 	return iconButton(label, icon, large44.height(), nil)
 }
 
+// Speed and upscaling each offer one set of choices. Other panels
+// keep separate Tab stops for their groups and settings.
 func (p *player) menu(b ui.Element, width float32, fn func(shut func())) {
+	p.menuPanel(b, width, func(shut func()) {
+		playerMenuGroup().Children(func() { fn(shut) })
+	})
+}
+
+func (p *player) menuPanel(b ui.Element, width float32, fn func(shut func())) {
 	open := ui.NewSignal(false)
 	shut := func() { open.Set(false) }
 	b.HasPopup(ui.PopupMenu).TooltipPlacement(aboveTimeline).Style(s.When(open.Get, s.Background(picked))).OnClick(func() { open.Set(!open.Peek()) })
@@ -421,7 +429,13 @@ func (p *player) menu(b ui.Element, width float32, fn func(shut func())) {
 		}
 	})
 	floating(b, open, aboveTimeline, width, func() {
-		ui.Column().Style(s.NoShrink(true), s.Gap(2)).OnShortcut(0, ui.KeyEscape, shut).Children(func() { fn(shut) })
+		panel := ui.Column().Style(s.NoShrink(true), s.Gap(2)).OnShortcut(0, ui.KeyEscape, shut)
+		// Widgets and focus groups take arrows first. An empty menu, its
+		// anchor or a lone action must not pass them on to playback.
+		for _, key := range []ui.Key{ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown} {
+			panel.OverlayShortcut(0, key, func() {})
+		}
+		panel.Children(func() { fn(shut) })
 	})
 }
 
@@ -487,7 +501,7 @@ func trackChoice(name string, external bool, on func() bool, do func()) {
 }
 
 func (p *player) trackMenu() {
-	p.menu(menuIcon("字幕和音轨", iconSubtitles), 376, func(shut func()) {
+	p.menuPanel(menuIcon("字幕和音轨", iconSubtitles), 376, func(shut func()) {
 		p.listTracks()
 		ui.DynamicOn(func() int { v := p.tracks.Get(); return len(v.tracks)<<8 | len(v.files) }, func(int) {
 			tracks := p.tracks.Peek().tracks
@@ -505,24 +519,26 @@ func (p *player) trackMenu() {
 				}
 			}
 			heading("字幕")
-			list(playback.TrackSubtitle)
-			for _, sub := range p.tracks.Peek().files {
-				if slices.ContainsFunc(tracks, func(t playback.Track) bool { return t.External && t.Title == sub.Title }) {
-					continue
+			playerChoices("字幕", func() {
+				list(playback.TrackSubtitle)
+				for _, sub := range p.tracks.Peek().files {
+					if slices.ContainsFunc(tracks, func(t playback.Track) bool { return t.External && t.Title == sub.Title }) {
+						continue
+					}
+					name := language(sub.Language)
+					if name == "" {
+						name = filepath.Base(sub.Path)
+					}
+					trackChoice(name, true, nil, func() { p.addSubtitle(sub.Path, sub.Title, sub.Language) })
 				}
-				name := language(sub.Language)
-				if name == "" {
-					name = filepath.Base(sub.Path)
-				}
-				trackChoice(name, true, nil, func() { p.addSubtitle(sub.Path, sub.Title, sub.Language) })
-			}
-			trackChoice("关闭", false, func() bool { return off(playback.TrackSubtitle) }, func() { p.choose(playback.TrackSubtitle, "") })
+				trackChoice("关闭", false, func() bool { return off(playback.TrackSubtitle) }, func() { p.choose(playback.TrackSubtitle, "") })
+			})
 			menuAction("添加字幕文件…", iconPlus, func() {
 				if v := p.PickSubtitle(); v != "" {
 					p.addSubtitle(v, filepath.Base(v), "")
 				}
 			})
-			ui.Row().Style(s.Height(44), s.Padding(0, 12), s.Gap(4), s.NoShrink(true)).Children(func() {
+			ui.Row().FocusGroup(ui.Horizontal|ui.Vertical).Style(s.Height(44), s.Padding(0, 12), s.Gap(4), s.NoShrink(true)).Children(func() {
 				ui.Text("字幕延迟").Style(body, s.Grow(1))
 				p.nudge("字幕提前", "−", -100*time.Millisecond)
 				ui.Text(func() string { return fmt.Sprintf("%.1f 秒", p.delay.Get().Seconds()) }).ContentTransition(digit).Style(s.MinWidth(72), s.NoWrap(true), s.TextAlign(s.Center), s.FontFeatures("tnum"))
@@ -531,7 +547,7 @@ func (p *player) trackMenu() {
 			if slices.ContainsFunc(tracks, func(t playback.Track) bool { return t.Kind == playback.TrackAudio }) {
 				playerDivider()
 				heading("音轨")
-				list(playback.TrackAudio)
+				playerChoices("音轨", func() { list(playback.TrackAudio) })
 			}
 		})
 	})
@@ -556,15 +572,17 @@ func (p *player) addSubtitle(path, title, lang string) {
 	p.listTracks()
 }
 
-// Keep arrows within each set of choices. Tab still moves between
-// versions and episodes, and only Enter or Space activates a row.
+// Arrows move focus within a group. Only Enter or Space activates a row.
+func playerMenuGroup() ui.Element {
+	return ui.Column().FocusGroup(ui.Horizontal|ui.Vertical).Style(s.Gap(2), s.NoShrink(true))
+}
+
 func playerChoices(label string, rows func()) {
-	ui.Column().Role(ui.RoleRadioGroup).Label(label).FocusGroup(ui.Horizontal|ui.Vertical).
-		Style(s.Gap(2), s.NoShrink(true)).Children(rows)
+	playerMenuGroup().Role(ui.RoleRadioGroup).Label(label).Children(rows)
 }
 
 func (p *player) listMenu() {
-	p.menu(menuIcon("选集", iconList), 400, func(shut func()) {
+	p.menuPanel(menuIcon("选集", iconList), 400, func(shut func()) {
 		ui.DynamicOn(p.bill.Get, func(b *billing) {
 			if b == nil || b.series == nil {
 				heading("文件待确认")

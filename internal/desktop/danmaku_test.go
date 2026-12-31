@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -207,6 +208,39 @@ func TestDanmakuMenu(t *testing.T) {
 	if !r.prefs.Get().Danmaku {
 		t.Fatal("D did not enable danmaku")
 	}
+}
+
+func TestDanmakuMenuKeys(t *testing.T) {
+	r := newOnlineRig(t, testRoundTripper(func(*http.Request) (*http.Response, error) {
+		return fakeResponse(http.StatusOK, `{"isMatched":false,"matches":[]}`), nil
+	}), true, "星海")
+	p := startOnlinePlayer(t, r)
+	m := <-r.mocks
+	waitReady(r, func() bool { return p.danmaku.status.Peek() == danmakuReady })
+	openDanmakuMenu(r)
+	r.Key(0, ui.KeyTab)
+	r.Key(0, ui.KeyDown)
+	if !r.Focused("重新获取") {
+		t.Fatal("Down did not move between source actions")
+	}
+	r.Key(0, ui.KeyTab)
+	r.Key(0, ui.KeyDown)
+	r.Key(0, ui.KeyRight)
+	if !r.Focused("显示弹幕") {
+		t.Fatal("Tab did not reach the switch or arrows moved focus away")
+	}
+	for _, key := range []ui.Key{ui.KeyRight, ui.KeyDown, ui.KeyLeft} {
+		r.Key(0, ui.KeyTab)
+		r.Key(0, key)
+	}
+	if v := p.prefs.Peek(); v.DanmakuArea != 75 || v.DanmakuScale != 95 || v.DanmakuOpacity != 75 {
+		t.Fatalf("native keys changed area, size, opacity to %d, %d, %d", v.DanmakuArea, v.DanmakuScale, v.DanmakuOpacity)
+	}
+	r.Key(0, ui.KeyEscape)
+	if !r.Focused("弹幕") || p.hold.Peek() != 0 || p.leaving {
+		t.Fatal("Escape did not return to the danmaku button")
+	}
+	checkPlayerMenuCommands(r, m)
 }
 
 func TestDanmakuFrames(t *testing.T) {

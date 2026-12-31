@@ -411,8 +411,8 @@ func (d *desk) danmakuSettings() {
 
 func (p *player) danmakuMenu() {
 	b := iconButtonText("弹幕", func() string { return "弹幕" })
-	p.menu(b, 376, func(shut func()) {
-		p.danmakuSourceSection(shut)
+	p.menuPanel(b, 376, func(shut func()) {
+		playerMenuGroup().Children(func() { p.danmakuSourceSection(shut) })
 		p.showDanmaku()()
 		p.whenDanmaku(line("显示区域", "", p.danmakuAreaControl))()
 		for _, row := range p.danmakuSliders(168) {
