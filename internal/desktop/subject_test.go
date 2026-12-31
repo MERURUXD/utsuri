@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"image/color"
 	"image/png"
 	"net/http"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/domain"
 	"utsuri/internal/schedule"
@@ -134,6 +137,74 @@ func TestSubjectOwned(t *testing.T) {
 }
 
 // Without a file a series has the same page: only what plays is missing.
+func TestListedActionsDuringLoad(t *testing.T) {
+	info, episodes, art := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	r := metadataRig(t, func(req *http.Request) (int, string) {
+		switch req.URL.Path {
+		case "/v0/subjects/7":
+			select {
+			case <-info:
+			case <-req.Context().Done():
+			}
+			return 200, `{"id":7,"name":"風","name_cn":"春风","summary":"` + strings.Repeat("风吹过山谷。", 30) + `"}`
+		case "/v0/episodes":
+			select {
+			case <-episodes:
+			case <-req.Context().Done():
+			}
+			return 200, `{"data":[{"id":71,"type":0,"ep":1,"name":"山谷","airdate":"2024-03-04"}],"total":1}`
+		}
+		return 404, ""
+	})
+	file := writeSolidPNG(t, r.dir, "sky.png", 320, 180, color.NRGBA{240, 246, 250, 255})
+	r.desk.calls.artworkAvailable = func() bool { return true }
+	r.desk.calls.fetchSubjectArt = func(ctx context.Context, _ domain.Metadata) (bool, error) {
+		select {
+		case <-art:
+			return true, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	r.desk.calls.subjectArtwork = func(context.Context, domain.Metadata) (domain.Artwork, error) {
+		return domain.Artwork{Backdrop: file}, nil
+	}
+	r.Resize(1090, 769)
+	r.desk.set(func(p *settings.Settings) { p.Metadata, p.Artwork = true, true })
+	showCalendar(r, schedule.Entry{ID: 7, Title: "春风", Original: "風", Weekday: time.Monday, URL: "https://bgm.tv/subject/7"})
+	r.press("春风")
+	r.see("正在获取剧集…")
+	r.rest()
+	button, section := r.at("在 Bangumi 查看"), r.at("剧集")
+	title := r.at("春风")
+	check := func(stage string) {
+		t.Helper()
+		r.rest()
+		if b, h := r.at("在 Bangumi 查看"), r.at("剧集"); b != button || h.Y != section.Y {
+			t.Errorf("%s moved the main action or episode heading: %v / %v -> %v / %v", stage, button, section.Y, b, h.Y)
+		}
+	}
+	close(info)
+	r.see("展开")
+	check("synopsis")
+	if y := r.at("春风").Y; y != title.Y {
+		t.Errorf("replacing the reserved synopsis moved the title from %v to %v", title.Y, y)
+	}
+	r.press("更多")
+	r.see("搁置")
+	close(episodes)
+	r.until("episode data", func() bool { return len(r.desk.details[listed(7)].meta.Episodes) == 1 })
+	close(art)
+	r.until("backdrop", func() bool { return r.desk.backdropFor(listed(7)) == file })
+	r.rest()
+	if !r.HasText("搁置") {
+		t.Error("loading dismissed the collection menu")
+	} else {
+		r.Key(0, ui.KeyEscape)
+	}
+	check("episodes and artwork")
+}
+
 func TestListedArtwork(t *testing.T) {
 	release := make(chan struct{})
 	r := metadataRig(t, func(req *http.Request) (int, string) {

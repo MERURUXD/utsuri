@@ -135,8 +135,6 @@ func (d *desk) seriesPage(r route) {
 	}
 	view := ui.NewSignal(known)
 	choose := d.subjectPicker(view)
-	expanded := ui.NewSignal(false)
-	clamped := ui.NewSignal(true)
 	gridMode := ui.NewSignal(false)
 	expandedGrid := ui.NewSignal(false)
 	tab := ui.NewSignal(0)
@@ -449,42 +447,7 @@ func (d *desk) seriesPage(r route) {
 			ui.Box().Style(s.Width(s.Fill)).Children(func() {
 				d.seriesHeroBackdrop(r, art, lateBackdrop, bpLook, cvLook, coverFile)
 				ui.Box().Style(s.Width(s.Fill), enter).Children(func() {
-					// Hero text column.
-					type heroTextKey struct {
-						v           *detail
-						hasBackdrop bool
-						darkHero    bool
-						windowDark  bool
-						logo        *chosenLogo
-						small       bool
-						compact     bool
-						resume      bool
-					}
-					ui.DynamicOn(func() heroTextKey {
-						v := view.Get()
-						a := art.Get()
-						hasBp := a.Backdrop != ""
-						lk := bpLook.Get()
-						winDark := c.Theme().Dark
-						darkHero := winDark || (hasBp && lk.darkLeft)
-						hm := d.heroMetrics()
-						return heroTextKey{
-							v:           v,
-							hasBackdrop: hasBp,
-							darkHero:    darkHero,
-							windowDark:  winDark,
-							logo:        logoSig.Get(),
-							small:       hm.small,
-							compact:     d.room() < 800,
-							resume:      d.prefs.Get().Resume,
-						}
-					}, func(k heroTextKey) {
-						if k.v == nil {
-							ui.Box().Style(s.Height(func() s.Length { return s.Px(d.heroMetrics().textBottom) }))
-							return
-						}
-						d.seriesHeroText(k.v, k.hasBackdrop, k.darkHero, k.windowDark, k.logo, expanded, clamped, tab, dlg, choose)
-					})
+					d.seriesHeroText(view, art, bpLook, logoSig, tab, dlg, choose)
 				})
 			})
 			ui.Column().Style(s.Width(s.Fill), s.PaddingBottom(60), enter).Children(func() {

@@ -38,6 +38,8 @@ type dressing struct {
 	open        func() bool // whether its popover shows
 }
 
+const linkHeight = 28
+
 // button is a capsule with a label.
 func button[V ui.StringValue](label V, o dressing, do func()) ui.Element {
 	h := o.height()
@@ -53,7 +55,7 @@ func button[V ui.StringValue](label V, o dressing, do func()) ui.Element {
 	weight := s.Semibold
 	switch o.dress {
 	case link:
-		h, left, right, gap = 28, 10, 10, 4
+		h, left, right, gap = linkHeight, 10, 10, 4
 	case glassy, ghost:
 		weight = s.Medium
 	}
