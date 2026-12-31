@@ -23,6 +23,9 @@ type PlayRequest struct {
 	From              time.Duration
 	StartOver, NoNext bool
 	Subtitle          string
+	// NoResume ignores saved positions throughout the playlist.
+	// From and StartOver apply only to the first item.
+	NoResume bool
 	// Manual leaves going on to the next item to the caller, as a UI that
 	// announces it first does.
 	Manual bool
@@ -61,8 +64,11 @@ func (a *App) ResumePosition(p *domain.PlaybackProgress, w domain.EpisodeWatch) 
 	return watch.ResumePosition(p, a.d.Policy)
 }
 
-func (a *App) item(v domain.AssetView, w domain.EpisodeWatch) playback.Item {
-	i := playback.Item{Path: v.Path, Title: filepath.Base(v.Path), Start: a.ResumePosition(v.Progress, w)}
+func (a *App) item(v domain.AssetView, w domain.EpisodeWatch, noResume bool) playback.Item {
+	i := playback.Item{Path: v.Path, Title: filepath.Base(v.Path)}
+	if !noResume {
+		i.Start = a.ResumePosition(v.Progress, w)
+	}
 	if v.Asset.ID != 0 {
 		i.Key = strconv.FormatInt(int64(v.Asset.ID), 10)
 	}
@@ -191,7 +197,7 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 		if v.Path == "" {
 			return nil, domain.E(domain.CodeUnavailable, "source", nil)
 		}
-		return []playback.Item{a.item(v, domain.EpisodeWatch{})}, nil
+		return []playback.Item{a.item(v, domain.EpisodeWatch{}, r.NoResume)}, nil
 	}
 	if r.EpisodeID != 0 {
 		ep, e := a.EpisodeByID(ctx, r.EpisodeID)
@@ -242,7 +248,7 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 			if target {
 				index = len(list)
 			}
-			list = append(list, a.item(asset, ep.Watch))
+			list = append(list, a.item(asset, ep.Watch, r.NoResume))
 			break
 		}
 	}

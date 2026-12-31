@@ -11,6 +11,7 @@ import (
 	"utsuri/internal/app"
 	"utsuri/internal/domain"
 	"utsuri/internal/playback"
+	"utsuri/internal/settings"
 )
 
 // Keep new files opening until the test supplies a load or failure.
@@ -38,6 +39,68 @@ func emitPlayerEvent(t *testing.T, m *playback.Mock, kind playback.EventKind, ou
 	e := playback.Event{Generation: opens[len(opens)-1].Generation, Kind: kind, Outcome: outcome, Duration: m.Duration}
 	if err := m.Emit(t.Context(), e); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPlayerResumeAcrossEpisodes(t *testing.T) {
+	const first, second = 4 * time.Minute, 8 * time.Minute
+	for _, tc := range []struct {
+		name                   string
+		disable, restart, auto bool
+		wantFirst, wantSecond  time.Duration
+	}{
+		{name: "default", wantFirst: first, wantSecond: second},
+		{name: "start over once", restart: true, wantSecond: second},
+		{name: "disabled next button", disable: true},
+		{name: "disabled countdown", disable: true, auto: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, "纸船")
+			r.see("最近添加")
+			id := r.desk.shelf.Peek().cards[0].Series.ID
+			eps, err := r.app.Episodes(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saveProgress(t, r, app.PlayRequest{EpisodeID: eps[0].Episode.ID}, first)
+			saveProgress(t, r, app.PlayRequest{EpisodeID: eps[1].Episode.ID}, second)
+			if tc.disable {
+				r.desk.set(func(s *settings.Settings) { s.Resume = false })
+			}
+			r.desk.openSeries(id, "")
+			r.until("episode one", func() bool { return r.shows("第 1 集") })
+			r.rest()
+			if tc.restart {
+				if err := r.RightClick("第 1 集"); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.ChooseMenuItem("从头播放"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r.press("第 1 集")
+			}
+			m := nextMock(r)
+			p := r.desk.player.Peek()
+			checkStart := func(i int, want time.Duration) {
+				t.Helper()
+				r.until("episode loaded", func() bool { return p.playing() && p.snap.Peek().Index == i })
+				got := m.State().Opens[i]
+				if got.Path != eps[i].Assets[0].Path || got.Start != want || p.snap.Peek().Position != want {
+					t.Fatalf("episode %d opened %q at %v, player at %v, want %v", i+1, got.Path, got.Start, p.snap.Peek().Position, want)
+				}
+			}
+			checkStart(0, tc.wantFirst)
+			wakePlayerControls(r)
+			if tc.auto {
+				emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeEOF)
+				r.see("立即播放")
+				r.Advance(time.Duration(p.left.Peek()) * time.Second)
+			} else {
+				r.press("下一集")
+			}
+			checkStart(1, tc.wantSecond)
+		})
 	}
 }
 

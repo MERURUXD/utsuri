@@ -29,6 +29,7 @@ type Playback struct {
 	external    map[playback.TrackID]string
 	override    string
 	noNext      bool
+	noResume    bool
 	subs, audio []string
 	silent      bool // no subtitles unless a file has a saved choice
 }
@@ -56,7 +57,7 @@ func (a *App) OpenPlayer(ctx context.Context, r PlayRequest) (*Playback, error) 
 		return nil, err
 	}
 	player := playback.New(b, playback.Options{AutoAdvance: !r.Manual, Owner: a.currentOwner})
-	p := &Playback{Player: player, app: a, override: r.Subtitle, noNext: r.NoNext, silent: r.NoSubtitles}
+	p := &Playback{Player: player, app: a, override: r.Subtitle, noNext: r.NoNext, noResume: r.NoResume, silent: r.NoSubtitles}
 	p.audio = slices.Clone(r.AudioLanguages)
 	if p.subs = slices.Clone(r.SubtitleLanguages); len(p.subs) == 0 {
 		p.subs = d.PreferredLanguages
@@ -157,7 +158,7 @@ func (p *Playback) SwitchVersion(ctx context.Context, id domain.AssetID) error {
 			if now.Generation != s.Generation || now.Index < 0 {
 				return domain.E(domain.CodeInvalidState, "switch version", nil)
 			}
-			list[s.Index] = p.app.item(a, domain.EpisodeWatch{})
+			list[s.Index] = p.app.item(a, domain.EpisodeWatch{}, p.noResume)
 			list[s.Index].Start = now.Position
 			tail := slices.DeleteFunc(list[s.Index+1:], func(i playback.Item) bool {
 				v, _ := assetID(i)
@@ -197,7 +198,7 @@ func (p *Playback) remaining(ctx context.Context, eps []domain.Episode, old, id 
 			}
 		}
 		if pick >= 0 {
-			item := p.app.item(view.Assets[pick], view.Watch)
+			item := p.app.item(view.Assets[pick], view.Watch, p.noResume)
 			if !slices.ContainsFunc(items, func(i playback.Item) bool { return i.Key == item.Key }) {
 				items = append(items, item)
 			}

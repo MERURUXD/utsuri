@@ -99,7 +99,7 @@ func (d *desk) playWithTier(r app.PlayRequest, origin any, tier playback.Upscale
 	}
 	set := d.prefs.Peek()
 	r.Manual = true
-	r.StartOver = r.StartOver || !set.Resume
+	r.NoResume = !set.Resume
 	r.AudioLanguages = []string{set.AudioLanguage}
 	switch set.SubtitleLanguage {
 	case "off":
