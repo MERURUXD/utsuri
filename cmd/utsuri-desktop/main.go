@@ -42,10 +42,18 @@ func main() {
 	}
 }
 
+func configureApp(data string) {
+	mygo.App.SetName("Utsuri")
+	if data != "" {
+		// MyGo restores and saves window-state.json under PathUserData.
+		mygo.App.SetPath(mygo.PathUserData, data)
+	}
+}
+
 func run() (err error) {
 	data := flag.String("data", "", "directory for the library, settings and cache")
 	flag.Parse()
-	mygo.App.SetName("Utsuri")
+	configureApp(*data)
 	id, secret := bangumiKeys()
 	// On Windows and Linux a protocol link starts another process.
 	if id != "" && secret != "" && (runtime.GOOS == "windows" || runtime.GOOS == "linux") && !mygo.App.RequestSingleInstanceLock() {
