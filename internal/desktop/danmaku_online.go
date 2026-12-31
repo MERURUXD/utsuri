@@ -94,6 +94,9 @@ func (p *player) loadDanmaku(refresh, isManual bool) {
 				return
 			}
 			d.applyLoaded(data, list)
+			if online && data.CanUpgrade {
+				p.jobs.Go(func() { _ = p.App.UpgradeDanmaku(ctx, path, data.Link) })
+			}
 		})
 	})
 }
