@@ -510,7 +510,12 @@ func (p *player) retry() {
 		// Only repeat the original request if no playlist item was resolved.
 		p.restart(p.req)
 	} else if domain.CodeOf(s.Err) == domain.CodeBackendUnavailable {
-		p.restart(app.PlayRequest{Path: s.Item.Path, NoNext: p.req.NoNext})
+		r := app.PlayRequest{Path: s.Item.Path, NoNext: p.req.NoNext}
+		if s.Index == 0 {
+			// Only the first item inherits the requested starting position.
+			r.StartOver, r.From = p.req.StartOver, p.req.From
+		}
+		p.restart(r)
 	} else {
 		// Keep the exact version, start position and the rest of this playlist.
 		p.playIndex(s.Index)

@@ -209,3 +209,50 @@ func TestPlayerRetryFirstItemAfterWatch(t *testing.T) {
 		})
 	}
 }
+
+func TestPlayerRetryStartOver(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		index int
+		start time.Duration
+	}{
+		{"restart", 0, 0},
+		{"next", 1, 3 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := twoStarted(t) // Episode one has four minutes saved.
+			if tc.index == 1 {
+				id := seriesByTitle(t, r.app, "海雾与口琴").Series.ID
+				eps, err := r.app.Episodes(t.Context(), id)
+				if err != nil || len(eps) != 2 {
+					t.Fatalf("expected two episodes, got %d: %v", len(eps), err)
+				}
+				saveProgress(t, r, app.PlayRequest{EpisodeID: eps[1].Episode.ID}, tc.start)
+			}
+			r.press("更多")
+			r.Advance(menuTime)
+			r.press("从头播放")
+			m := nextMock(r)
+			p := r.desk.player.Peek()
+			r.until("first item from the start", func() bool { return p.playing() && p.snap.Peek().Item.Start == 0 })
+			r.until("player shown", r.desk.under.Peek)
+			if tc.index == 1 {
+				r.Key(0, ui.KeyN)
+				r.until("next episode", func() bool { return p.playing() && p.snap.Peek().Index == 1 })
+			}
+			item := p.snap.Peek().Item
+			if item.Start != tc.start {
+				t.Fatalf("opened at %v, want %v", item.Start, tc.start)
+			}
+			emitPlayerEvent(t, m, playback.EventShutdown, playback.OutcomeNone)
+			r.see("重试")
+			r.Advance(enterTime)
+			r.press("重试")
+			retry := nextMock(r)
+			r.until("new backend opened", func() bool { return len(retry.State().Opens) != 0 })
+			if got := retry.State().Opens[0]; got.Path != item.Path || got.Start != tc.start {
+				t.Fatalf("same file: %t, retried at %v, want %v", got.Path == item.Path, got.Start, tc.start)
+			}
+		})
+	}
+}
