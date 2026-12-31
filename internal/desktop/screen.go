@@ -58,10 +58,11 @@ func (p *player) view() {
 		}
 	})
 	root.Children(func() {
-		p.stage()
+		secondPress := ui.NewSignal(false)
+		p.stage(root, secondPress)
 		ui.Show(func() bool { return p.end.Get() != endNone }, p.after)
 		ui.Show(func() bool { return p.err.Get() != nil }, p.trouble)
-		p.chrome()
+		p.chrome(secondPress.Get)
 		p.danmakuOnlineView()
 	})
 	free := func(fn func()) func() {
@@ -117,7 +118,7 @@ func (p *player) source() tone {
 
 // stage holds the picture. It grows from the card that was pressed, and goes
 // back into it.
-func (p *player) stage() {
+func (p *player) stage(root ui.Element, secondPress *ui.Signal[bool]) {
 	light, dark, _ := p.source().color().Pair()
 	from := light
 	if ui.Untrack(func() bool { return p.c.Theme().Dark }) {
@@ -155,11 +156,22 @@ func (p *player) stage() {
 			})
 		})
 		p.drawDanmaku()
+		// MyGo restarts the click count on a different target. Let a second
+		// press through the controls the first one revealed, just for hit testing.
+		var revealed bool
+		root.ObserveInput(func(e ui.InputEvent) {
+			if e.Kind == ui.InputPointerDown && e.Button == 0 {
+				secondPress.Set(revealed && e.Clicks == 2)
+				revealed = false
+			}
+		}).OnPressInside(func() { secondPress.Set(false) })
+
 		// A press plays or pauses, two in a row go full screen.
 		ui.Box().Style(cover).OnPointer(func(e ui.PointerEvent) {
 			if e.Kind != ui.PointerPress || e.Button != 0 {
 				return
 			}
+			revealed = e.Clicks == 1 && !p.controls()
 			if e.Clicks == 2 {
 				p.ToggleFullScreen()
 			}
@@ -260,7 +272,7 @@ func (p *player) transport(label string, icon any, side float32, style dress, do
 	return roundButton(label, icon, side, dressing{dress: style}, do).TooltipPlacement(aboveTimeline)
 }
 
-func (p *player) chrome() {
+func (p *player) chrome(secondPress func() bool) {
 	frame := p.c.TitleBar()
 	// Wake for keyboard navigation without taking Tab from focus traversal.
 	ui.Watch(func() bool { return p.c.KeyDown(ui.KeyTab) }, func(down, _ bool) {
@@ -270,7 +282,7 @@ func (p *player) chrome() {
 	})
 	inset := func() float32 { return min(56, max(28, 4*float32(math.Round(float64(p.c.Size().Get().Width)/128)))) }
 	// Opacity alone leaves buttons and their tooltips holding clicks, focus and Escape.
-	ui.Row().DragWindow().IgnoreInput(func() bool { return !p.controls() }).Style(
+	ui.Row().DragWindow().IgnoreInput(func() bool { return !p.controls() || secondPress() }).Style(
 		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(80), s.PaddingRight(inset), vanish(p.controls, -10)).Children(func() {
 		ui.Row().Style(s.Gap(16), s.MinWidth(0), s.MaxWidth(s.Percent(68)), s.Height(s.Fill),
 			s.PaddingLeft(func() float32 { return max(inset(), frame.Get().Left+16) })).Children(func() {
@@ -300,7 +312,7 @@ func (p *player) chrome() {
 	side := func() s.Length { return s.Px(max(16, (p.c.Size().Get().Width-panelW)/2)) }
 	// Idle controls remain available to screen readers. Before playback,
 	// only Back is actionable and the timeline has no meaningful range.
-	ui.Column().Label("播放控制").Material(glassFor(glass.Toolbar, false)).IgnoreInput(func() bool { return !p.showTransport() }).
+	ui.Column().Label("播放控制").Material(glassFor(glass.Toolbar, false)).IgnoreInput(func() bool { return !p.showTransport() || secondPress() }).
 		Disabled(p.transportUnavailable).DimDisabled(false).AccessHidden(p.transportUnavailable).Style(
 		s.Position(s.Absolute), s.Left(side), s.Right(side),
 		s.Bottom(func() s.Length { return s.Px(playerBottom(p.c.Size().Get().Height)) }),

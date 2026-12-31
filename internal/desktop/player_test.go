@@ -87,7 +87,7 @@ func holdPlayerCommands(p *player) func() {
 }
 
 func TestPlayerDoubleClick(t *testing.T) {
-	for _, action := range []string{"opening", "playing", "paused", "next", "space", "late report"} {
+	for _, action := range []string{"opening", "playing", "paused", "next", "space", "external resume"} {
 		t.Run(action, func(t *testing.T) {
 			ready := make(chan struct{})
 			m := playback.NewMock()
@@ -127,15 +127,15 @@ func TestPlayerDoubleClick(t *testing.T) {
 				r.Key(0, ui.KeyN)
 			case "space":
 				r.Key(0, ui.KeySpace)
-			case "late report":
+			case "external resume":
 				release()
 				r.until("first press paused", func() bool { return m.State().Paused && !p.playing() })
 				emitPlayerEvent(t, m, playback.EventPaused, playback.OutcomeNone)
-				r.until("late playing report", p.playing)
+				r.until("engine resumed between clicks", func() bool { return p.playing() && !m.State().Paused })
 			}
 			r.PressButton(at, 0, 2)
 			r.ReleaseButton(at, 0)
-			if action != "late report" {
+			if action != "external resume" {
 				release()
 			}
 			if action == "next" {
@@ -153,6 +153,62 @@ func TestPlayerDoubleClick(t *testing.T) {
 				t.Fatalf("double click: fullscreen toggles %d, paused %t, state %v", full, m.State().Paused, p.snap.Peek().State)
 			}
 		})
+	}
+}
+
+func TestPlayerDoubleClickOverHiddenControls(t *testing.T) {
+	for _, label := range []string{"返回", "播放位置", "静音", "下一集", "选集", "全屏"} {
+		t.Run(label, func(t *testing.T) {
+			r, p, m := heldPlayer(t)
+			full := 0
+			r.desk.ToggleFullScreen = func() { full++ }
+			r.Advance(time.Second)
+			at := r.middle(label)
+			r.MoveTo(at)
+			r.Advance(12 * time.Second)
+			if p.bar.Peek() {
+				t.Fatal("controls did not hide")
+			}
+
+			r.ClickAt(at)
+			r.until("first press paused", func() bool { return m.State().Paused && !p.playing() })
+			r.Advance(enterTime)
+			r.ClickCount(at, 2)
+			if full != 1 || p.leaving || p.hold.Peek() != 0 || r.Focused(label) || p.aim.Peek() >= 0 {
+				t.Fatalf("second press reached %s: fullscreen toggles %d, leaving %t, menus %d, focused %t, seek %v",
+					label, full, p.leaving, p.hold.Peek(), r.Focused(label), p.aim.Peek())
+			}
+			r.until("picture resumed", func() bool { return p.playing() && !m.State().Paused })
+			if s := m.State(); len(s.Opens) != 1 || len(s.Seeks) != 0 || s.Muted {
+				t.Fatalf("double click changed playback: %+v", s)
+			}
+			r.Key(0, ui.KeyTab)
+			if !r.Focused("返回") {
+				t.Fatal("Tab did not reach Back after the double click")
+			}
+		})
+	}
+}
+
+func TestPlayerRevealedControlsTakeNewClicks(t *testing.T) {
+	r, p, m := heldPlayer(t)
+	r.SetPreferences(ui.Preferences{ReduceMotion: true})
+	r.Advance(time.Second)
+	at := r.middle("静音")
+	r.MoveTo(at)
+	r.Advance(12 * time.Second)
+	r.ClickAt(at)
+	r.Key(0, ui.KeyTab)
+	if !r.Focused("返回") {
+		t.Fatal("Tab did not reach Back after a single press")
+	}
+	// A new click at the same point belongs to the now visible button.
+	r.ClickAt(at)
+	r.until("muted", func() bool { return m.State().Muted })
+	r.ClickCount(at, 2)
+	r.until("unmuted", func() bool { return !m.State().Muted })
+	if p.playing() || !m.State().Paused {
+		t.Fatal("visible button presses reached the picture")
 	}
 }
 
