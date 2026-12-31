@@ -263,7 +263,9 @@ func (d *desk) showFollow(sub domain.Subject) {
 		lang := ui.NewSignal("")
 		startAll := ui.NewSignal(false)
 		startTouched := false
-		auto := ui.NewSignal(!editing || existing.Auto)
+		mode := existing.Mode()
+		auto := ui.NewSignal(!editing || mode != domain.FollowNotify)
+		collect := ui.NewSignal(mode == domain.FollowCollect)
 		msg := ui.NewSignal("")
 		cancel := func() {}
 		ui.OnCleanup(func() { cancel() })
@@ -372,6 +374,14 @@ func (d *desk) showFollow(sub domain.Subject) {
 					From:       fromEpisode(),
 				}
 				f.Auto = auto.Peek()
+				switch {
+				case !f.Auto:
+					f.Strategy = domain.FollowNotify
+				case collect.Peek():
+					f.Strategy = domain.FollowCollect
+				default:
+					f.Strategy = domain.FollowNormal
+				}
 				f.Root = folder
 				d.run(func(ctx context.Context) func() {
 					err := d.App.SaveFollow(ctx, f)
@@ -439,7 +449,12 @@ func (d *desk) showFollow(sub domain.Subject) {
 				}
 				ui.Column().Style(s.Gap(6)).Children(func() {
 					ui.Text("字幕组").Style(small)
-					ui.Column().Role(ui.RoleRadioGroup).Label("字幕组").Style(s.Gap(2), s.MaxHeight(180), s.Overflow(s.Scroll)).Children(func() {
+					// Leave room for both switches and a save error. Three 36-point
+					// rows plus two gaps fit at the minimum window height of 600.
+					groupHeight := func() s.Length {
+						return s.Px(min(180, max(74, d.c.Size().Get().Height-488)))
+					}
+					ui.Column().Role(ui.RoleRadioGroup).Label("字幕组").Style(s.Gap(2), s.MaxHeight(groupHeight), s.Overflow(s.Scroll)).Children(func() {
 						for _, g := range st.opts.Groups {
 							meta := followGroupMeta(g)
 							var more func()
@@ -481,14 +496,22 @@ func (d *desk) showFollow(sub domain.Subject) {
 						}, nil).Label("补齐已播出的").Disabled(m.busy.Get)
 					})
 				})
-				ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Padding(6, 0)).Children(func() {
-					ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-						ui.Text("自动下载").Style(s.FontWeight(s.Medium))
-						ui.Show(func() bool { return !auto.Get() }, func() {
-							ui.Text("只提醒").Style(small)
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					row := s.Of(s.Align(s.Center), s.Gap(12), s.Padding(6, 0))
+					ui.Row().Style(row).Children(func() {
+						ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+							ui.Text("自动下载").Style(s.FontWeight(s.Medium))
+							ui.Show(func() bool { return !auto.Get() }, func() {
+								ui.Text("只提醒").Style(small)
+							})
 						})
+						toggle(auto, "自动下载").Disabled(m.busy.Get)
 					})
-					toggle(auto, "自动下载").Disabled(m.busy.Get)
+					off := func() bool { return !auto.Get() }
+					ui.Row().Style(row).Children(func() {
+						ui.Text("补齐已看缺集").Style(s.Grow(1), s.FontWeight(s.Medium), s.When(off, s.Opacity(0.5)))
+						toggle(collect, "补齐已看缺集").Disabled(func() bool { return m.busy.Get() || off() })
+					})
 				})
 			}
 		})

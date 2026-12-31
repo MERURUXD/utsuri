@@ -955,3 +955,115 @@ func TestFollowKeyboardAndAccessibility(t *testing.T) {
 		t.Fatalf("keyboard submit failed: %+v", fr.store.snapshot())
 	}
 }
+
+func TestFollowEditStrategies(t *testing.T) {
+	root := t.TempDir()
+	sub := domain.Subject{ID: 42, Title: "星海列车"}
+	f := domain.Follow{Subject: sub, Auto: true, Root: root, Rule: domain.FollowRule{Group: "星砂", From: 3}}
+	fr := newFollowRig(t, followRigOpts{follows: []domain.Follow{f}, hooks: followHooks{
+		options: func(context.Context, domain.Subject) (domain.FollowOptions, error) {
+			var groups []domain.FollowGroup
+			for _, name := range []string{"星砂", "白帆", "蓝鲸", "秋叶", "橙光", "纸鸢"} {
+				groups = append(groups, domain.FollowGroup{Name: name})
+			}
+			return domain.FollowOptions{Next: 5, Groups: groups}, nil
+		},
+	}})
+	if _, err := fr.app.AddRoot(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	fr.Resize(900, 600)
+	open := func(auto, collect bool) {
+		t.Helper()
+		fr.desk.showFollow(sub)
+		drainDownloads(fr.rig)
+		sw, ok := fr.AccessByRole(ui.RoleSwitch, "补齐已看缺集")
+		if !ok || sw.Disabled == auto || sw.Checked != collect || fr.switched("自动下载") != auto || fr.HasText("只提醒") == auto {
+			t.Fatal(sw, fr.Texts())
+		}
+	}
+	save := func(mode domain.FollowStrategy) {
+		t.Helper()
+		fr.press("保存")
+		drainDownloads(fr.rig)
+		got := fr.store.snapshot()[0]
+		if got.Strategy != mode || got.Auto != (mode != domain.FollowNotify) || got.Rule != f.Rule || got.Root != root {
+			t.Fatal(got)
+		}
+	}
+	open(true, false) // legacy Auto
+	if err := fr.Focus("补齐已播出的"); err != nil {
+		t.Fatal(err)
+	}
+	fr.Key(0, ui.KeyTab) // automatic downloads
+	fr.Key(0, ui.KeyTab) // collect watched episodes
+	fr.Key(0, ui.KeySpace)
+	if !fr.switched("补齐已看缺集") {
+		t.Fatal("keyboard did not enable collection")
+	}
+	save(domain.FollowCollect)
+
+	fr.SetDark(true)
+	open(true, true)
+	fr.press("自动下载")
+	if sw, ok := fr.AccessByRole(ui.RoleSwitch, "补齐已看缺集"); !ok || !sw.Disabled || !fr.HasText("只提醒") {
+		t.Fatal(sw)
+	}
+	fr.press("自动下载")
+	if !fr.switched("补齐已看缺集") {
+		t.Fatal("lost draft choice")
+	}
+	fr.press("自动下载")
+	fr.store.saveErr = domain.E(domain.CodeTimeout, "save", nil)
+	fr.press("保存")
+	drainDownloads(fr.rig)
+	if !fr.HasText("请求超时") {
+		t.Fatal(fr.Texts())
+	}
+	for _, name := range []string{"星海列车", "补齐已看缺集", "保存"} {
+		info, ok := fr.AccessNamed(name)
+		if !ok || info.Bounds.H == 0 || info.Bounds.H != info.UnclippedBounds.H || info.Bounds.Y < 0 || info.Bounds.Y+info.Bounds.H > 600 {
+			t.Errorf("clipped %s: %+v", name, info)
+		}
+	}
+	fr.store.saveErr = nil
+	save(domain.FollowNotify)
+	open(false, false)
+	fr.press("自动下载")
+	save(domain.FollowNormal)
+	open(true, false)
+	fr.press("补齐已看缺集")
+	save(domain.FollowCollect)
+	if len(fr.Untracked()) != 0 || len(fr.StaticEffects()) != 0 {
+		t.Fatal(fr.Untracked(), fr.StaticEffects())
+	}
+}
+
+func TestFollowEditExplicitModeOverridesLegacyFlag(t *testing.T) {
+	fr := newFollowRig(t, followRigOpts{
+		follows: []domain.Follow{
+			{Subject: domain.Subject{ID: 1, Title: "星海"}, Strategy: domain.FollowCollect, Auto: false},
+			{Subject: domain.Subject{ID: 2, Title: "春日"}, Strategy: domain.FollowNotify, Auto: true},
+			{Subject: domain.Subject{ID: 3, Title: "白露"}, Strategy: domain.FollowNormal, Auto: false},
+			{Subject: domain.Subject{ID: 4, Title: "月光"}, Auto: false},
+		},
+		hooks: followHooks{options: func(context.Context, domain.Subject) (domain.FollowOptions, error) {
+			return domain.FollowOptions{Groups: []domain.FollowGroup{{Name: "甲组"}}}, nil
+		}},
+	})
+	for _, tc := range []struct {
+		id            int
+		auto, collect bool
+	}{{1, true, true}, {2, false, false}, {3, true, false}, {4, false, false}} {
+		fr.desk.showFollow(domain.Subject{ID: tc.id})
+		drainDownloads(fr.rig)
+		if fr.switched("自动下载") != tc.auto || fr.switched("补齐已看缺集") != tc.collect {
+			t.Fatal(tc, fr.Texts())
+		}
+		fr.press("取消")
+		fr.rest()
+	}
+	if len(fr.Untracked()) != 0 || len(fr.StaticEffects()) != 0 {
+		t.Fatal(fr.Untracked(), fr.StaticEffects())
+	}
+}
