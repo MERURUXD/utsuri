@@ -677,7 +677,7 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 		ui.Row().Style(s.Gap(8), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
 			episodeCaption(line1, sub, k > 0 || isCurrent, ep.Aired, 0)
 			if ep.Local != nil && len(ep.Local.Assets) > 1 {
-				d.versions(*ep.Local, key)
+				d.versions(*ep.Local, key, nil)
 			}
 			if watched {
 				glyph(iconChecked, 16).Style(s.TextColor(muted), s.MarginTop(2))
@@ -770,6 +770,14 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 		s.When(a == nil, s.Background(surface.Alpha(0.52))),
 		fadeColors, s.Hover(s.Background(raised)), s.Pressed(s.Background(raisedUp)),
 	)
+	// Keep the episode identifier intact at the narrow end of each grid
+	// breakpoint. Only the secondary control and its spacing need to shrink.
+	var compact func() bool
+	if ep.Local != nil && len(ep.Local.Assets) > 1 {
+		size := card.Size()
+		compact = func() bool { return size.Get().Width < 304 }
+		card.Style(s.When(compact, s.Padding(0, 12), s.Gap(8)))
+	}
 	if ep.Local != nil {
 		d.attachEpisodeMenu(card, *ep.Local, a, v, key, dlg)
 	}
@@ -803,7 +811,7 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 		})
 		episodeCaption(line1, sub, k > 0 || isCurrent, ep.Aired, k)
 		if ep.Local != nil && len(ep.Local.Assets) > 1 {
-			d.versions(*ep.Local, key)
+			d.versions(*ep.Local, key, compact)
 		}
 		if watched {
 			glyph(iconChecked, 16).Style(s.TextColor(muted))
