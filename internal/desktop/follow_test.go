@@ -1034,7 +1034,7 @@ func TestFollowEditStrategies(t *testing.T) {
 			for _, name := range []string{"星砂", "白帆", "蓝鲸", "秋叶", "橙光", "纸鸢"} {
 				groups = append(groups, domain.FollowGroup{Name: name})
 			}
-			return domain.FollowOptions{Next: 5, Groups: groups}, nil
+			return domain.FollowOptions{Next: 5, Aired: 4, Groups: groups}, nil
 		},
 	}})
 	if _, err := fr.app.AddRoot(t.Context(), root); err != nil {
@@ -1059,20 +1059,38 @@ func TestFollowEditStrategies(t *testing.T) {
 			t.Fatal(got)
 		}
 		// Saving requests fresh candidates. Neither pending episode may fall before the rule.
-		if !got.CheckRequested || len(got.Episodes) != 2 || got.Episodes[0].State != domain.FollowWaiting || got.Episodes[1].State != domain.FollowWaiting {
+		if !got.CheckRequested || len(got.Episodes) != 2 ||
+			got.Episodes[0].Number != 3 || got.Episodes[0].State != domain.FollowWaiting ||
+			got.Episodes[1].Number != 4 || got.Episodes[1].State != domain.FollowWaiting {
 			t.Fatalf("episodes 3 and 4 should still be pending: %+v", got)
 		}
 	}
 	open(true, false) // legacy Auto
-	if err := fr.Focus("从下一集开始"); err != nil {
+	// Return to the first choice after visiting the next one. Saving must
+	// keep episodes 3 and 4 pending, just like saving without a change.
+	if err := fr.Focus("补齐已播出的"); err != nil {
 		t.Fatal(err)
 	}
 	fr.Key(0, ui.KeyHome)
-	checkFocusedRadio(t, fr.rig, "从下一集开始")
+	fr.Key(0, ui.KeyDown)
+	fr.Key(0, ui.KeyUp)
 	save(domain.FollowNormal)
 
 	open(true, false)
-	fr.press("从下一集开始")
+	keep, ok := fr.AccessByRole(ui.RoleRadio, "保留原起点")
+	next, nextOK := fr.AccessByRole(ui.RoleRadio, "从下一集开始")
+	if !ok || !keep.Checked || keep.Description != "第 3 集" || !nextOK || next.Checked || next.Description != "第 5 集" {
+		t.Fatal(keep, next)
+	}
+	if err := fr.Focus("保留原起点"); err != nil {
+		t.Fatal(err)
+	}
+	fr.Key(0, ui.KeyHome)
+	checkFocusedRadio(t, fr.rig, "保留原起点")
+	save(domain.FollowNormal)
+
+	open(true, false)
+	fr.press("保留原起点")
 	if err := fr.Focus("补齐已播出的"); err != nil {
 		t.Fatal(err)
 	}
@@ -1101,7 +1119,7 @@ func TestFollowEditStrategies(t *testing.T) {
 	if !fr.HasText("请求超时") {
 		t.Fatal(fr.Texts())
 	}
-	for _, name := range []string{"星海列车", "补齐已看缺集", "保存"} {
+	for _, name := range []string{"星海列车", "星砂", "保留原起点", "从下一集开始", "补齐已播出的", "自动下载", "补齐已看缺集", "取消追更", "取消", "保存"} {
 		info, ok := fr.AccessNamed(name)
 		if !ok || info.Bounds.H == 0 || info.Bounds.H != info.UnclippedBounds.H || info.Bounds.Y < 0 || info.Bounds.Y+info.Bounds.H > 600 {
 			t.Errorf("clipped %s: %+v", name, info)
@@ -1115,8 +1133,67 @@ func TestFollowEditStrategies(t *testing.T) {
 	open(true, false)
 	fr.press("补齐已看缺集")
 	save(domain.FollowCollect)
+
+	open(true, true)
+	fr.press("从下一集开始")
+	fr.press("保存")
+	drainDownloads(fr.rig)
+	if got := fr.store.snapshot()[0]; got.Rule.From != 5 {
+		t.Fatalf("explicitly choosing the next episode saved %v, want 5", got.Rule.From)
+	}
 	if len(fr.Untracked()) != 0 || len(fr.StaticEffects()) != 0 {
 		t.Fatal(fr.Untracked(), fr.StaticEffects())
+	}
+}
+
+func TestFollowEditStartChoices(t *testing.T) {
+	for _, tc := range []struct {
+		from, next, aired float64
+		checked, detail   string
+		choices           int
+	}{
+		{3, 0, 4, "保留原起点", "第 3 集", 3},
+		{5, 5, 4, "从下一集开始", "第 5 集", 2},
+		{1, 1, 0, "从下一集开始", "第 1 集", 1},
+		{1, 5, 4, "补齐已播出的", "", 2},
+		{domain.FollowUpcoming, 0, 0, "从下一集开始", "集数待定", 2},
+		{domain.FollowUpcoming, 5, 4, "保留原起点", "开启追更后的下一集", 3},
+	} {
+		t.Run(fmt.Sprintf("from=%g/next=%g", tc.from, tc.next), func(t *testing.T) {
+			f := domain.Follow{Subject: domain.Subject{ID: 42, Title: "星海列车"}, Root: t.TempDir(), Rule: domain.FollowRule{Group: "星砂", From: tc.from}}
+			fr := newFollowRig(t, followRigOpts{follows: []domain.Follow{f}, hooks: followHooks{
+				options: func(context.Context, domain.Subject) (domain.FollowOptions, error) {
+					return domain.FollowOptions{Next: tc.next, Aired: tc.aired, Groups: []domain.FollowGroup{{Name: "星砂"}}}, nil
+				},
+			}})
+			if _, err := fr.app.AddRoot(t.Context(), f.Root); err != nil {
+				t.Fatal(err)
+			}
+			fr.desk.showFollow(f.Subject)
+			drainDownloads(fr.rig)
+			group, _ := fr.AccessByRole(ui.RoleRadioGroup, "开始集数")
+			var choices []string
+			for _, a := range fr.AccessAll() {
+				if a.ParentID == group.ID && a.Role == ui.RoleRadio {
+					choices = append(choices, a.Name)
+				}
+			}
+			checked, ok := fr.AccessByRole(ui.RoleRadio, tc.checked)
+			if len(choices) != tc.choices || !ok || !checked.Checked || checked.Disabled || checked.Description != tc.detail {
+				t.Fatal(choices, checked)
+			}
+			if err := fr.Focus(tc.checked); err != nil {
+				t.Fatal(err)
+			}
+			fr.Key(0, ui.KeyUp)
+			fr.Key(0, ui.KeyDown)
+			checkFocusedRadio(t, fr.rig, tc.checked)
+			fr.press("保存")
+			drainDownloads(fr.rig)
+			if got := fr.store.snapshot()[0]; !got.CheckRequested || got.Rule.From != tc.from {
+				t.Fatal(got)
+			}
+		})
 	}
 }
 

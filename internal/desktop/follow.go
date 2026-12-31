@@ -183,8 +183,13 @@ func canFollow(sub domain.Subject) bool {
 	return sub.ID > 0 && (sub.Kind == "" || sub.Kind == domain.SeriesUnknown || sub.Kind == domain.SeriesTV)
 }
 
-// Without any episode known, which one is next is settled later.
-func canFollowNext(o domain.FollowOptions) bool { return o.Next > 0 || o.Aired == 0 }
+// Zero means there is no next episode. With no dates yet, wait for one.
+func followNextStart(o domain.FollowOptions) float64 {
+	if o.Next == 0 && o.Aired == 0 {
+		return domain.FollowUpcoming
+	}
+	return o.Next
+}
 
 type followOptionsState struct {
 	opts domain.FollowOptions
@@ -261,8 +266,7 @@ func (d *desk) showFollow(sub domain.Subject) {
 		group := ui.NewSignal("")
 		resolution := ui.NewSignal("")
 		lang := ui.NewSignal("")
-		startAll := ui.NewSignal(false)
-		startTouched := false
+		start := ui.NewSignal(1.0)
 		mode := existing.Mode()
 		auto := ui.NewSignal(!editing || mode != domain.FollowNotify)
 		collect := ui.NewSignal(mode == domain.FollowCollect)
@@ -321,11 +325,11 @@ func (d *desk) showFollow(sub domain.Subject) {
 							} else {
 								lang.Set("")
 							}
-							startAll.Set(existing.Rule.From == 0 || existing.Rule.From == 1)
+							start.Set(cmp.Or(existing.Rule.From, 1))
 						} else {
 							resolution.Set("")
 							lang.Set("")
-							startAll.Set(!canFollowNext(opts))
+							start.Set(cmp.Or(followNextStart(opts), 1))
 						}
 					} else {
 						group.Set("")
@@ -333,19 +337,6 @@ func (d *desk) showFollow(sub domain.Subject) {
 					loaded.Set(&followOptionsState{opts: opts, err: err})
 				}
 			})
-		}
-
-		fromEpisode := func() float64 {
-			if startAll.Peek() {
-				return 1
-			}
-			if editing && !startTouched {
-				return existing.Rule.From
-			}
-			if st := loaded.Peek(); st != nil && st.opts.Next > 0 {
-				return st.opts.Next
-			}
-			return domain.FollowUpcoming
 		}
 
 		save := func() {
@@ -371,7 +362,7 @@ func (d *desk) showFollow(sub domain.Subject) {
 					Group:      group.Peek(),
 					Resolution: resolution.Peek(),
 					Language:   lang.Peek(),
-					From:       fromEpisode(),
+					From:       start.Peek(),
 				}
 				f.Auto = auto.Peek()
 				switch {
@@ -478,22 +469,33 @@ func (d *desk) showFollow(sub domain.Subject) {
 					})
 				})
 				releaseRadioGroup("开始集数", func() {
-					chooseStart := func(all bool) {
-						// The saved start may precede today's next episode.
-						if startAll.Peek() != all {
-							startTouched = true
-							startAll.Set(all)
+					choice := func(label string, from float64, detail string) {
+						var more func()
+						if detail != "" {
+							more = func() { ui.Text(detail).Style(small, s.NoShrink(true), s.FontFeatures("tnum")) }
+						}
+						option(label, func() bool { return start.Get() == from }, func() { start.Set(from) }, more).
+							Label(label).Description(detail).Disabled(func() bool { return m.busy.Get() || from == 0 })
+					}
+					next := followNextStart(st.opts)
+					if saved := existing.Rule.From; saved != 0 && saved != 1 && saved != next {
+						if saved == domain.FollowUpcoming {
+							choice("保留原起点", saved, "开启追更后的下一集")
+						} else {
+							choice("保留原起点", saved, "第 "+number(saved)+" 集")
 						}
 					}
-					var nextMore func()
-					if st.opts.Next > 0 {
-						nextMore = func() {
-							ui.Text("第 "+number(st.opts.Next)+" 集").Style(small, s.NoShrink(true), s.FontFeatures("tnum"))
-						}
+					switch next {
+					case 0:
+						choice("从下一集开始", next, "暂无下一集")
+					case domain.FollowUpcoming:
+						choice("从下一集开始", next, "集数待定")
+					default:
+						choice("从下一集开始", next, "第 "+number(next)+" 集")
 					}
-					option("从下一集开始", func() bool { return !startAll.Get() }, func() { chooseStart(false) }, nextMore).
-						Label("从下一集开始").Disabled(func() bool { return m.busy.Get() || !canFollowNext(st.opts) })
-					option("补齐已播出的", startAll.Get, func() { chooseStart(true) }, nil).Label("补齐已播出的").Disabled(m.busy.Get)
+					if next != 1 {
+						choice("补齐已播出的", 1, "")
+					}
 				}).Style(s.Gap(4), s.NoShrink(true))
 				ui.Column().Style(s.NoShrink(true)).Children(func() {
 					row := s.Of(s.Height(40), s.Gap(12))
