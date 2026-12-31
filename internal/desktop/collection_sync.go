@@ -102,9 +102,13 @@ func (d *desk) collectionSettings() {
 		revision              int
 	}
 	state := ui.NewSignal[*result](nil)
+	// A failed confirmation refreshes the preview. Keep its notice until
+	// the user chooses again, the offer ends or the account changes.
+	importProblem := ui.NewSignal("")
 	ui.Watch(func() key { return key{d.account.Get().me.ID, d.syncRevision.Get()} }, func(k, old key) {
 		if old.owner != k.owner {
 			state.Set(nil)
+			importProblem.Set("")
 		}
 		ctx, cancel := context.WithCancel(app.ForAccount(d.ctx, k.owner))
 		ui.OnCleanup(cancel)
@@ -121,6 +125,8 @@ func (d *desk) collectionSettings() {
 				}
 				if err != nil {
 					d.Logger.Warn("read sync settings", "code", domain.CodeOf(err))
+				} else if !hasImportChoice(v.preview) {
+					importProblem.Set("")
 				}
 				state.Set(v)
 			}
@@ -145,7 +151,11 @@ func (d *desk) collectionSettings() {
 				toggle(checked, label).Description(note).OnChange(func() {
 					next := o
 					change(&next, checked.Peek())
-					d.saveSyncChange(func(ctx context.Context) error { return d.App.SetSyncOptions(ctx, next) })
+					d.saveSyncChange(func(ctx context.Context) error {
+						return d.App.SetSyncOptions(ctx, next)
+					}, func(err error) {
+						d.fail(failure(err))
+					})
 				})
 			}, func() bool { return !locked() && !disabled })
 		}
@@ -163,8 +173,8 @@ func (d *desk) collectionSettings() {
 			return
 		}
 		p := v.preview
-		if p.Account != 0 && p.Account == d.account.Peek().me.ID && (p.Subjects > 0 || p.Ratings > 0 || p.Episodes > 0) {
-			d.importChoice(p, locked)
+		if p.Account == d.account.Peek().me.ID && hasImportChoice(p) {
+			d.importChoice(p, locked, importProblem)
 		}
 	})
 }
@@ -182,14 +192,27 @@ func (d *desk) syncError(title, message string, locked func() bool) {
 	})
 }
 
-func (d *desk) importChoice(p domain.ImportPreview, disabled func() bool) {
+func hasImportChoice(p domain.ImportPreview) bool {
+	return p.Account != 0 && (p.Subjects > 0 || p.Ratings > 0 || p.Episodes > 0)
+}
+
+func (d *desk) importChoice(p domain.ImportPreview, disabled func() bool, problem *ui.Signal[string]) {
 	note := fmt.Sprintf("%d 部收藏、%d 个评分、%d 集进度", p.Subjects, p.Ratings, p.Episodes)
 	choose := func(accept bool) func() {
 		return func() {
 			if d.account.Peek().me.ID != p.Account {
 				return
 			}
-			d.saveSyncChange(func(ctx context.Context) error { return d.App.ConfirmImport(ctx, p, accept) })
+			problem.Set("")
+			d.saveSyncChange(func(ctx context.Context) error {
+				return d.App.ConfirmImport(ctx, p, accept)
+			}, func(err error) {
+				if domain.CodeOf(err) == domain.CodeConflict {
+					problem.Set("本机记录已变化，请重新确认")
+				} else {
+					problem.Set("无法保存选择，请重试")
+				}
+			})
 		}
 	}
 	group("本机记录", func() {
@@ -204,9 +227,10 @@ func (d *desk) importChoice(p domain.ImportPreview, disabled func() bool) {
 					})
 				}
 			})
-			ui.Row().Style(s.MarginTop(8), s.Gap(contentStep), s.Justify(s.End)).Children(func() {
-				button("保留在本机", dressing{dress: secondary, size: small32}, choose(false)).DescribedBy(summary).Disabled(disabled)
-				button("合并", dressing{dress: primary, size: small32}, choose(true)).DescribedBy(summary).Disabled(disabled)
+			ui.Row().Style(s.MarginTop(8), s.Gap(contentStep)).Children(func() {
+				notice := ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() { dialogError(problem) })
+				button("保留在本机", dressing{dress: secondary, size: small32}, choose(false)).DescribedBy(summary).DescribedBy(notice).Disabled(disabled)
+				button("合并", dressing{dress: primary, size: small32}, choose(true)).DescribedBy(summary).DescribedBy(notice).Disabled(disabled)
 			})
 		})
 	})
@@ -214,7 +238,7 @@ func (d *desk) importChoice(p domain.ImportPreview, disabled func() bool) {
 
 // Serialize writes across settings windows. Re-read even after a failure:
 // another sync may have changed the preview while it was on screen.
-func (d *desk) saveSyncChange(work func(context.Context) error) {
+func (d *desk) saveSyncChange(work func(context.Context) error, report func(error)) {
 	if d.syncBusy.Peek() {
 		return
 	}
@@ -224,12 +248,12 @@ func (d *desk) saveSyncChange(work func(context.Context) error) {
 		err := work(app.ForAccount(ctx, owner))
 		return func() {
 			d.syncBusy.Set(false)
-			if loads != d.loads {
+			if loads != d.loads || owner != d.account.Peek().me.ID {
 				return
 			}
 			if err != nil {
 				d.Logger.Warn("save sync settings", "code", domain.CodeOf(err))
-				d.fail(failure(err))
+				report(err)
 			} else {
 				d.reloadCollections()
 			}

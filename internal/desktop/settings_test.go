@@ -115,14 +115,19 @@ func TestSettingsImportKeepsConflictsWithBothChoices(t *testing.T) {
 	r := newRig(t)
 	busy := ui.NewSignal(false)
 	preview := domain.ImportPreview{Subjects: 1940, Ratings: 884, Episodes: 10925, Conflicts: 12}
-	w := ui.NewTester(func() { r.desk.importChoice(preview, busy.Get) }, 360, 200)
+	problem := ui.NewSignal("")
+	w := ui.NewTester(func() { r.desk.importChoice(preview, busy.Get, problem) }, 360, 200)
 	defer w.Close()
 	for _, locked := range []bool{false, true} {
 		busy.Set(locked)
+		if locked {
+			problem.Set("本机记录已变化，请重新确认")
+		}
 		w.Frame()
 		for _, label := range []string{"保留在本机", "合并"} {
 			b, ok := w.AccessByRole(ui.RoleButton, label)
-			if !ok || b.Offscreen || b.Disabled != locked || !strings.Contains(b.Description, "12 项冲突") || !strings.Contains(b.Description, "10925 集进度") {
+			if !ok || b.Offscreen || b.Disabled != locked || !strings.Contains(b.Description, "12 项冲突") ||
+				!strings.Contains(b.Description, "10925 集进度") || !strings.Contains(b.Description, problem.Peek()) {
 				t.Errorf("%q locked=%t: %+v", label, locked, b)
 			}
 		}

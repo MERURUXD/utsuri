@@ -4,11 +4,91 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
 	"utsuri/internal/bangumi"
 	"utsuri/internal/domain"
 )
+
+func TestSettingsImportPreviewChanged(t *testing.T) {
+	ctx := t.Context()
+	r := newRig(t)
+	d := r.desk
+	drainDownloads(r)
+	// Keep the offline library open to change it behind the displayed preview.
+	add := func(id int, title string) {
+		t.Helper()
+		if err := r.app.SetCollection(ctx, domain.Subject{ID: id, Title: title}, domain.Wish); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(52, "云海")
+	f := &accountFake{data: []byte(`{"Account":{"ID":42,"Name":"晴空"},"Access":"test","Refresh":"test"}`)}
+	d.App = app.New(app.Deps{Catalog: r.app.Catalog, Vault: f, OAuth: bangumi.OAuth{ClientID: "id", ClientSecret: "test", Transport: f}})
+	for _, owner := range []int{42, 43} {
+		if err := d.App.SaveSyncState(ctx, owner, domain.SyncStatus{Full: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := ui.NewTester(d.SettingsView, 560, 480)
+	defer w.Close()
+	draw := func() {
+		for range 4 {
+			d.requests.Wait()
+			r.Advance(100 * time.Millisecond)
+			w.Advance(100 * time.Millisecond)
+		}
+	}
+	draw()
+	click := func(name string) {
+		t.Helper()
+		button, ok := w.AccessByRole(ui.RoleButton, name)
+		if !ok || button.Disabled {
+			t.Fatalf("cannot confirm with %q: %+v", name, button)
+		}
+		w.Scroll(ui.Point{X: 280, Y: 320}, 0, button.UnclippedBounds.Y-300)
+		draw()
+		if err := w.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		draw()
+	}
+	add(53, "星空")
+	click("合并")
+	const changed = "本机记录已变化，请重新确认"
+	alert, ok := w.AccessByRole(ui.RoleAlert, changed)
+	keep, _ := w.AccessByRole(ui.RoleButton, "保留在本机")
+	if !ok || alert.Offscreen || alert.Bounds.X+alert.Bounds.W > keep.Bounds.X || !w.HasText("2 部收藏") ||
+		r.HasText("有多部同名番剧") || d.collectedAs(52) != domain.Uncollected {
+		t.Fatalf("stale preview should prompt in settings without importing: %v, main: %v", w.Texts(), r.Texts())
+	}
+	d.refreshSyncSettings()
+	draw()
+	if !w.HasText(changed) {
+		t.Fatal("refresh lost the request for confirmation")
+	}
+	f.data = []byte(`{"Account":{"ID":43,"Name":"月光"},"Access":"test","Refresh":"test"}`)
+	d.loadAccount(true)
+	draw()
+	if w.HasText(changed) || !w.HasText("月光") || !w.HasText("2 部收藏") {
+		t.Fatalf("import feedback crossed accounts: %v", w.Texts())
+	}
+	add(54, "山谷")
+	click("保留在本机")
+	if !w.HasText(changed) || !w.HasText("3 部收藏") {
+		t.Fatalf("stale decline discarded the new choice: %v", w.Texts())
+	}
+	click("合并")
+	if w.HasText(changed) || w.HasText("保留在本机") || d.collectedAs(54) != domain.Wish || f.calls != 0 {
+		t.Fatalf("reconfirmation did not apply just the new preview: %v", w.Texts())
+	}
+	if len(w.Untracked())+len(w.StaticEffects()) != 0 {
+		t.Fatal(w.Untracked(), w.StaticEffects())
+	}
+}
 
 // Hold one collection snapshot after SQLite has finished reading it, without
 // blocking a subsequent request or keeping a transaction open.
