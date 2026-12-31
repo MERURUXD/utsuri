@@ -27,7 +27,7 @@ type FollowStore interface {
 func offlineFollows() error { return domain.E(domain.CodeUnsupported, "follows", nil) }
 
 func (a *App) FollowsAvailable() bool {
-	return a.DownloadsAvailable() && a.d.Bangumi != nil && a.d.Follows != nil
+	return a.Catalog != nil && a.DownloadsAvailable() && a.d.Bangumi != nil && a.d.Follows != nil
 }
 
 // Follows lists the oldest first.
@@ -39,8 +39,15 @@ func (a *App) Follows(ctx context.Context) ([]domain.Follow, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(all) == 0 {
+		return all, nil
+	}
+	me, _, err := a.Account(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for i := range all {
-		state, err := a.followSync(ctx, all[i].Subject.ID)
+		state, err := a.followSyncFor(ctx, me.ID, all[i].Subject.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -59,7 +66,6 @@ func (a *App) FollowLate(e domain.FollowEpisode) bool { return follow.Late(e, a.
 func (a *App) FollowAired(e domain.FollowEpisode) bool { return follow.Aired(e, a.d.Clock()) }
 
 type followState struct {
-	readSync func(context.Context, int) (followSyncState, error) // per-App override for tests
 	mu       sync.Mutex
 	active   map[int]*followWork
 	recheck  map[int]bool
@@ -82,6 +88,20 @@ func (s *followState) notify(f domain.Follow, kind domain.FollowEventKind, n flo
 		return
 	}
 	s.events = append(s.events, domain.FollowEvent{Subject: f.Subject.ID, Title: f.Subject.Title, Kind: kind, Episode: n})
+	s.signal()
+}
+
+// wakeFollows asks the runner to recompute deadlines after a committed
+// collection change. It neither starts a check nor cancels an accepted task.
+func (a *App) wakeFollows() {
+	s := &a.follows
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.signal()
+}
+
+// Called under mu. Changes coalesce, including while the runner is stopped.
+func (s *followState) signal() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
@@ -906,6 +926,16 @@ func (a *App) nextFollow(ctx context.Context, now time.Time) (int, time.Duration
 		}
 		return 0, time.Minute
 	}
+	if len(all) == 0 {
+		return 0, 10 * time.Minute
+	}
+	me, _, err := a.Account(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			a.d.Logger.Warn("follow account", "code", domain.CodeOf(err))
+		}
+		return 0, time.Minute
+	}
 	s := &a.follows
 	downloads := a.Downloads()
 	wait := 10 * time.Minute
@@ -914,7 +944,7 @@ func (a *App) nextFollow(ctx context.Context, now time.Time) (int, time.Duration
 		if f.Paused {
 			continue
 		}
-		state, err := a.followSync(ctx, f.Subject.ID)
+		state, err := a.followSyncFor(ctx, me.ID, f.Subject.ID)
 		if err != nil {
 			a.d.Logger.Warn("follow sync", "subject", f.Subject.ID, "code", domain.CodeOf(err))
 			wait = min(wait, time.Minute)
