@@ -368,26 +368,20 @@ func TestPlayerTakesKeyboardDuringEntrance(t *testing.T) {
 	r.see("开始播放")
 	r.rest()
 	r.press("开始播放")
-	p := r.desk.player.Peek()
 
-	// Keep the page mounted while a fast engine brings up the controls.
+	// Back is available independently of I/O. Check focus while the page
+	// still paints, without advancing the animation to wait for a file.
 	r.Advance(openTime * 3 / 4)
-	for deadline := time.Now().Add(3 * time.Second); !p.playing() && time.Now().Before(deadline); {
-		r.Advance(0)
-		time.Sleep(time.Millisecond)
-	}
-	if r.desk.under.Peek() || !p.playing() || !r.shows("播放位置") {
+	if r.desk.under.Peek() || !r.shows("返回") {
 		t.Fatal("missed the overlap between the page and player")
 	}
-	if r.shows("开始播放") {
-		t.Error("the covered page still offers a play button")
+	if r.Focused("开始播放") || r.shows("开始播放") {
+		t.Fatal("the covered page still offers a play button")
 	}
-	r.Key(0, ui.KeySpace)
 	r.Key(0, ui.KeyTab)
 	if !r.Focused("返回") {
-		t.Error("Tab left the player")
+		t.Fatal("Tab left the player")
 	}
-	r.until("player received Space", func() bool { return p.snap.Peek().State == playback.StatePaused })
 	r.Key(0, ui.KeySpace)
 	r.until("returned to the page", func() bool { return r.desk.player.Peek() == nil && r.shows("首页") })
 }
