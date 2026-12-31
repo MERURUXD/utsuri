@@ -680,6 +680,7 @@ func (d *desk) loadWeek(force bool) {
 			d.stopWeek = nil
 			d.takeCovers(files, fetched)
 			d.week.Set(v)
+			d.matchListed(v.owned)
 			if force && v.failed != nil && !v.FetchedAt.IsZero() { // else the page itself says so
 				d.failAgain("刷新失败，请检查网络", func() { d.loadWeek(true) })
 			}

@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -133,6 +134,73 @@ func TestSubjectOwned(t *testing.T) {
 	r.press("返回")
 	if r.desk.at.Peek().page != pageSchedule {
 		t.Fatal("extra history entry")
+	}
+}
+
+func TestSubjectImportDuringCalendarRefresh(t *testing.T) {
+	const file = "晴空列车 S01E01.mkv"
+	dl := &fakeDownloads{items: []domain.Download{{
+		Hash: "episode", Title: file, Series: "晴空列车", Subject: 7, Files: []string{file}, State: domain.DownloadRunning,
+	}}}
+	refresh := make(chan struct{})
+	r := newFollowRig(t, followRigOpts{
+		names: []string{"海雾"}, downloads: dl,
+		bangumiFn: func(req *http.Request) (int, string) {
+			switch req.URL.Path {
+			case "/calendar":
+				select {
+				case <-refresh:
+					return 200, `[{"weekday":{"id":1},"items":[{"id":7,"name":"晴空列车"}]}]`
+				case <-req.Context().Done():
+					return 503, ""
+				}
+			case "/v0/subjects/7":
+				return 200, `{"id":7,"name":"晴空列车","summary":"列车穿过山谷。"}`
+			case "/v0/episodes":
+				return 200, `{"data":[{"id":71,"type":0,"ep":1,"name":"出发"}],"total":1}`
+			}
+			return 404, ""
+		},
+	}).rig
+	w := schedule.Week{FetchedAt: time.Now().Add(-24 * time.Hour)}
+	w.Days[time.Monday] = []schedule.Entry{{ID: 7, Title: "晴空列车", Weekday: time.Monday}}
+	data, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "schedule.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.desk.set(func(p *settings.Settings) { p.Schedule = true })
+	r.desk.loadWeek(false)
+	r.until("cached calendar", func() bool { return r.desk.week.Peek().provisional })
+	r.press("放送日历")
+	r.desk.day.Set(0)
+	r.rest()
+	r.press("晴空列车")
+	r.see("列车穿过山谷。")
+
+	// Finish the actual scan and library reload before the network answers.
+	if err := os.WriteFile(filepath.Join(dl.items[0].Folder, file), []byte("new episode"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dl.items[0].State = domain.DownloadDone
+	dl.signal()
+	r.until("playback before the calendar answers", func() bool { return r.shows("播放第 1 集") })
+	r.rest()
+	id := r.desk.at.Peek().series
+	if play, ok := r.AccessByRole(ui.RoleButton, "播放第 1 集"); !ok || play.Disabled || !r.shows("喜欢") || id <= 0 {
+		t.Fatalf("imported episode is not playable: %q", r.Texts())
+	}
+	r.press("返回")
+	close(refresh)
+	drainDownloads(r)
+	r.rest()
+	if w := r.desk.week.Peek(); w.busy || w.owned[7] != id {
+		t.Fatal("the refreshed calendar lost the import")
+	}
+	if r.desk.at.Peek().page != pageSchedule || r.desk.day.Peek() != 0 {
+		t.Fatal("Back did not return to the original day")
 	}
 }
 

@@ -15,23 +15,35 @@ import (
 
 func (d *desk) matchWeek() {
 	w, library := d.week.Peek(), d.shelf.Peek()
-	if w == nil || w.busy || w.FetchedAt.IsZero() {
+	if w == nil || w.FetchedAt.IsZero() {
 		return
 	}
+	open := d.at.Peek()
 	d.run(func(ctx context.Context) func() {
 		owned := d.owned(ctx, w.Week)
 		airing := d.airings(ctx, w.Week, owned)
 		return func() {
-			if d.shelf.Peek() == library && d.week.Peek() == w && !(maps.Equal(w.owned, owned) && reflect.DeepEqual(w.airing, airing)) {
+			if d.shelf.Peek() != library {
+				return
+			}
+			if d.week.Peek() == w && !(maps.Equal(w.owned, owned) && reflect.DeepEqual(w.airing, airing)) {
 				next := *w
 				next.owned, next.airing = owned, airing
 				d.week.Set(&next)
-				if r := d.at.Peek(); r.page == pageSeries && r.series < 0 && owned[r.entry.ID] != 0 {
-					d.at.Set(route{page: pageSeries, series: owned[r.entry.ID]})
-				}
+			}
+			// A refresh can replace the cached week while the import is
+			// being matched. The same open subject still owns its result.
+			if d.at.Peek() == open {
+				d.matchListed(owned)
 			}
 		}
 	})
+}
+
+func (d *desk) matchListed(owned map[int]domain.SeriesID) {
+	if r := d.at.Peek(); r.page == pageSeries && r.series < 0 && owned[r.entry.ID] != 0 {
+		d.at.Set(route{page: pageSeries, series: owned[r.entry.ID]})
+	}
 }
 
 func (d *desk) visitSubject(url string) {
