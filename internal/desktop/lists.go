@@ -18,7 +18,7 @@ const columnW = 860
 // column is a page that is read from top to bottom.
 func (d *desk) column(name string, fn func()) {
 	ui.ScrollView().TrackScroll(d.scroll(name)).Style(cover).Children(func() {
-		ui.Column().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(pageTop+2), s.PaddingBottom(48)).Children(func() {
+		ui.Column().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(pageTop), s.PaddingBottom(48)).Children(func() {
 			ui.Column().Style(s.MaxWidth(columnW), s.Width(s.Fill)).Children(func() {
 				fn()
 			})
@@ -57,7 +57,7 @@ func (d *desk) pendingPage() {
 			d.blankPage(blank{duo(duoCheck, 48), "没有待确认的文件", "", nil})
 		case 1:
 			d.column("pending", func() {
-				ui.Column().Style(s.Gap(14)).Children(func() {
+				ui.Column().Style(s.Gap(16)).Children(func() {
 					ui.For(d.pendingFiles, func(a pendingFile) domain.AssetID { return a.id }, d.confirm)
 				})
 			})
@@ -132,18 +132,18 @@ func (d *desk) confirm(a pendingFile) {
 			}
 		})
 	}
-	ui.Column().Style(s.Background(surface), s.Radius(16), s.Padding(18, 20), s.Gap(14), s.Shadow(rest), settle).Children(func() {
+	ui.Column().Style(s.Background(surface), s.Radius(16), s.Padding(20), s.Gap(16), settle).Children(func() {
 		ui.Row().Style(s.Gap(14)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
-				ui.Text(a.name).Tooltip(home(a.path)).Style(strong, cut)
-				ui.Text(guess.Get).Style(s.FontSize(13), s.TextColor(muted))
+				ui.Text(a.name).TruncateMiddle().Tooltip(home(a.path)).Style(strong, cut)
+				ui.Text(guess.Get).Style(s.FontSize(13), s.FixedLineHeight(19), s.TextColor(muted), s.MaxLines(2)).TooltipTruncated()
 			})
-			plainButton("直接播放", iconPlay, func() { d.play(app.PlayRequest{Path: a.path}, heroKey{}) }).Disabled(a.path == "")
+			plainButton("直接播放", iconPlay, func() { d.play(app.PlayRequest{Path: a.path}, heroKey{}) }).Style(s.NoShrink(true)).Disabled(a.path == "")
 		})
-		ui.Row().Style(s.Gap(16), s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Gap(12), s.Align(s.End), s.Width(s.Fill)).Children(func() {
 			d.assignTitleField(form, send)
-			assignDetailFields(form, send)
-			accentButton("确认", nil, send).Disabled(busy.Get)
+			ui.Row().Style(s.Width(304), s.Gap(12), s.NoShrink(true)).Children(func() { assignDetailFields(form, send) })
+			accentButton("确认", nil, send).Style(s.NoShrink(true)).Disabled(busy.Get)
 		})
 	})
 }
@@ -192,15 +192,15 @@ func (d *desk) folder(r domain.LibraryRoot) {
 	ask := ui.NewSignal(false)
 	name := filepath.Base(r.Path)
 	scanning := func() bool { v := d.scan.Get(); return v != nil && v.root.ID == r.ID }
-	ui.Row().Style(s.MinHeight(88), s.Padding(14, 16, 14, 20), s.Gap(16), s.Background(surface), s.Radius(16), s.Shadow(rest), settle).Children(func() {
-		icon := iconFolder
+	ui.Row().Style(s.MinHeight(92), s.Padding(16, 16, 16, 20), s.Gap(16), s.Background(surface), s.Radius(16), settle).Children(func() {
+		icon, tint := iconFolder, accent
 		if !r.Online {
-			icon = iconUnplugged
+			icon, tint = iconUnplugged, muted
 		}
-		glyph(icon, 26).Style(s.TextColor(accent))
+		glyph(icon, 28).Style(s.TextColor(tint), s.NoShrink(true))
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(name).Style(h3, cut)
-			ui.Text(home(r.Path)).Style(small, cut)
+			ui.Text(name).Style(h3, cut).TooltipTruncated()
+			ui.Text(home(r.Path)).TruncateMiddle().Style(small, cut).TooltipTruncated()
 			ui.Text(func() string {
 				if v := d.scan.Get(); v != nil && v.root.ID == r.ID {
 					return fmt.Sprintf("正在扫描，已处理 %d / 已发现 %d", v.done, v.discovered)
@@ -214,11 +214,11 @@ func (d *desk) folder(r domain.LibraryRoot) {
 					text += "，" + plural(t.pending, "个待确认")
 				}
 				return text
-			}).Style(s.FontSize(13), s.TextColor(ink), s.FixedLineHeight(20))
+			}).Style(s.FontSize(13), s.TextColor(soft), s.FixedLineHeight(20), s.FontFeatures("tnum"))
 			ui.Show(scanning, func() { progress(d.scanned, 3, wash).Style(s.MarginTop(6), fade) })
 		})
 		plainButton("重新扫描", iconRefresh, func() { d.scanRoots([]domain.LibraryRoot{r}) }).Disabled(func() bool { return d.scan.Get() != nil })
-		plainButton("移除", nil, func() { ask.Set(true) }).Disabled(scanning)
+		button("移除", dressing{dress: ghost, size: medium36}, func() { ask.Set(true) }).Style(s.TextColor(muted), s.Hover(s.TextColor(danger))).Disabled(scanning)
 		ui.AlertDialog(ask, "移除“"+name+"”？", "不会删除文件",
 			ui.AlertButton{Label: "取消"},
 			ui.AlertButton{Label: "移除", Destructive: true, OnClick: func() {

@@ -90,26 +90,33 @@ func (d *desk) seriesTitles() []string {
 	return out
 }
 
-func assignField(text string, w float32, in ui.Element) {
-	ui.Row().Style(s.Gap(8), s.When(w == 0, s.Grow(1), s.MinWidth(200))).Children(func() {
-		ui.Text(text).Style(s.FontSize(13), s.TextColor(muted), s.NoShrink(true))
-		look(in).Label(text).Style(s.Focused(s.BorderColor(accent)), s.When(w == 0, s.Grow(1), s.MinWidth(0)), s.When(w > 0, s.Width(w)))
+// Build each control inside the same column as its caption. Adding a
+// prebuilt element here would leave it outside the column in MyGo.
+func assignField(text string, width float32, build func() ui.Element) {
+	ui.Column().Style(s.Gap(6), s.MinWidth(0), s.When(width == 0, s.Grow(1), s.Basis(0)),
+		s.When(width > 0, s.Width(width), s.NoShrink(true))).Children(func() {
+		// The named control comes first in the focus tree. Its visual
+		// caption sits above it and forwards a click to the control.
+		in := look(build()).Label(text).Style(s.Width(s.Fill), s.MinWidth(0), s.Focused(s.BorderColor(accent)))
+		ui.Text(text).AccessHidden(true).OnClick(func() { in.Focus() }).Style(small, s.Order(-1), s.FontWeight(s.Medium))
 	})
 }
 
 func (d *desk) assignTitleField(f *assignForm, send func()) *ui.TextInputElement {
-	in := ui.Autocomplete(f.title, d.seriesTitles).OnSubmit(send)
-	assignField("番剧", 0, in.Element)
+	var in *ui.TextInputElement
+	assignField("番剧", 0, func() ui.Element {
+		in = ui.Autocomplete(f.title, d.seriesTitles).OnSubmit(send)
+		return in.Element
+	})
 	return in
 }
 
 func assignDetailFields(f *assignForm, send func()) {
-	assignField("季", 56, ui.TextInput(f.season).OnSubmit(send).Element)
-	assignField("集", 64, ui.TextInput(f.number).OnSubmit(send).Element)
-	ui.SelectNamed(f.kind, episodeKinds, kindName).Label("类型").Style(
-		s.Height(barHeight), s.Padding(0, 14), s.Radius(barHeight/2), s.FontSize(14), s.TextColor(ink),
-		s.Background(field), s.BorderWidth(1), s.BorderColor(fieldEdg),
-	)
+	assignField("季", 72, func() ui.Element { return ui.TextInputBase(f.season).OnSubmit(send).Element })
+	assignField("集", 84, func() ui.Element { return ui.TextInputBase(f.number).OnSubmit(send).Element })
+	assignField("类型", 0, func() ui.Element {
+		return ui.SelectNamed(f.kind, episodeKinds, kindName)
+	})
 }
 
 func assignError(err error) string {
@@ -160,7 +167,7 @@ func (d *desk) dialog(body func(*editDialog, ui.Element)) *editDialog {
 		backdrop.Style(s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Background(shade))
 		panel.Style(
 			s.MaxWidth(func() s.Length { return s.Px(max(280, d.c.Size().Get().Width-48)) }),
-			s.Padding(22, 24), s.Gap(16), s.Radius(16),
+			s.Padding(24), s.Gap(16), s.Radius(20),
 			s.Background(surface), s.BorderWidth(1), s.BorderColor(border), s.Shadow(lift), s.TextColor(ink),
 			ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: menuTime, Ease: arrive}, ExitDuration: exitTime, ExitEase: ui.EaseIn}),
 			s.Enter(s.Opacity(0), s.Scale(0.96)), s.Exit(s.Opacity(0), s.Scale(0.98)),
@@ -239,7 +246,7 @@ func (d *desk) renameBody(panel ui.Element, m *editDialog, v domain.Series) {
 			}
 		})
 	}
-	ui.Text("重命名").Role(ui.RoleHeading).Style(h3)
+	ui.Text("重命名").Role(ui.RoleHeading).Style(h2)
 	in := ui.TextInput(name).OnSubmit(save)
 	look(in.Element).Label("番名").Style(s.Width(s.Fill), s.Focused(s.BorderColor(accent)))
 	in.Focus()
@@ -252,7 +259,7 @@ func (d *desk) renameBody(panel ui.Element, m *editDialog, v domain.Series) {
 }
 
 func (d *desk) mergeBody(panel ui.Element, m *editDialog, from domain.SeriesCard) {
-	panel.Label("合并到其他番剧").Style(s.Width(460))
+	panel.Label("合并到其他番剧").Style(s.Width(504))
 	query := ui.NewSignal("")
 	chosen := ui.NewSignal[domain.SeriesID](0)
 	dest := ui.NewSignal[*domain.SeriesCard](nil)
@@ -320,18 +327,23 @@ func (d *desk) mergeBody(panel ui.Element, m *editDialog, from domain.SeriesCard
 			}
 			title := fmt.Sprintf("将“%s”合并到“%s”？", fromName, toName)
 			panel.Label(title)
-			ui.Text(title).Role(ui.RoleHeading).Style(h3)
-			ui.Text("合并后原番剧会被删除，无法撤销").Style(s.FontSize(14), s.TextColor(muted), s.FixedLineHeight(20))
+			ui.Column().Style(s.MaxHeight(240), s.Overflow(s.Scroll)).Children(func() {
+				ui.Text(title).Role(ui.RoleHeading).Style(h3, s.NoShrink(true))
+			})
+			ui.Row().Role(ui.RoleAlert).Style(s.TextColor(danger), s.Gap(8)).Children(func() {
+				glyph(iconAlert, 16)
+				ui.Text("合并后原番剧会被删除，无法撤销").Style(s.FontSize(14), s.FixedLineHeight(20))
+			})
 			dialogError(errMsg)
 			ui.Row().Style(s.Gap(8), s.Justify(s.End), s.MarginTop(4)).Children(func() {
 				cancel := plainButton("取消", nil, m.close).Disabled(m.busy.Get)
 				cancel.Focus()
-				accentButton("合并", nil, func() { doMerge(*target) }).Disabled(m.busy.Get)
+				plainButton("合并", nil, func() { doMerge(*target) }).Style(s.TextColor(danger)).Disabled(m.busy.Get)
 			})
 			return
 		}
 		panel.Label("合并到其他番剧")
-		ui.Text("合并到其他番剧").Role(ui.RoleHeading).Style(h3)
+		ui.Text("合并到其他番剧").Role(ui.RoleHeading).Style(h2)
 		var listEl ui.Element
 		search := ui.TextInput(query).Placeholder("搜索番剧")
 		search.OnTextKey(func(k ui.TextKey) bool {
@@ -381,20 +393,20 @@ func (d *desk) mergeBody(panel ui.Element, m *editDialog, from domain.SeriesCard
 				if empty == 1 {
 					text = "没有匹配的番剧"
 				}
-				ui.Row().Style(center, s.Height(120), s.Width(s.Fill)).Children(func() {
+				ui.Row().Style(center, s.Height(240), s.Width(s.Fill)).Children(func() {
 					ui.Text(text).Style(s.FontSize(14), s.TextColor(muted))
 				})
 				return
 			}
 			list := ui.List(candidates, func(c domain.SeriesCard) domain.SeriesID { return c.Series.ID },
 				func(c domain.SeriesCard, r ui.ListRow) {
-					ui.Row().Style(s.Height(44), s.Padding(0, 12), s.Gap(10), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+					ui.Row().Style(s.Height(48), s.Padding(0, 12), s.Gap(12), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
 						ring(r.Selected)
-						ui.Text(c.Series.Title).Style(strong, cut, s.Grow(1), s.MinWidth(0))
-						ui.Text(mergeRowMeta(c)).Style(small, s.NoShrink(true))
+						ui.Text(c.Series.Title).Style(strong, cut, s.Grow(1), s.MinWidth(0)).TooltipTruncated()
+						ui.Text(mergeRowMeta(c)).Style(small, s.NoShrink(true), s.FontFeatures("tnum"))
 					})
 				}).
-				RowHeight(44).Select(chosen).SelectionColor(picked).SelectionTextColor(ink).
+				RowHeight(48).Select(chosen).SelectionColor(picked).SelectionTextColor(ink).
 				RowStyle(s.Radius(10)).RowLabel(mergeRowLabel).Label("选择目标番剧").
 				OnActivate(func(c domain.SeriesCard) {
 					chosen.Set(c.Series.ID)
@@ -402,7 +414,7 @@ func (d *desk) mergeBody(panel ui.Element, m *editDialog, from domain.SeriesCard
 					cc := c
 					dest.Set(&cc)
 				})
-			list.Style(s.Width(s.Fill), s.Height(260))
+			list.Style(s.Width(s.Fill), s.Height(240))
 			listEl = list.Element
 		})
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.MarginTop(4)).Children(func() {
@@ -543,11 +555,11 @@ func (d *desk) correctBody(panel ui.Element, m *editDialog, req correctReq) {
 		})
 	}
 
-	ui.Text("更正识别").Role(ui.RoleHeading).Style(h3)
+	ui.Text("更正识别").Role(ui.RoleHeading).Style(h2)
 	if len(req.ep.Assets) == 1 {
 		a := req.ep.Assets[0]
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text(a.Asset.OriginalName).Tooltip(home(a.Path)).Style(small, cut, s.Grow(1), s.MinWidth(0))
+			ui.Text(a.Asset.OriginalName).TruncateMiddle().Tooltip(home(a.Path)).Style(body, s.TextColor(muted), cut, s.Grow(1), s.MinWidth(0))
 			if a.Path == "" {
 				ui.Text(d.missingWord()).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(muted), s.NoShrink(true))
 			}
@@ -574,7 +586,7 @@ func (d *desk) correctBody(panel ui.Element, m *editDialog, req correctReq) {
 		ui.Row().Style(s.Width(s.Fill)).Children(func() {
 			d.assignTitleField(form, save).Focus()
 		})
-		ui.Row().Style(s.Gap(14), s.Wrap(true), s.Width(s.Fill)).Children(func() {
+		ui.Row().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
 			assignDetailFields(form, save)
 		})
 	})

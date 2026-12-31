@@ -617,6 +617,30 @@ func TestDialogPreventsDoubleSubmitWhileBusy(t *testing.T) {
 	}
 }
 
+func TestPendingFieldsStayTogether(t *testing.T) {
+	r, _, _ := customRig(t, map[string]string{"mystery.mkv": strings.Repeat("p", 120)}, nil)
+	r.press("追番")
+	r.see("1 个文件待确认")
+	r.press("1 个文件待确认")
+	r.see("可能是“mystery”，未识别集数")
+	for _, width := range []float32{900, 1280} {
+		r.Resize(width, 600)
+		r.rest()
+		first := r.at("番剧")
+		if first.W < 192 {
+			t.Fatalf("the title is cramped at %v: %v", width, first)
+		}
+		end := first.X + first.W
+		for _, field := range []string{"季", "集", "类型", "确认"} {
+			at := r.at(field)
+			if at.Y != first.Y || at.X < end || at.X+at.W > width-edge {
+				t.Fatalf("at width %v %q left the form row: %v after %v", width, field, at, first)
+			}
+			end = at.X + at.W
+		}
+	}
+}
+
 func TestPendingPageUsesSharedForm(t *testing.T) {
 	r, _, _ := customRig(t, map[string]string{
 		"mystery.mkv": strings.Repeat("p", 120),

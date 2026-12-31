@@ -215,20 +215,14 @@ func subjectInfo(v domain.Subject) string {
 }
 
 func (d *desk) subjectPicker(view *ui.Signal[*detail]) func() {
-	m := &editDialog{open: ui.NewSignal(false), busy: ui.NewSignal(false)}
-	ui.Watch(m.open.Get, func(on, _ bool) {
-		if !on && m.busy.Peek() {
-			m.open.Set(true)
-		}
+	m := d.dialog(func(m *editDialog, panel ui.Element) {
+		panel.Label("选择对应条目").Style(s.Width(528))
+		d.subjectBody(m, view.Peek())
 	})
 	ui.Watch(func() bool { return d.prefs.Get().Metadata }, func(on, _ bool) {
 		if !on {
 			m.close()
 		}
-	})
-	ui.Dialog(m.open, func(panel ui.Element) {
-		panel.Label("选择对应条目").Style(s.Width(500), s.Gap(14), s.Background(surface), s.TextColor(ink), s.Radius(16))
-		d.subjectBody(m, view.Peek())
 	})
 	return func() {
 		if d.prefs.Peek().Metadata {
@@ -311,7 +305,7 @@ func (d *desk) subjectBody(m *editDialog, v *detail) {
 			}
 		})
 	}
-	ui.Text("选择对应条目").Role(ui.RoleHeading).Style(h3)
+	ui.Text("选择对应条目").Role(ui.RoleHeading).Style(h2)
 	var list ui.Element
 	input := ui.TextInput(query).Placeholder("搜索番剧")
 	input.OnTextKey(func(k ui.TextKey) bool {
@@ -358,14 +352,14 @@ func (d *desk) subjectBody(m *editDialog, v *detail) {
 				ring(row.Selected)
 				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
 					ui.Text(sub.Title).Style(strong, cut).TooltipTruncated()
-					if sub.Title != sub.Original {
-						ui.Text(sub.Original).Style(small, cut).TooltipTruncated()
+					if sub.Original != "" && sub.Title != sub.Original {
+						ui.Text(sub.Original).Style(small, cut, s.MarginTop(2)).TooltipTruncated()
 					}
 				})
 				if label := current(sub); label != "" {
-					ui.Text(label).Style(small, s.TextColor(accent))
+					ui.Text(label).Style(small, s.TextColor(accent), s.NoShrink(true))
 				}
-				ui.Text(subjectInfo(sub)).Style(small, s.NoShrink(true))
+				ui.Text(subjectInfo(sub)).Style(small, s.NoShrink(true), s.FontFeatures("tnum"))
 			})
 		}).RowHeight(60).Select(chosen).SelectionColor(picked).SelectionTextColor(ink).RowStyle(s.Radius(10)).RowLabel(func(sub domain.Subject) string {
 			label := sub.Title
