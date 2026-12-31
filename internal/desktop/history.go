@@ -36,6 +36,7 @@ type historyView struct {
 	waiting atomic.Bool   // a job will read everything again
 	older   bool          // one is reading on
 	stuck   bool          // reading on failed: only the user tries again
+	clears  int           // confirmed clears, including ones still waiting for the store
 	covered bool          // by a player that a card opened: the page does not enter as it goes
 
 	part *app.HistoryPart
@@ -161,6 +162,7 @@ func (d *desk) forget(ids []domain.HistoryID) {
 	if len(ids) == 0 || old == nil {
 		return
 	}
+	clears := h.clears
 	for _, id := range ids {
 		h.gone[id] = true
 	}
@@ -184,6 +186,10 @@ func (d *desk) forget(ids []domain.HistoryID) {
 		show := d.rereadHistory(ctx)
 		return func() {
 			show()
+			// A late undo would run after the clear already in the queue.
+			if h.clears != clears || len(rows) == 0 {
+				return
+			}
 			d.undo(historySaid, func() {
 				d.historyJob(func(ctx context.Context) func() {
 					if err := d.App.RestoreHistory(ctx, rows); err != nil {
@@ -201,6 +207,7 @@ func (d *desk) forget(ids []domain.HistoryID) {
 // clearHistory leaves nothing to undo: a card deleted before must not come back
 // into an empty history.
 func (d *desk) clearHistory() {
+	d.history.clears++
 	d.c.CloseToast(historySaid)
 	d.historyJob(func(ctx context.Context) func() {
 		if err := d.App.ClearHistory(ctx); err != nil {

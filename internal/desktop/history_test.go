@@ -294,6 +294,16 @@ func TestHistoryFindsStillsOfWhatShows(t *testing.T) {
 	})
 }
 
+func (h *historyRig) confirmClear() {
+	h.Helper()
+	h.press("更多")
+	h.see("清空观看历史…")
+	h.press("清空观看历史…")
+	h.see("清空观看历史？")
+	h.rest()
+	h.press("清空")
+}
+
 // What was deleted before must not come back into an empty history.
 func TestHistoryClearsForGood(t *testing.T) {
 	h := newHistoryRig(t)
@@ -303,12 +313,7 @@ func TestHistoryClearsForGood(t *testing.T) {
 	h.removeFirst()
 	h.see("撤销")
 	h.rest()
-	h.press("更多")
-	h.see("清空观看历史…")
-	h.press("清空观看历史…")
-	h.see("清空观看历史？")
-	h.rest()
-	h.press("清空")
+	h.confirmClear()
 	h.see("没有观看记录")
 	h.rest()
 	if h.HasText("撤销") || h.HasText("海雾与口琴") || len(h.rows()) != 0 {
@@ -316,6 +321,49 @@ func TestHistoryClearsForGood(t *testing.T) {
 	}
 	if _, ok := h.AccessNamed("更多"); ok {
 		t.Error("there is nothing to clear")
+	}
+}
+
+func TestHistoryClearDiscardsPendingUndo(t *testing.T) {
+	h := newHistoryRig(t)
+	h.watched(0, noon(0), time.Minute)
+	h.watched(0, noon(0).Add(time.Hour), 2*time.Minute)
+	h.watched(0, noon(1), 3*time.Minute)
+	h.open()
+
+	// Hold the queue first before the delete, then between the delete and clear.
+	hold := func() chan struct{} {
+		release := make(chan struct{})
+		h.desk.historyJob(func(ctx context.Context) func() {
+			select {
+			case <-ctx.Done():
+			case <-release:
+			}
+			return nil
+		})
+		return release
+	}
+	deleteReady := hold()
+	h.removeFirst()
+	removed := h.desk.history.last
+	clearReady := hold()
+	h.rest()
+	h.confirmClear()
+
+	close(deleteReady)
+	<-removed
+	h.rest()
+	offered := h.HasText("撤销")
+	if offered {
+		h.press("撤销")
+	}
+	// The remaining card is still on screen, but its delete will find no rows.
+	h.removeFirst()
+	close(clearReady)
+	h.desk.requests.Wait()
+	h.rest()
+	if got := h.rows(); offered || h.HasText("撤销") || len(got) != 0 || !h.HasText("没有观看记录") {
+		t.Fatalf("late undo offered: %t, %d rows after clearing, page %q", offered, len(got), h.Texts())
 	}
 }
 
