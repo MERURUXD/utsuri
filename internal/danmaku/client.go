@@ -163,15 +163,24 @@ func (c *Client) Comments(ctx context.Context, id int64, refresh bool) ([]Commen
 	if id <= 0 {
 		return nil, time.Time{}, domain.E(domain.CodeInvalidArgument, "danmaku: episode id", nil)
 	}
+	var list commentList
+	at, err := c.call(ctx, http.MethodGet, "/api/v2/comment/"+strconv.FormatInt(id, 10), url.Values{"withRelated": {"true"}}, nil, refresh, &list)
+	return list, at, err
+}
+
+// Decode before the cache accepts the response, including the mode and text
+// checks shared with XML. A nonempty JSON array can still yield no comments.
+type commentList []Comment
+
+func (dst *commentList) UnmarshalJSON(data []byte) error {
 	var v struct {
 		Comments []struct {
 			P string `json:"p"`
 			M string `json:"m"`
 		} `json:"comments"`
 	}
-	at, err := c.call(ctx, http.MethodGet, "/api/v2/comment/"+strconv.FormatInt(id, 10), url.Values{"withRelated": {"true"}}, nil, refresh, &v)
-	if err != nil {
-		return nil, at, err
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
 	}
 	var list []Comment
 	for _, x := range v.Comments {
@@ -181,7 +190,11 @@ func (c *Client) Comments(ctx context.Context, id int64, refresh bool) ([]Commen
 			}
 		}
 	}
-	return order(list), at, nil
+	if len(list) == 0 {
+		return errEmptyComments
+	}
+	*dst = order(list)
+	return nil
 }
 
 func (c *Client) call(ctx context.Context, method, path string, q url.Values, body []byte, refresh bool, into any) (time.Time, error) {

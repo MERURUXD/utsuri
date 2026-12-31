@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -45,6 +46,7 @@ type Danmaku struct {
 	Total      int                // before filtering
 	Comments   []danmaku.Comment  // sorted by time
 	Candidates []danmaku.Episode
+	CanUpgrade bool // call UpgradeDanmaku in a caller-owned job for the next playback
 	Unlisted   bool // the only service there is, Bilibili, is not known to have the show
 }
 
@@ -103,33 +105,36 @@ func (a *App) Danmaku(ctx context.Context, path string, o DanmakuOptions) (Danma
 	if !online {
 		return Danmaku{}, nil
 	}
-	if !linked {
-		m, err := a.matchDanmaku(ctx, v, o.Refresh)
-		if err != nil {
-			return Danmaku{}, err
-		}
-		if !m.sure {
-			return Danmaku{Candidates: m.guesses, Unlisted: m.unlisted && a.d.Danmaku == nil}, nil
-		}
-		link = linkTo(v.Asset.ID, m.chosen, domain.OriginAuto)
-		if v.Asset.ID != 0 {
-			if err := a.SaveDanmakuLink(ctx, link); err != nil {
-				return Danmaku{}, err
-			}
-		}
+	var result Danmaku
+	if linked && (link.Origin == domain.OriginManual || link.Service == domain.Bilibili) {
+		// Never delay an existing Bilibili link for another file lookup.
+		result, err = a.downloadDanmaku(ctx, link, o.Refresh)
+		result.CanUpgrade = link.Origin == domain.OriginAuto && a.d.Danmaku != nil && ctx.Err() == nil
+	} else {
+		result, err = a.autoDanmaku(ctx, v, link, o.Refresh)
 	}
+	if err != nil || result.Source != DanmakuOnline {
+		return result, err
+	}
+	// The source was chosen on raw comments. Even a shift can hide all of them.
+	list := danmaku.Shift(result.Comments, result.Link.Shift)
+	result.Total, result.Comments = len(list), o.Filter.Apply(list)
+	return result, nil
+}
+
+func (a *App) downloadDanmaku(ctx context.Context, link domain.DanmakuLink, refresh bool) (Danmaku, error) {
 	var list []danmaku.Comment
 	var at time.Time
+	var err error
 	if link.Service == domain.Bilibili {
-		list, at, err = a.d.Bilibili.Comments(ctx, link.EpisodeID, o.Refresh)
+		list, at, err = a.d.Bilibili.Comments(ctx, link.EpisodeID, refresh)
 	} else {
-		list, at, err = a.d.Danmaku.Comments(ctx, link.EpisodeID, o.Refresh)
+		list, at, err = a.d.Danmaku.Comments(ctx, link.EpisodeID, refresh)
 	}
 	if err != nil {
-		return Danmaku{}, err
+		return Danmaku{Link: link}, err
 	}
-	list = danmaku.Shift(list, link.Shift)
-	return Danmaku{Source: DanmakuOnline, Link: link, FetchedAt: at, Total: len(list), Comments: o.Filter.Apply(list)}, nil
+	return Danmaku{Source: DanmakuOnline, Link: link, FetchedAt: at, Comments: list}, nil
 }
 
 // danmakuMatch is what a service makes of a video.
@@ -140,31 +145,102 @@ type danmakuMatch struct {
 	unlisted bool
 }
 
-// matchDanmaku asks the services in turn until one is sure. One that fails
-// matters only when no other has anything to offer.
-func (a *App) matchDanmaku(ctx context.Context, v domain.AssetView, refresh bool) (danmakuMatch, error) {
-	var out danmakuMatch
+// autoDanmaku tries each service through download. An empty feed can still
+// describe the episode when neither service has comments, but is never saved.
+func (a *App) autoDanmaku(ctx context.Context, v domain.AssetView, previous domain.DanmakuLink, refresh bool) (Danmaku, error) {
+	var empty, candidates Danmaku
 	var failed error
-	try := func(m danmakuMatch, err error) bool {
-		if err != nil {
-			a.d.Logger.Warn("match danmaku", "error", err)
-			failed = cmp.Or(failed, err)
-			return false
+	for _, service := range a.DanmakuServices() {
+		result, err := a.tryDanmaku(ctx, v, previous, service, refresh)
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || domain.CodeOf(err) == domain.CodeCanceled {
+			code := domain.CodeCanceled
+			if ctx.Err() == context.DeadlineExceeded {
+				code = domain.CodeTimeout
+			}
+			return Danmaku{}, domain.E(code, "danmaku", cmp.Or(ctx.Err(), err))
 		}
-		m.guesses = append(out.guesses, m.guesses...)
-		out = m
-		return m.sure
+		if err != nil {
+			failed = cmp.Or(failed, err)
+			continue
+		}
+		if result.Source == DanmakuNone {
+			candidates.Candidates = append(candidates.Candidates, result.Candidates...)
+			candidates.Unlisted = result.Unlisted
+			continue
+		}
+		if len(result.Comments) == 0 {
+			if empty.Source == DanmakuNone && failed == nil {
+				empty = result
+			}
+			continue
+		}
+		link := result.Link
+		if link != previous && link.AssetID != 0 && previous.Origin != domain.OriginManual {
+			if err := a.saveAutoDanmaku(ctx, previous, link); err != nil {
+				return Danmaku{}, err
+			}
+		}
+		return result, nil
 	}
-	if a.d.Danmaku != nil && try(a.matchDandanplay(ctx, v, refresh)) || ctx.Err() != nil {
-		return out, ctx.Err()
+	if empty.Source != DanmakuNone {
+		return empty, nil
 	}
-	if a.d.Bilibili != nil && try(a.matchBilibili(ctx, v, refresh)) {
-		return out, nil
+	if len(candidates.Candidates) > 0 {
+		return candidates, nil
 	}
-	if len(out.guesses) == 0 && failed != nil {
-		return danmakuMatch{}, failed
+	return candidates, failed
+}
+
+func (a *App) tryDanmaku(ctx context.Context, v domain.AssetView, previous domain.DanmakuLink, service domain.DanmakuService, refresh bool) (Danmaku, error) {
+	if previous.EpisodeID != 0 && cmp.Or(previous.Service, domain.Dandanplay) == service {
+		return a.downloadDanmaku(ctx, previous, refresh)
 	}
-	return out, nil
+	var m danmakuMatch
+	var err error
+	if service == domain.Dandanplay {
+		m, err = a.matchDandanplay(ctx, v, refresh)
+	} else {
+		m, err = a.matchBilibili(ctx, v, refresh)
+	}
+	if err != nil || !m.sure {
+		return Danmaku{Candidates: m.guesses, Unlisted: m.unlisted && a.d.Danmaku == nil}, err
+	}
+	return a.downloadDanmaku(ctx, linkTo(v.Asset.ID, m.chosen, domain.OriginAuto), refresh)
+}
+
+// Matching and downloading can take long enough for a choice to be changed
+// or removed. The store also guards manual links at the write itself.
+func (a *App) saveAutoDanmaku(ctx context.Context, previous, link domain.DanmakuLink) error {
+	current, err := a.DanmakuLink(ctx, link.AssetID)
+	if err != nil {
+		return err
+	}
+	if current != previous || ctx.Err() != nil {
+		return domain.E(domain.CodeCanceled, "danmaku link changed", context.Canceled)
+	}
+	return a.SaveDanmakuLink(ctx, link)
+}
+
+// UpgradeDanmaku checks an existing automatic Bilibili link for a better
+// dandanplay source. Run it after delivering the current comments, with the
+// playback's cancellation context. Only the next load sees the new link.
+func (a *App) UpgradeDanmaku(ctx context.Context, path string, previous domain.DanmakuLink) error {
+	if a.d.Danmaku == nil || previous.Origin != domain.OriginAuto || previous.Service != domain.Bilibili || previous.EpisodeID <= 0 || previous.AssetID == 0 {
+		return nil
+	}
+	v, err := a.video(ctx, path)
+	if err != nil || v.Asset.ID != previous.AssetID {
+		return err
+	}
+	current, err := a.DanmakuLink(ctx, v.Asset.ID)
+	if err != nil || current != previous {
+		return err
+	}
+	result, err := a.tryDanmaku(ctx, v, previous, domain.Dandanplay, false)
+	if err != nil || len(result.Comments) == 0 {
+		return err
+	}
+	return a.saveAutoDanmaku(ctx, previous, result.Link)
 }
 
 func (a *App) matchDandanplay(ctx context.Context, v domain.AssetView, refresh bool) (danmakuMatch, error) {
@@ -350,21 +426,48 @@ func (a *App) danmakuTarget(ctx context.Context, id domain.AssetID) (t danmakuTa
 	return t, true, nil
 }
 
-// followDanmaku looks up an unlinked regular episode using the work chosen by
-// hand for another episode of the same season, only when the work title matches
-// exactly and exactly one episode there has the same number. The service has a
-// work for each season, as Bangumi has, whatever way the files are numbered.
+// numbers uses only the readings that cannot name a different episode of
+// this subject. Without a placement we have just the number on the file.
+func (t danmakuTarget) numbers() []float64 {
+	if t.placed {
+		return t.place.Numbers()
+	}
+	if n, ok := episodeNumber(t.view.Episode); ok && n > 0 {
+		return []float64{n}
+	}
+	return nil
+}
+
+// workTitles admits other exact names only if both the user's choice and
+// the alternative belong to this subject alone.
+func (t danmakuTarget) workTitles(work string) []string {
+	if t.placed {
+		names := subjectTitles(t.known, t.place.Subject)
+		exclude := func(s domain.Subject) {
+			if s.ID != t.place.Subject {
+				others := subjectNames(s)
+				names = slices.DeleteFunc(names, func(name string) bool { return slices.Contains(others, name) })
+			}
+		}
+		exclude(t.known.Subject)
+		for _, part := range t.known.More {
+			exclude(part.Subject)
+		}
+		if slices.Contains(names, work) {
+			return names
+		}
+	}
+	return []string{work}
+}
+
+// followDanmaku needs a work chosen by hand for the same season and exactly
+// one matching episode across its known names and numbers.
 func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client *danmaku.Client) (danmaku.Episode, bool, error) {
 	t, ok, err := a.danmakuTarget(ctx, assetID)
 	if err != nil || !ok || t.view.Episode.Kind != domain.EpisodeRegular {
 		return danmaku.Episode{}, false, err
 	}
-	var wanted []float64
-	if t.placed {
-		wanted = t.place.Numbers()
-	} else if n, ok := episodeNumber(t.view.Episode); ok && n > 0 {
-		wanted = []float64{n}
-	}
+	wanted := t.numbers()
 	if len(wanted) == 0 {
 		return danmaku.Episode{}, false, nil
 	}
@@ -372,6 +475,7 @@ func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client 
 	if err != nil || work == "" {
 		return danmaku.Episode{}, false, err
 	}
+	names := t.workTitles(work)
 	for _, number := range wanted {
 		results, err := client.Search(ctx, work, formatEpisodeNumber(number))
 		if err != nil {
@@ -383,11 +487,11 @@ func (a *App) followDanmaku(ctx context.Context, assetID domain.AssetID, client 
 		}
 		var matched []danmaku.Episode
 		for _, r := range results {
-			if r.Anime != work {
+			if r.Anime == "" || !slices.Contains(names, r.Anime) {
 				continue
 			}
 			n, ok := parseDanmakuEpisodeNumber(r.Title)
-			if !ok || n != number {
+			if !ok || !slices.Contains(wanted, n) {
 				continue
 			}
 			if !slices.ContainsFunc(matched, func(e danmaku.Episode) bool { return e.ID == r.ID }) {
@@ -461,7 +565,10 @@ func (a *App) danmakuWork(ctx context.Context, service domain.DanmakuService, id
 func sameDanmakuWork(places numbering.Map, a, b domain.EpisodeView, multiSeason bool) bool {
 	p, known := places.FindEpisode(a)
 	q, also := places.FindEpisode(b)
-	if known && also && !p.Doubt && !q.Doubt {
+	if p.Doubt || q.Doubt {
+		return false
+	}
+	if known && also {
 		return p.Subject == q.Subject
 	}
 	return sameDanmakuSeason(a, b, multiSeason)

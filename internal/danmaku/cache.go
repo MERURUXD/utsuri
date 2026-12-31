@@ -22,6 +22,9 @@ const (
 	keepFor  = 60 * 24 * time.Hour
 )
 
+// An empty comment feed is a valid answer, but cannot replace usable comments.
+var errEmptyComments = errors.New("no usable comments")
+
 // cache keeps answers in a directory, "" keeps none.
 type cache struct {
 	dir string
@@ -31,6 +34,9 @@ type cache struct {
 // get answers from the cache when it can. A stale answer is better than none
 // when the service cannot be reached. use must reject what is not an answer.
 func (c cache) get(ctx context.Context, key string, refresh bool, fetch func() ([]byte, error), use func([]byte) error) (time.Time, error) {
+	if err := ctx.Err(); err != nil {
+		return time.Time{}, failure("danmaku", err)
+	}
 	file := ""
 	if c.dir != "" {
 		sum := sha256.Sum256([]byte(key))
@@ -42,14 +48,21 @@ func (c cache) get(ctx context.Context, key string, refresh bool, fetch func() (
 	}
 	data, err := fetch()
 	if err == nil {
-		if err = use(data); err == nil {
-			now := c.now()
-			c.save(file, data, now)
-			return now, nil
-		}
+		err = use(data)
 	}
-	if old != nil && !refresh && ctx.Err() == nil && use(old) == nil {
+	if ctx.Err() != nil {
+		return time.Time{}, failure("danmaku", ctx.Err())
+	}
+	if err == nil {
+		now := c.now()
+		c.save(ctx, file, data, now)
+		return now, nil
+	}
+	if old != nil && !refresh && use(old) == nil {
 		return at, nil
+	}
+	if errors.Is(err, errEmptyComments) {
+		return c.now(), nil
 	}
 	return time.Time{}, err
 }
@@ -80,7 +93,7 @@ func load(file string) ([]byte, time.Time) {
 
 // save is best effort: without a cache everything still works. The rename keeps
 // a half-written answer from ever being read.
-func (c cache) save(file string, data []byte, at time.Time) {
+func (c cache) save(ctx context.Context, file string, data []byte, at time.Time) {
 	if file == "" || os.MkdirAll(c.dir, 0700) != nil {
 		return
 	}
@@ -94,7 +107,7 @@ func (c cache) save(file string, data []byte, at time.Time) {
 	if err = errors.Join(err, z.Close(), f.Close()); err != nil {
 		return
 	}
-	if os.Chtimes(f.Name(), at, at) == nil && os.Rename(f.Name(), file) == nil {
+	if ctx.Err() == nil && os.Chtimes(f.Name(), at, at) == nil && os.Rename(f.Name(), file) == nil {
 		c.prune()
 	}
 }
