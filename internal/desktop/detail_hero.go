@@ -961,8 +961,8 @@ func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int
 	showFollow := showDownload && d.App.FollowsAvailable() && canFollow(sub)
 
 	playLabel := "播放"
-	switch next := c.Next; {
-	case next == nil && c.Watched > 0:
+	switch next := v.playEpisode(); {
+	case c.Next == nil && c.Watched > 0:
 		playLabel = "重看"
 	case next != nil && resuming:
 		playLabel = "继续" + episodeName(*next)

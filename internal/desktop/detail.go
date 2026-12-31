@@ -21,6 +21,7 @@ type detail struct {
 	meta    domain.Metadata
 	titles  map[domain.EpisodeID]domain.SubjectEpisode
 	card    domain.SeriesCard
+	target  app.PlayTarget
 	eps     []domain.EpisodeView
 	seasons []app.Season
 	art     domain.Artwork
@@ -315,6 +316,9 @@ func (d *desk) seriesPage(r route) {
 				}
 
 				det := &detail{card: card, eps: eps, meta: meta, titles: titles, seasons: seasons, art: localArt}
+				if card.Next != nil {
+					det.target = d.App.SeriesTarget(eps, card.Next.ID)
+				}
 				d.details[r.series] = det
 				if localArt.Backdrop != "" && !hadBackdropAtOpen && prevArt.Backdrop == "" && known != nil && known.eps != nil {
 					lateBackdrop.Set(true)
@@ -326,7 +330,7 @@ func (d *desk) seriesPage(r route) {
 
 				if !tabInitialized {
 					tabInitialized = true
-					idx := initialSeasonIndex(seasons, card.Next)
+					idx := initialSeasonIndex(seasons, det.playEpisode())
 					tab.Set(idx)
 					if idx >= 0 && idx < len(seasons) {
 						tabSeasonNum = seasons[idx].Number
@@ -546,13 +550,17 @@ func (d *desk) resumeFor(a *domain.AssetView, w domain.EpisodeWatch) episodeResu
 	return episodeResume{d.App.ResumePosition(a.Progress, w), duration(*a)}
 }
 
+func (v *detail) playEpisode() *domain.Episode {
+	// A poster with only some files online cannot tell which episode will play.
+	if v.eps == nil && v.card.Playable > 0 && v.card.Playable < v.card.Episodes {
+		return nil
+	}
+	return cmp.Or(v.target.Episode, v.card.Next)
+}
+
 func (d *desk) nextResume(v *detail) episodeResume {
-	if next := v.card.Next; next != nil {
-		for _, e := range v.eps {
-			if e.Episode.ID == next.ID {
-				return d.resumeFor(local(e), e.Watch)
-			}
-		}
+	if target := v.target; target.Asset != nil && d.prefs.Peek().Resume {
+		return episodeResume{target.Start, duration(*target.Asset)}
 	}
 	return episodeResume{}
 }

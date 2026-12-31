@@ -476,9 +476,9 @@ func (d *desk) stillRow(
 	// Start so that the episode before the current one is first.
 	if !scrolledInit[sn.Number] {
 		scrolledInit[sn.Number] = true
-		if v.card.Next != nil {
+		if next := v.playEpisode(); next != nil {
 			if curIdx := slices.IndexFunc(sn.Episodes, func(ep app.SeasonEpisode) bool {
-				return ep.Local != nil && ep.Local.Episode.ID == v.card.Next.ID
+				return ep.Local != nil && ep.Local.Episode.ID == next.ID
 			}); curIdx > 1 {
 				w := float32(292)
 				if d.roomPeek() < 900 {
@@ -618,7 +618,8 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 			key = stillKey{a.Asset.ID, look}
 		}
 	}
-	isCurrent := ep.Local != nil && v.card.Next != nil && ep.Local.Episode.ID == v.card.Next.ID
+	next := v.playEpisode()
+	isCurrent := ep.Local != nil && next != nil && ep.Local.Episode.ID == next.ID
 	name := episodeDisplayName(ep)
 	title := episodeDisplayTitle(ep, v)
 	if !ep.Aired && title == "" {
@@ -769,7 +770,8 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 			key = stillKey{a.Asset.ID, look}
 		}
 	}
-	isCurrent := ep.Local != nil && v.card.Next != nil && ep.Local.Episode.ID == v.card.Next.ID
+	next := v.playEpisode()
+	isCurrent := ep.Local != nil && next != nil && ep.Local.Episode.ID == next.ID
 	name := episodeDisplayName(ep)
 	title := episodeDisplayTitle(ep, v)
 	line1 := title

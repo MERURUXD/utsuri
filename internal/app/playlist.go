@@ -69,6 +69,57 @@ func (a *App) item(v domain.AssetView, w domain.EpisodeWatch) playback.Item {
 	return i
 }
 
+// PlayTarget identifies the episode and version a series request will open.
+// Start is the position before any explicit request to start over.
+type PlayTarget struct {
+	Episode *domain.Episode
+	Asset   *domain.AssetView
+	Start   time.Duration
+}
+
+// SeriesTarget prefers the catalog's next episode when playable. Otherwise
+// use the most recently resumed version, then the next unwatched episode
+// after the missing one, then the first playable episode.
+func (a *App) SeriesTarget(eps []domain.EpisodeView, next domain.EpisodeID) PlayTarget {
+	var first, after, resume PlayTarget
+	passed := false
+	for i := range eps {
+		ep := &eps[i]
+		target := ep.Episode.ID == next
+		if !target && ep.Episode.Kind.Extra() {
+			continue
+		}
+		passed = passed || target
+		for j := range ep.Assets {
+			asset := &ep.Assets[j]
+			if asset.Path == "" {
+				continue
+			}
+			pick := PlayTarget{&ep.Episode, asset, a.ResumePosition(asset.Progress, ep.Watch)}
+			if target {
+				return pick
+			}
+			if first.Asset == nil {
+				first = pick
+			}
+			if passed && after.Asset == nil && !ep.Watch.Watched {
+				after = pick
+			}
+			// The resumable version can differ from the default release.
+			if pick.Start > 0 && (resume.Asset == nil || asset.Progress.UpdatedAt.After(resume.Asset.Progress.UpdatedAt)) {
+				resume = pick
+			}
+		}
+	}
+	if resume.Asset != nil {
+		return resume
+	}
+	if after.Asset != nil {
+		return after
+	}
+	return first
+}
+
 // same reports whether the file at path still is the asset the catalog knows.
 func same(ctx context.Context, v domain.AssetView, path string) bool {
 	st, err := os.Stat(path)
@@ -164,19 +215,20 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 	if v.Asset.ID != 0 {
 		r.AssetID = v.Asset.ID
 	}
+	if bySeries {
+		target := a.SeriesTarget(eps, r.EpisodeID)
+		if target.Episode == nil {
+			return nil, domain.E(domain.CodeUnavailable, "playable episode", nil)
+		}
+		r.EpisodeID, r.AssetID = target.Episode.ID, target.Asset.Asset.ID
+	}
 	var list []playback.Item
-	resume, index, after := -1, -1, -1 // after: first unwatched one past the target
-	passed := false
-	var latest time.Time
-	var resumable playback.Item
-	seen := map[domain.AssetID]bool{}
+	index := -1
 	for _, ep := range eps {
 		target := ep.Episode.ID == r.EpisodeID
 		if !target && ep.Episode.Kind.Extra() {
 			continue
 		}
-		passed = passed || target
-		chosen := false
 		for _, asset := range ep.Assets {
 			if target && r.AssetID != 0 && r.AssetID != asset.Asset.ID {
 				continue
@@ -187,34 +239,18 @@ func (a *App) playlist(ctx context.Context, r PlayRequest) ([]playback.Item, err
 			if asset.Path == "" {
 				continue
 			}
-			item := a.item(asset, ep.Watch)
-			if !chosen {
-				if target {
-					index = len(list)
-				}
-				if passed && after < 0 && !ep.Watch.Watched {
-					after = len(list)
-				}
-				list = append(list, item)
-				chosen = true
+			if target {
+				index = len(list)
 			}
-			// The resumable version can differ from the default release.
-			if bySeries && item.Start > 0 && (resume < 0 || asset.Progress.UpdatedAt.After(latest)) {
-				resume, latest, resumable = len(list)-1, asset.Progress.UpdatedAt, item
-			}
+			list = append(list, a.item(asset, ep.Watch))
+			break
 		}
 	}
+	// An explicit episode must never silently redirect to another file.
 	if index < 0 {
-		// An explicit episode must never silently redirect to another file.
-		if !bySeries || len(list) == 0 {
-			return nil, domain.E(domain.CodeUnavailable, "playable episode", nil)
-		}
-		index = max(0, after)
-		if resume >= 0 {
-			index = resume
-			list[index] = resumable
-		}
+		return nil, domain.E(domain.CodeUnavailable, "playable episode", nil)
 	}
+	seen := map[domain.AssetID]bool{}
 	out := list[:0]
 	for _, item := range list[index:] {
 		id, _ := assetID(item)

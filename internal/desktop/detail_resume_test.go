@@ -122,3 +122,61 @@ func checkDetailStart(r *rig, label string, want time.Duration) {
 		r.Errorf("%s started at %v, want %v", label, got, want)
 	}
 }
+
+func TestDetailResumeSkipsOfflineNext(t *testing.T) {
+	r, _, _ := customRig(t, map[string]string{
+		"海雾与口琴/[组] 海雾与口琴 - 01 [1080p].mkv": "episode one",
+		"海雾与口琴/[组] 海雾与口琴 - 03 [1080p].mkv": "episode three",
+	}, nil)
+	offlineSecondEpisode(r)
+	id := seriesByTitle(t, r.app, "海雾与口琴").Series.ID
+	eps, err := r.app.Episodes(t.Context(), id)
+	if err != nil || len(eps) != 3 {
+		t.Fatalf("episodes: %d, %v", len(eps), err)
+	}
+	if err := r.app.SetWatched(t.Context(), eps[0].Episode.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	saveProgress(t, r, app.PlayRequest{EpisodeID: eps[2].Episode.ID}, 8*time.Minute)
+	r.reload()
+	if next := r.desk.shelf.Peek().cards[0].Next; next == nil || next.ID != eps[1].Episode.ID {
+		t.Fatal("expected the catalog to point at the offline episode")
+	}
+	// While the episodes load, the poster only knows that some are unavailable.
+	ready := make(chan struct{})
+	seasons := r.desk.calls.seasons
+	r.desk.calls.seasons = func(eps []domain.EpisodeView, meta domain.Metadata) []app.Season {
+		<-ready
+		return seasons(eps, meta)
+	}
+	func() {
+		defer close(ready)
+		r.desk.openSeries(id, "")
+		r.see("看过 1 集")
+		if !r.shows("播放") || r.shows("播放第 2 集") {
+			t.Errorf("premature episode label: %q", r.Texts())
+		}
+	}()
+	r.until("offline second episode", func() bool {
+		card, ok := r.AccessNamed("第 2 集")
+		return ok && card.Disabled
+	})
+	r.rest()
+	if !r.shows("继续第 3 集") || !r.HasExactText("还剩 16 分钟") {
+		t.Fatalf("detail did not identify the playable episode: %q", r.Texts())
+	}
+	r.desk.set(func(s *settings.Settings) { s.Resume = false })
+	r.rest()
+	if !r.shows("播放第 3 集") || r.HasText("还剩") {
+		t.Fatalf("disabling resume changed the target or kept its position: %q", r.Texts())
+	}
+	r.desk.set(func(s *settings.Settings) { s.Resume = true })
+	r.rest()
+	r.press("继续第 3 集")
+	m := nextMock(r)
+	r.until("series playback", func() bool { return len(m.State().Opens) > 0 })
+	got := m.State().Opens[0]
+	if got.Path != eps[2].Assets[0].Path || got.Start != 8*time.Minute {
+		t.Errorf("expected episode three at eight minutes, got %+v", got)
+	}
+}
