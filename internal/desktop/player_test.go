@@ -1,0 +1,165 @@
+package desktop
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"utsuri/internal/app"
+	"utsuri/internal/domain"
+	"utsuri/internal/playback"
+)
+
+// Keep new files opening until the test supplies a load or failure.
+func heldPlayer(t *testing.T) (*rig, *player, *playback.Mock) {
+	t.Helper()
+	m := playback.NewMock()
+	m.HoldOpen = true
+	r := newRigWith(t, func(d *app.Deps, _ string) {
+		d.Engine = func() (playback.Backend, error) { return m, nil }
+	}, "星海")
+	r.see("开始播放")
+	r.press("开始播放")
+	p := r.desk.player.Peek()
+	r.until("first open", func() bool { return len(m.State().Opens) == 1 })
+	emitPlayerEvent(t, m, playback.EventLoaded, playback.OutcomeNone)
+	r.until("playing episode one", func() bool { return p.playing() && p.bill.Peek() != nil })
+	return r, p, m
+}
+
+func emitPlayerEvent(t *testing.T, m *playback.Mock, kind playback.EventKind, outcome playback.Outcome) {
+	t.Helper()
+	opens := m.State().Opens
+	e := playback.Event{Generation: opens[len(opens)-1].Generation, Kind: kind, Outcome: outcome, Duration: m.Duration}
+	if err := m.Emit(t.Context(), e); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlayerNextFromEnd(t *testing.T) {
+	for _, via := range []string{"button", "countdown", "shortcut"} {
+		t.Run(via, func(t *testing.T) {
+			r, p, m := heldPlayer(t)
+			emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeEOF)
+			r.see("立即播放")
+			r.Advance(enterTime)
+			switch via {
+			case "button":
+				r.press("立即播放")
+			case "countdown":
+				r.Advance(time.Duration(p.left.Peek()) * time.Second)
+			case "shortcut":
+				r.Key(0, ui.KeyN)
+			}
+			r.until("opening episode two", func() bool { return p.snap.Peek().Index == 1 && len(m.State().Opens) == 2 })
+			if p.end.Peek() != endNone || p.left.Peek() != -1 || p.tick != nil || r.HasText("立即播放") {
+				t.Errorf("old ending while opening: %q", r.Texts())
+			}
+			emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeError)
+			r.see("重试")
+			r.Advance(enterTime)
+			if _, ok := r.AccessNamed("立即播放"); ok || p.end.Peek() != endNone {
+				t.Errorf("ending still actionable over failure: %q", r.Texts())
+			}
+			r.press("播放下一集")
+			r.until("opening episode three", func() bool { return p.snap.Peek().Index == 2 })
+			if p.err.Peek() != nil || r.HasText("重试") {
+				t.Errorf("old error while opening: %q", r.Texts())
+			}
+		})
+	}
+}
+
+func TestPlayerNextOnlyOnce(t *testing.T) {
+	r, p, m := heldPlayer(t)
+	emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeEOF)
+	r.see("立即播放")
+	r.Advance(enterTime)
+	// Both inputs arrive before the first command reaches the player.
+	release := make(chan struct{})
+	p.work <- func(ctx context.Context) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}
+	r.press("立即播放")
+	r.Key(0, ui.KeyN)
+	close(release)
+	r.until("next open", func() bool { return p.snap.Peek().Index > 0 })
+	r.Key(0, ui.KeyN)
+	r.Advance(10 * time.Second)
+	r.Key(0, ui.KeyM)
+	r.until("commands drained", func() bool { return p.snap.Peek().Muted })
+	if v := p.snap.Peek(); v.Index != 1 || v.Generation != 2 {
+		t.Fatalf("repeated advance skipped episode two: %+v", v)
+	}
+}
+
+func TestPlayerShutdownDuringCountdown(t *testing.T) {
+	r, p, m := heldPlayer(t)
+	emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeEOF)
+	r.see("立即播放")
+	emitPlayerEvent(t, m, playback.EventShutdown, playback.OutcomeNone)
+	r.see("重试")
+	if p.tick != nil || p.left.Peek() != -1 || p.end.Peek() != endNone || r.HasText("立即播放") {
+		t.Fatalf("countdown survived engine shutdown: %q", r.Texts())
+	}
+}
+
+func TestPlayerRetryFailedVersion(t *testing.T) {
+	r, _, _ := customRig(t, map[string]string{
+		"星海/[甲组] 星海 - 01 [1080p].mkv": "one",
+		"星海/[甲组] 星海 - 02 [1080p].mkv": "two",
+		"星海/[乙组] 星海 - 02 [720p].mkv":  "alternate",
+	}, nil)
+	p, m := startMedia(r, listen(r))
+	r.Key(0, ui.KeyN)
+	r.until("versions of episode two", func() bool {
+		b := p.bill.Peek()
+		return p.playing() && b != nil && len(b.ep.Assets) == 2
+	})
+	r.Advance(openTime)
+	r.press("选集")
+	r.Advance(menuTime)
+	group := "乙组"
+	if strings.Contains(p.snap.Peek().Item.Path, group) {
+		group = "甲组"
+	}
+	r.press(group)
+	r.until("alternate version playing", func() bool { return p.playing() && strings.Contains(p.snap.Peek().Item.Path, group) })
+	want := p.snap.Peek().Item.Path
+	emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeError)
+	r.see("重试")
+	r.Advance(enterTime)
+	r.press("重试")
+	r.until("retry playing", func() bool { return r.desk.player.Peek() != nil && r.desk.player.Peek().playing() })
+	if got := r.desk.player.Peek().snap.Peek().Item.Path; got != want {
+		t.Fatalf("retried %q, want failed version %q", got, want)
+	}
+}
+
+func TestPlayerRetryBeforeFirstOpen(t *testing.T) {
+	first := true
+	r := newRigWith(t, func(d *app.Deps, _ string) {
+		d.Engine = func() (playback.Backend, error) {
+			if first {
+				first = false
+				return nil, domain.E(domain.CodeBackendUnavailable, "engine", nil)
+			}
+			return playback.NewMock(), nil
+		}
+	}, "星海")
+	r.see("开始播放")
+	r.press("开始播放")
+	r.see("重试")
+	r.Advance(openTime)
+	r.press("重试")
+	r.until("initial request playing", func() bool {
+		p := r.desk.player.Peek()
+		return p != nil && p.playing() && r.HasText("第 1 集")
+	})
+}

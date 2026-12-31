@@ -217,46 +217,46 @@ func (p *player) attach(pb *app.Playback) {
 func (p *player) full() bool { return p.c.TitleBar().Peek().ControlsLeft == 0 }
 
 func (p *player) apply(u playback.Update) {
-	if p.leaving || p.ctx.Err() != nil {
+	s, prev := u.Snapshot, p.snap.Peek()
+	if p.leaving || p.ctx.Err() != nil || s.Generation < prev.Generation {
 		return
 	}
-	s := u.Snapshot
 	if u.Kind == playback.UpdateItemEnded {
-		if u.Outcome == playback.OutcomeEOF {
+		if u.Outcome == playback.OutcomeEOF && prev.State == playback.StateEnded {
 			p.finish()
 		}
 		p.reload()
 		return
 	}
 	if u.Kind == playback.UpdateClosed {
+		p.countdown(-1)
 		p.stopMedia()
 		return
 	}
-	prev := p.snap.Peek()
 	p.updateDanmaku(u)
 	p.snap.Set(s)
+	if s.Generation != prev.Generation {
+		p.seeking = false
+		p.aim.Set(-1)
+		p.bill.Set(nil)
+		p.identify(s.Item, s.Generation)
+	}
 	if !s.Seeking && !p.seeking {
 		p.aim.Set(-1)
 	}
-	switch s.State {
-	case playback.StateFailed:
+	// A shutdown can replace an ending even without opening another file.
+	if s.State != playback.StateEnded && p.end.Peek() != endNone {
+		p.end.Set(endNone)
+		p.countdown(-1)
+	}
+	if s.State == playback.StateFailed {
 		if s.Err != nil {
 			p.err.Set(s.Err)
 		} else {
 			p.err.Set(domain.E(domain.CodeOpenFailed, "play", nil))
 		}
-	case playback.StatePlaying, playback.StatePaused:
-		if p.err.Peek() != nil {
-			p.err.Set(nil)
-		}
-		if p.end.Peek() != endNone {
-			p.end.Set(endNone)
-			p.countdown(-1)
-		}
-	}
-	if s.Generation != prev.Generation {
-		p.aim.Set(-1)
-		p.identify(s.Item, s.Generation)
+	} else {
+		p.err.Set(nil)
 	}
 	p.updateMedia(u, prev)
 	if u.Kind == playback.UpdateTracks || u.Kind == playback.UpdateState && s.State == playback.StatePlaying {
@@ -265,6 +265,10 @@ func (p *player) apply(u playback.Update) {
 	if u.Kind == playback.UpdateState {
 		p.wake()
 	}
+}
+
+func (p *player) current(g playback.Generation) bool {
+	return !p.leaving && p.ctx.Err() == nil && p.snap.Peek().Generation == g
 }
 
 func (p *player) identify(item playback.Item, generation playback.Generation) {
@@ -301,7 +305,7 @@ func (p *player) identify(item playback.Item, generation playback.Generation) {
 			p.Logger.Error("identify", "error", err)
 		}
 		p.c.Post(func() {
-			if !p.leaving && p.ctx.Err() == nil && p.snap.Peek().Generation == generation {
+			if p.current(generation) {
 				p.bill.Set(b)
 				p.delay.Set(prefs.SubtitleDelay)
 				p.publishMedia(b)
@@ -325,15 +329,28 @@ func (p *player) listTracks() {
 // do queues a command. Presses beyond what the queue holds are dropped, as
 // the engine is stuck then.
 func (p *player) do(fn func(context.Context, *app.Playback) error) {
+	p.doFor(0, fn)
+}
+
+// The queue can be a file ahead of the window. Only session-wide commands
+// (generation zero) may follow it to the new file.
+func (p *player) doFor(g playback.Generation, fn func(context.Context, *app.Playback) error) {
 	pb := p.open.Peek()
 	if pb == nil {
 		return
 	}
 	select {
 	case p.work <- func(ctx context.Context) {
+		if g != 0 && pb.Snapshot().Generation != g {
+			return
+		}
 		if err := fn(ctx, pb); err != nil && ctx.Err() == nil && domain.CodeOf(err) != domain.CodeInvalidState {
 			p.Logger.Warn("playback command", "error", err)
-			p.c.Post(func() { p.fail(failure(err)) })
+			p.c.Post(func() {
+				if !p.leaving && (g == 0 || p.current(g)) {
+					p.fail(failure(err))
+				}
+			})
 		}
 	}:
 	default:
@@ -374,10 +391,13 @@ func (p *player) seek(v time.Duration) {
 }
 
 func (p *player) send() {
-	to := p.want
-	p.do(func(ctx context.Context, pb *app.Playback) error {
+	to, g := p.want, p.snap.Peek().Generation
+	p.doFor(g, func(ctx context.Context, pb *app.Playback) error {
 		err := pb.SeekTo(ctx, to, playback.SeekExact)
 		p.c.Post(func() {
+			if !p.current(g) {
+				return
+			}
 			if err == nil && p.want != to {
 				p.send()
 				return
@@ -422,21 +442,28 @@ func (p *player) mute() {
 }
 
 func (p *player) previous() {
-	p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Previous(ctx) })
+	p.playIndex(p.snap.Peek().Index - 1)
 }
 
 // follows says whether the engine has an item after this one.
 func (p *player) follows() bool {
-	pb := p.open.Get()
-	return pb != nil && p.snap.Get().Index+1 < len(pb.Playlist())
+	pb, i := p.open.Get(), p.snap.Get().Index
+	return pb != nil && i >= 0 && i+1 < len(pb.Playlist())
 }
 
 func (p *player) advance() {
-	p.countdown(-1)
-	if !p.follows() {
+	if p.follows() {
+		p.playIndex(p.snap.Peek().Index + 1)
+	}
+}
+
+func (p *player) playIndex(i int) {
+	s := p.snap.Peek()
+	if i < 0 || s.State == playback.StateOpening || p.leaving {
 		return
 	}
-	p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Next(ctx) })
+	p.countdown(-1)
+	p.doFor(s.Generation, func(ctx context.Context, pb *app.Playback) error { return pb.Jump(ctx, i) })
 }
 
 // jump plays an episode of the same series, through the playlist when it has it.
@@ -446,12 +473,24 @@ func (p *player) jump(e domain.EpisodeView) {
 	if a == nil || pb == nil {
 		return
 	}
-	p.countdown(-1)
 	if i := slices.IndexFunc(pb.Playlist(), func(i playback.Item) bool { return i.Path == a.Path }); i >= 0 {
-		p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Jump(ctx, i) })
+		p.playIndex(i)
 		return
 	}
 	p.restart(app.PlayRequest{EpisodeID: e.Episode.ID})
+}
+
+func (p *player) retry() {
+	s := p.snap.Peek()
+	if s.Generation <= 1 {
+		// Opening the initial request can fail before we have a playlist.
+		p.restart(p.req)
+	} else if domain.CodeOf(s.Err) == domain.CodeBackendUnavailable {
+		p.restart(app.PlayRequest{Path: s.Item.Path, NoNext: p.req.NoNext})
+	} else {
+		// Keep the exact version, start position and the rest of this playlist.
+		p.playIndex(s.Index)
+	}
 }
 
 // restart opens something else in the same player.
@@ -487,7 +526,13 @@ func (p *player) countdown(n int) {
 	p.left.Set(n)
 	switch {
 	case n > 0:
-		p.tick = p.c.After(time.Second, func() { p.tick = nil; p.countdown(n - 1) })
+		g := p.snap.Peek().Generation
+		p.tick = p.c.After(time.Second, func() {
+			if p.current(g) && p.end.Peek() == endNext {
+				p.tick = nil
+				p.countdown(n - 1)
+			}
+		})
 	case n == 0:
 		p.advance()
 	}

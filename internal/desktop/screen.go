@@ -290,7 +290,10 @@ func (p *player) chrome() {
 				p.speedMenu()
 			})
 			ui.Row().Style(s.Gap(12), s.NoShrink(true)).Children(func() {
-				p.transport("上一集", iconPrevious, 40, ghost, p.previous).Disabled(func() bool { return p.snap.Get().Index <= 0 })
+				p.transport("上一集", iconPrevious, 40, ghost, p.previous).Disabled(func() bool {
+					v := p.snap.Get()
+					return v.State == playback.StateOpening || v.Index <= 0
+				})
 				p.transport("后退", iconRewind, large44.height(), ghost, func() { p.step(-1) })
 				p.transport("播放或暂停", func() *mark {
 					if v := p.snap.Get().State; v == playback.StatePlaying || v == playback.StateOpening {
@@ -299,7 +302,9 @@ func (p *player) chrome() {
 					return iconPlay
 				}, huge52.height(), hero, p.toggle)
 				p.transport("前进", iconForward, large44.height(), ghost, func() { p.step(1) })
-				p.transport("下一集", iconNext, 40, ghost, p.advance).Disabled(func() bool { return !p.follows() })
+				p.transport("下一集", iconNext, 40, ghost, p.advance).Disabled(func() bool {
+					return p.snap.Get().State == playback.StateOpening || !p.follows()
+				})
 			})
 			ui.Row().Style(wing, s.Justify(s.End)).Children(func() {
 				p.danmakuMenu()
@@ -594,7 +599,7 @@ func (p *player) listMenu() {
 					for _, a := range b.ep.Assets {
 						p.version(a, func() bool { return a.Path != "" && a.Path == p.snap.Get().Item.Path }, func() {
 							shut()
-							p.do(func(ctx context.Context, pb *app.Playback) error { return pb.SwitchVersion(ctx, a.Asset.ID) })
+							p.doFor(p.snap.Peek().Generation, func(ctx context.Context, pb *app.Playback) error { return pb.SwitchVersion(ctx, a.Asset.ID) })
 						})
 					}
 				})
@@ -689,8 +694,7 @@ func (p *player) after() {
 			playerActions(func() {
 				heroButton(back, iconChevronLeft, false, p.back)
 				button("重看", dressing{dress: secondary, size: large44, icon: iconRefresh}, func() {
-					p.end.Set(endNone)
-					p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Jump(ctx, max(0, pb.Snapshot().Index)) })
+					p.playIndex(p.snap.Peek().Index)
 				})
 			})
 			if e == endDone {
@@ -819,7 +823,7 @@ func (p *player) trouble() {
 		ui.Text(func() string { return home(p.snap.Get().Item.Path) }).Selectable().TruncateMiddle().TooltipTruncated().
 			Style(s.FontSize(13), s.TextColor(muted), s.MaxWidth(560), cut)
 		playerActions(func() {
-			heroButton("重试", iconRefresh, false, func() { p.restart(p.req) })
+			heroButton("重试", iconRefresh, false, p.retry)
 			ui.Show(p.follows, func() {
 				button("播放下一集", dressing{dress: secondary, size: large44, icon: iconNext}, p.advance)
 			})
