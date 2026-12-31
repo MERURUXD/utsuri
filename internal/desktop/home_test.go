@@ -423,13 +423,18 @@ func TestHomeWaitsForBroadcast(t *testing.T) {
 	r.rest()
 	r.desk.front = newFront()
 	r.press("首页")
-	r.desk.requests.Wait() // the time of the test runs ahead of the lookup
 	r.until("the first of the row", func() bool {
 		got := r.chosen()
-		if got != "" && got != "海雾与口琴，第 4 集" {
+		if got == "" {
+			// A library refresh posted by the previous frame can start
+			// a new lookup. Do not run the test clock past its fallback.
+			r.desk.requests.Wait()
+			return false
+		}
+		if got != "海雾与口琴，第 4 集" {
 			t.Fatalf("%q came first", got)
 		}
-		return got != ""
+		return true
 	})
 }
 
