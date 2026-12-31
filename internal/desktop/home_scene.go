@@ -157,8 +157,7 @@ func (d *desk) sceneBackdrop(v lead, coming bool) {
 			ui.DynamicOn(wide, func(file string) {
 				if file == "" {
 					if v.cover == "" {
-						m := ui.Untrack(d.heroMetrics)
-						glyph(duoFilm, m.imgH*0.32).Style(s.Position(s.Absolute), s.Right(m.imgW*0.15), s.Top(m.imgH*0.34), s.TextColor(quiet))
+						scenery(v.tone(), true).Style(s.Left(func() s.Length { return s.Px(d.side.Get()) }))
 						return
 					}
 					live(ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Width(func() s.Length { return s.Px(d.heroMetrics().imgW) })),
@@ -173,7 +172,7 @@ func (d *desk) sceneBackdrop(v lead, coming bool) {
 						if coming {
 							in = settleIn
 						}
-						d.filled(file, side, in)
+						d.filled(file, side, in, v.tone(), true)
 					})
 				})
 			})
@@ -219,10 +218,19 @@ func paintScene(p *ui.Painter, r ui.Rect, m heroMetrics, wash s.Color, pictured,
 		if p.Theme().Dark {
 			p.Fill(r, s.RGBA(8, 10, 20, 0.14), 0)
 		}
-	case !plain:
+	case plain:
+		x := r.W - m.areaW
+		band(x, 0, m.areaW, m.heroH, 90, []ui.GradientStop{{Color: wash, At: 0}, {Color: wash.Alpha(.9), At: .18}, {Color: wash.Alpha(.7), At: .33}, {Color: wash.Alpha(0), At: .67}})
+		band(x, 0, m.areaW, 155, 180, []ui.GradientStop{{Color: wash.Alpha(.7), At: 0}, {Color: wash.Alpha(0), At: 1}})
+	default:
 		band(left, 0, m.imgW, m.heroH, 90, washLeftStops(wash, 0.88))
 	}
 	ground := p.Theme().Resolve(ground)
+	if plain && !pictured {
+		band(0, 0, r.W, m.heroH, 180, []ui.GradientStop{
+			{Color: ground.Alpha(0), At: .45}, {Color: ground.Alpha(.18), At: .62}, {Color: ground.Alpha(.74), At: .79}, {Color: ground, At: .94}})
+		return
+	}
 	if night {
 		h := end * 0.4
 		band(0, end-h, r.W, h, 180, groundBottomStops(wash, 0.95))
@@ -244,8 +252,8 @@ func paintScene(p *ui.Painter, r ui.Rect, m heroMetrics, wash s.Color, pictured,
 
 // filled shows a wide picture in all of its parent once it is read. A picture
 // at hand is there at once, unless the page comes in with it.
-func (d *desk) filled(file string, side int, in s.Attr) {
-	img := d.gallery.hold(picture{file, side})
+func (d *desk) filled(file string, side int, in s.Attr, t tone, stage bool) {
+	img := d.gallery.illustrated(picture{file, side}, t, stage)
 	ready := img.Peek() != nil
 	ui.Show(func() bool { return img.Get() != nil }, func() {
 		el := ui.Image(func() ui.ImageSource { return img.Get() }).Fit(ui.Cover).AccessHidden(true).Style(cover, s.Width(s.Fill), s.Height(s.Fill))

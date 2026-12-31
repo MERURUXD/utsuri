@@ -350,7 +350,7 @@ func (d *desk) leadPicture(v lead, w, h float32) {
 		ui.Box().PassThrough(true).Style(cover, dim).Children(func() {
 			switch {
 			case src.file != "":
-				d.filled(src.file, int(math.Ceil(float64(w*src.scale))), fade)
+				d.filled(src.file, int(math.Ceil(float64(w*src.scale))), fade, v.tone(), false)
 			case src.covers:
 				live(ui.Box().Style(cover), func() { c.Theme() }, func(p *ui.Painter, r ui.Rect) { p.FillGradient(r, src.cover.gradient(p.Theme().Dark, 90), 0) })
 				high := float32(math.Round(float64(h * 0.83)))
@@ -359,16 +359,13 @@ func (d *desk) leadPicture(v lead, w, h float32) {
 					d.art(v.tone(), v.cover, wide, high).Style(s.Width(wide), s.Height(high), s.Radius(6), s.Shadow(s.BoxShadow{Y: 4, Blur: 14, Color: s.RGBA(0, 0, 0, 0.3)}))
 				})
 			default:
-				ui.Row().Style(cover, center, s.Background(v.tone().color())).Children(duo(duoFilm, h*0.28))
+				scenery(v.tone(), false)
 			}
 		})
-		pictured := src.file != "" || src.covers
 		if v.progress > 0 && !v.away {
-			if pictured {
-				ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(44),
-					ui.GradientFill(ui.LinearGradient{Angle: 180, From: s.RGBA(0, 0, 0, 0), To: s.RGBA(0, 0, 0, 0.5)}))
-			}
-			done(v.progress, 4, pictured).Style(s.Position(s.Absolute), s.Left(12), s.Right(12), s.Bottom(10))
+			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(44),
+				ui.GradientFill(ui.LinearGradient{Angle: 180, From: s.RGBA(0, 0, 0, 0), To: s.RGBA(0, 0, 0, 0.5)}))
+			done(v.progress, 4, true).Style(s.Position(s.Absolute), s.Left(12), s.Right(12), s.Bottom(10))
 		}
 		if v.away {
 			glyph(iconUnplugged, 18).Style(s.Position(s.Absolute), s.Left(12), s.Top(12), s.TextColor(ink))

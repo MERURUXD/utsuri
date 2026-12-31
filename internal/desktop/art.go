@@ -14,31 +14,34 @@ import (
 	"utsuri/internal/domain"
 )
 
-// tone is the plain color that stands for something without a picture. Series
-// that follow each other get different ones.
+// A series keeps its color and landscape across pages, including when a
+// local cover has not arrived yet.
 type tone uint8
 
 var tones = [...]s.Color{
-	s.LightDark(s.Hex("#DBE4F4"), s.Hex("#2C2E30")), // slate
-	s.LightDark(s.Hex("#EFDFE4"), s.Hex("#3B2A28")), // rose
-	s.LightDark(s.Hex("#D4E7E7"), s.Hex("#213230")), // teal
-	s.LightDark(s.Hex("#EFE6D4"), s.Hex("#353024")), // sand
-	s.LightDark(s.Hex("#E4DEF1"), s.Hex("#3A2C23")), // plum
-	s.LightDark(s.Hex("#DAE8DC"), s.Hex("#263228")), // moss
+	s.LightDark(s.Hex("#E6E7F6"), s.Hex("#222138")),
+	s.LightDark(s.Hex("#F9E8E8"), s.Hex("#37232C")),
+	s.LightDark(s.Hex("#DEF0F3"), s.Hex("#172D36")),
+	s.LightDark(s.Hex("#E6EDF8"), s.Hex("#1C253B")),
+	s.LightDark(s.Hex("#F3E5F2"), s.Hex("#302036")),
+	s.LightDark(s.Hex("#E0F1EC"), s.Hex("#192F2E")),
+	s.LightDark(s.Hex("#E8EAF6"), s.Hex("#232638")),
+	s.LightDark(s.Hex("#F8E7E0"), s.Hex("#35232A")),
 }
 
 func (t tone) color() s.Color { return tones[int(t)%len(tones)] }
 
-func toneOf(id domain.SeriesID) tone { return tone(max(id, -id) % domain.SeriesID(len(tones))) }
+func toneOf(id domain.SeriesID) tone { return tone(max(id, -id)) }
 
-// sleeve is what shows without a picture: a plain color and a quiet mark. A nil
-// mark is the icon of a film.
+// A mark, e.g. an episode number, needs a quiet field. For a poster without
+// a mark, use the view that identifies the series on the home page.
 func sleeve(t tone, w, h float32, mark func()) ui.Element {
-	return ui.Box().Style(s.Overflow(s.Clip), s.Background(t.color()), s.BorderWidth(1), s.BorderColor(hairline)).Children(func() {
+	return ui.Box().Style(s.Overflow(s.Clip), s.Background(t.color())).Children(func() {
 		if mark == nil {
-			mark = duo(duoFilm, min(max(min(w, h)*0.26, 18), 56))
+			scenery(t, false)
+		} else {
+			ui.Row().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(h*0.84), center).Children(mark)
 		}
-		ui.Row().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(h*0.84), center).Children(mark)
 	})
 }
 
@@ -62,13 +65,12 @@ func (d *desk) art(t tone, file string, w, h float32) ui.Element {
 // several sizes: it is there at once in each.
 func (d *desk) artAt(t tone, file string, w, h, side float32) ui.Element {
 	c := ui.Current()
-	el := sleeve(t, w, h, nil)
 	if file == "" {
-		return el
+		return sleeve(t, w, h, nil)
 	}
-	return el.Style(s.BorderWidth(0)).Children(func() {
+	return ui.Box().Style(s.Overflow(s.Clip), s.Background(t.color())).Children(func() {
 		ui.DynamicOn(c.Scale().Get, func(scale float32) {
-			img := d.gallery.hold(picture{file, int(math.Ceil(float64(side * scale)))})
+			img := d.gallery.illustrated(picture{file, int(math.Ceil(float64(side * scale)))}, t, false)
 			ready := img.Peek() != nil
 			ui.Show(func() bool { return img.Get() != nil }, func() {
 				in := ui.Image(func() ui.ImageSource { return img.Get() }).Fit(ui.Cover).AccessHidden(true).Style(cover, s.Width(s.Fill), s.Height(s.Fill))
@@ -98,10 +100,11 @@ type gallery struct {
 }
 
 type frame struct {
-	image *ui.Signal[ui.ImageSource] // nil until read, and for good if that fails
-	bytes int
-	refs  int
-	idle  *list.Element
+	image  *ui.Signal[ui.ImageSource] // nil until read, and for good if that fails
+	failed *ui.Signal[bool]
+	bytes  int
+	refs   int
+	idle   *list.Element
 }
 
 func newGallery(run func(func(context.Context) func())) *gallery {
@@ -111,11 +114,23 @@ func newGallery(run func(func(context.Context) func())) *gallery {
 	}
 }
 
+// Keep the tone while decoding a real file. Flashing the illustration
+// first makes scrolling through a library of local covers distracting.
+func (g *gallery) illustrated(k picture, t tone, stage bool) *ui.Signal[ui.ImageSource] {
+	f := g.acquire(k)
+	ui.Show(f.failed.Get, func() { scenery(t, stage) })
+	return f.image
+}
+
 // hold returns the picture for as long as the component calling it lasts.
 func (g *gallery) hold(k picture) *ui.Signal[ui.ImageSource] {
+	return g.acquire(k).image
+}
+
+func (g *gallery) acquire(k picture) *frame {
 	f := g.items[k]
 	if f == nil {
-		f = &frame{image: ui.NewSignal[ui.ImageSource](nil), bytes: 4 * k.size * k.size * 2 / 3}
+		f = &frame{image: ui.NewSignal[ui.ImageSource](nil), failed: ui.NewSignal(false), bytes: 4 * k.size * k.size * 2 / 3}
 		g.items[k] = f
 		g.used += f.bytes
 		g.run(func(ctx context.Context) func() {
@@ -125,13 +140,14 @@ func (g *gallery) hold(k picture) *ui.Signal[ui.ImageSource] {
 			case <-ctx.Done():
 				return nil
 			}
+			failed := func() { f.failed.Set(true) }
 			data, err := os.ReadFile(k.file)
 			if err != nil {
-				return nil
+				return failed
 			}
 			b, err := ui.DecodeBitmapScaled(data, k.size)
 			if err != nil {
-				return nil
+				return failed
 			}
 			return func() { f.image.Set(b) }
 		})
@@ -147,7 +163,7 @@ func (g *gallery) hold(k picture) *ui.Signal[ui.ImageSource] {
 		}
 	})
 	g.trim()
-	return f.image
+	return f
 }
 
 func (g *gallery) trim() {
