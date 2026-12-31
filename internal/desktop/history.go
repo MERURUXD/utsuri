@@ -764,12 +764,14 @@ func (d *diary) dayRow(v *ui.Store[diaryDay]) {
 	size := func(f func(diarySizes) float32) func() float32 {
 		return func() float32 { return f(d.diarySizes()) }
 	}
-	ui.Box().Role(ui.RoleGroup).Label(func() string { t := v.Get().date; return fmt.Sprintf("%d 月 %d 日", t.Month(), t.Day()) }).Style(
+	row := ui.Box().Role(ui.RoleGroup).Label(func() string { t := v.Get().date; return fmt.Sprintf("%d 月 %d 日", t.Month(), t.Day()) }).Style(
 		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(func() float32 { return v.Get().y }), s.Height(func() s.Length { return s.Px(v.Get().h) }), settle,
-	).Children(func() {
+	)
+	row.Children(func() {
 		ui.Show(func() bool {
 			v, p := v.Get(), d.pages.Get()
-			return v.y < p.to && v.y+v.h > p.from
+			// Keep the focused day's controls alive until focus leaves or the day is removed.
+			return v.y < p.to && v.y+v.h > p.from || row.FocusWithin()
 		}, func() {
 			// A box of its own, or what it holds would come in as the page scrolls.
 			ui.Box().Style(cover).Children(func() {

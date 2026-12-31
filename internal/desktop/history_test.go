@@ -574,17 +574,19 @@ func TestHistoryRevealsScrolledAwayAction(t *testing.T) {
 			}
 			h.rest()
 			s := h.desk.scroll("history")
-			s.ScrollTo(0, 260)
-			h.rest()
-			a, ok := h.AccessNamed(action)
-			if !ok || !a.Focused || !a.Offscreen {
-				t.Fatalf("expected retained focus above the viewport: %+v", a)
-			}
-			h.Key(0, ui.KeyEnter)
-			drainDownloads(h.rig)
-			a, ok = h.AccessNamed(action)
-			if !ok || !a.Focused || a.Bounds.Y < pageTop-1 || a.Bounds.H+1 < a.UnclippedBounds.H || len(h.rows()) != 6 || h.desk.at.Peek().page != pageHistory || h.desk.player.Peek() != nil {
-				t.Fatalf("first press should only reveal the focused action: y=%v, rows=%d, focus=%+v", s.Y(), len(h.rows()), a)
+			for _, y := range []float32{260, 700} {
+				s.ScrollTo(0, y)
+				h.rest()
+				a, ok := h.AccessNamed(action)
+				if !ok || !a.Focused || !a.Offscreen {
+					t.Fatalf("expected retained focus at scroll %g: %+v", y, a)
+				}
+				h.Key(0, ui.KeyEnter)
+				drainDownloads(h.rig)
+				a, ok = h.AccessNamed(action)
+				if !ok || !a.Focused || a.Bounds.Y < pageTop-1 || a.Bounds.H+1 < a.UnclippedBounds.H || len(h.rows()) != 6 || h.desk.at.Peek().page != pageHistory || h.desk.player.Peek() != nil {
+					t.Fatalf("first press should only reveal the focused action: y=%v, rows=%d, focus=%+v", s.Y(), len(h.rows()), a)
+				}
 			}
 			h.Key(0, ui.KeySpace)
 			switch action {
@@ -597,5 +599,33 @@ func TestHistoryRevealsScrolledAwayAction(t *testing.T) {
 				h.until("playback started", func() bool { return h.desk.player.Peek() != nil })
 			}
 		})
+	}
+}
+
+func TestHistoryReleasesOffscreenDayAfterFocusLeaves(t *testing.T) {
+	h := newHistoryRig(t)
+	h.Resize(900, 600)
+	for i := range 6 {
+		h.watched(i, noon(i), time.Minute)
+	}
+	h.open()
+	const play = "播放 海雾与口琴 第 1 集"
+	if err := h.Focus(play); err != nil {
+		t.Fatal(err)
+	}
+	h.rest()
+	s := h.desk.scroll("history")
+	s.ScrollTo(0, 700)
+	h.rest()
+	if a, ok := h.AccessNamed(play); !ok || !a.Focused || !a.Offscreen {
+		t.Fatal("scrolled-away play control lost focus")
+	}
+	y := s.Y()
+	if err := h.Focus("切换侧栏"); err != nil {
+		t.Fatal(err)
+	}
+	h.rest()
+	if h.shows(play) || !h.Focused("切换侧栏") || s.Y() != y {
+		t.Fatal("offscreen day should be released without scrolling")
 	}
 }
