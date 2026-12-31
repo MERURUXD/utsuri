@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
@@ -230,6 +231,38 @@ func TestHomePagesByWholeCardsWithoutChangingSeries(t *testing.T) {
 	r.rest()
 	if row.X() != 0 || before != r.chosen() || len(r.mocks) != 0 || r.desk.player.Peek() != nil {
 		t.Fatalf("paging left the row at %v and changed %q to %q or played it", row.X(), before, r.chosen())
+	}
+	if err := r.Focus("向后"); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []string{"向前", "向后"} {
+		for range 2 {
+			r.Key(0, ui.KeyEnter)
+			r.rest()
+		}
+		if !r.Focused(other) || before != r.chosen() {
+			t.Fatalf("expected keyboard focus on %q with the same selection", other)
+		}
+	}
+	if err := r.Focus(before); err != nil {
+		t.Fatal(err)
+	}
+	for range 7 {
+		r.Key(0, ui.KeyRight)
+		r.rest()
+	}
+	for _, w := range []float32{1200, 900} {
+		r.Resize(w, 800)
+		r.rest()
+		onScreen := false
+		for _, a := range r.AccessAll() {
+			if a.Focused && a.Role == ui.RoleRadio {
+				onScreen = a.Name != before && a.Bounds.W+1 >= a.UnclippedBounds.W && a.Bounds.X >= sideWidth
+			}
+		}
+		if !onScreen || r.chosen() != before {
+			t.Fatalf("resizing to %v lost the focused card or changed the series", w)
+		}
 	}
 	r.Resize(2200, 1000)
 	r.rest()
@@ -693,6 +726,29 @@ func TestHomePictureStaysOnTheSeriesPage(t *testing.T) {
 	r.reload()
 	r.until("the dark picture", func() bool { return r.desk.front.night.Peek() })
 	r.rest()
+	checkToggle := func() {
+		t.Helper()
+		b := r.at("切换侧栏")
+		img := r.Image()
+		pixel := func(x, y int) s.Color {
+			v := img.RGBAAt(x, y)
+			return s.RGB(v.R, v.G, v.B)
+		}
+		bg := pixel(int(b.X), int(b.Y))
+		best := 0.
+		for y := int(b.Y) + 8; y < int(b.Y+b.H)-8; y++ {
+			for x := int(b.X) + 8; x < int(b.X+b.W)-8; x++ {
+				best = max(best, contrast(bg, pixel(x, y)))
+			}
+		}
+		if best < 3 {
+			t.Errorf("sidebar toggle faded into the artwork at %v: %.2f", b, best)
+		}
+	}
+	checkToggle()
+	r.desk.ToggleSidebar()
+	r.rest()
+	checkToggle()
 
 	r.press("番剧页")
 	r.Advance(time.Millisecond)
@@ -701,6 +757,7 @@ func TestHomePictureStaysOnTheSeriesPage(t *testing.T) {
 	}
 	r.see("播放第 1 集")
 	r.rest()
+	checkToggle()
 	if r.desk.front.night.Peek() {
 		t.Error("the home page still colors the bar")
 	}

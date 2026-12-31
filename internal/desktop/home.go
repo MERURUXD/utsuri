@@ -277,8 +277,21 @@ func (d *desk) leadHeading(leads *ui.Memo[[]lead], sizes *ui.Memo[sceneSizes]) {
 				to := float32(math.Round(float64(x/pitch))) + dir*n
 				rs.ScrollTo(min(max(0, to*pitch), rs.MaxX()), 0, ui.Animation{Duration: openTime, Ease: glide})
 			}
-			iconButton("向前", iconChevronLeft, 32, func() { step(-1) }).Disabled(func() bool { return rs.X() < 1 })
-			iconButton("向后", iconChevronRight, 32, func() { step(1) }).Disabled(func() bool { return rs.X() >= rs.MaxX()-1 })
+			prev := iconButton("向前", iconChevronLeft, 32, func() { step(-1) })
+			next := iconButton("向后", iconChevronRight, 32, func() { step(1) })
+			first := func() bool { return rs.X() < 1 }
+			last := func() bool { return rs.X() >= rs.MaxX()-1 }
+			// A disabled button loses focus. Keep keyboard paging available
+			// in the other direction when the row reaches an end.
+			ui.Watch(func() [2]bool { return [2]bool{first(), last()} }, func(edge, _ [2]bool) {
+				if edge[0] && prev.FocusVisible() {
+					next.Focus()
+				} else if edge[1] && next.FocusVisible() {
+					prev.Focus()
+				}
+			})
+			prev.Disabled(first)
+			next.Disabled(last)
 		})
 	})
 }
@@ -303,7 +316,12 @@ func (d *desk) leadRow(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *ui.
 			})
 			ui.Row().Style(s.Gap(gap), s.Align(s.Start), s.NoShrink(true)).Children(func() {
 				ui.Row().Role(ui.RoleRadioGroup).Label(label).FocusGroup(ui.Horizontal).Style(s.Gap(gap), s.Align(s.Start), s.NoShrink(true)).Children(func() {
-					ui.For(leads, func(v lead) leadKey { return v.key }, func(v lead) { d.leadCard(v, chosen, w, h) })
+					ui.For(leads, func(v lead) leadKey { return v.key }, func(v lead) {
+						card := d.leadCard(v, chosen, w, h)
+						keepCardVisible(card, rs, ui.Horizontal, func() (float32, float32, float32) {
+							return float32(indexOf(leads.Get(), v.key)) * (w + gap), w, d.room()
+						})
+					})
 				})
 				ui.Show(func() bool { return len(d.shelf.Get().pending) > 0 }, func() { d.pendingCard(w, h) })
 				ui.Show(func() bool { return len(leads.Get()) > 0 }, func() {
@@ -319,7 +337,7 @@ func (d *desk) leadRow(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *ui.
 }
 
 // leadCard chooses its series, and plays it when it is chosen already.
-func (d *desk) leadCard(v lead, chosen *ui.Memo[lead], w, h float32) {
+func (d *desk) leadCard(v lead, chosen *ui.Memo[lead], w, h float32) ui.Element {
 	on := func() bool { return chosen.Get().key == v.key }
 	name := v.title
 	if v.name != "" {
@@ -356,6 +374,7 @@ func (d *desk) leadCard(v lead, chosen *ui.Memo[lead], w, h float32) {
 		ui.Text(v.title).Style(strong, cut, s.MarginTop(8), s.TextAlign(s.Start)).TooltipTruncated()
 		ui.Text(v.note).Style(small, cut, s.FontFeatures("tnum"), s.TextAlign(s.Start), s.TextColor(tint), s.FontWeight(weight), s.MarginTop(2)).TooltipTruncated()
 	})
+	return card
 }
 
 // leadPicture is the still of an episode half watched, else the wide picture of

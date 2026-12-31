@@ -24,6 +24,7 @@ const wallTop = pageTop + choicesH - 4
 type wallPage struct {
 	*desk
 	layout *ui.Memo[wallLayout]
+	view   ui.Reader[ui.Size]
 	scroll *ui.ScrollState
 	dlg    *editDialog
 	cells  map[domain.SeriesID]ui.Element
@@ -83,7 +84,9 @@ func (d *desk) wall(list *ui.Signal[*collected], filter *ui.Signal[domain.Series
 				ui.Text(func() string { return first().summary }).Style(small, s.FontFeatures("tnum"))
 			})
 		})
-		ui.ScrollView().TrackScroll(scroll).Style(cover, s.Top(func() float32 {
+		view := ui.ScrollView().TrackScroll(scroll)
+		p.view = view.Size()
+		view.Style(cover, s.Top(func() float32 {
 			if single() {
 				return header
 			}
@@ -143,13 +146,19 @@ func (p *wallPage) section(row *ui.Store[wallSection]) {
 		ui.ForStore(func() []wallItem {
 			at := seen.Get()
 			lo, hi := float32(at[0]*200), float32(at[1]*200)
-			return slices.DeleteFunc(slices.Clone(row.Get().items), func(v wallItem) bool { return v.y+v.size.h+wallText < lo || v.y > hi })
-		}, func(v wallItem) domain.SeriesID { return v.id }, p.cell)
+			return slices.DeleteFunc(slices.Clone(row.Get().items), func(v wallItem) bool {
+				if v.y+v.size.h+wallText >= lo && v.y <= hi {
+					return false
+				}
+				b, ok := p.cells[v.id]
+				return !ok || !b.FocusVisible()
+			})
+		}, func(v wallItem) domain.SeriesID { return v.id }, func(it *ui.Store[wallItem]) { p.cell(row, it) })
 	})
 }
 
 // cell is a cover with the name and the one line under it.
-func (p *wallPage) cell(it *ui.Store[wallItem]) {
+func (p *wallPage) cell(row *ui.Store[wallSection], it *ui.Store[wallItem]) {
 	d, id := p.desk, it.Peek().id
 	key := coverKey{id, "library"}
 	card := func() domain.SeriesCard { return it.Get().title.Card }
@@ -162,6 +171,11 @@ func (p *wallPage) cell(it *ui.Store[wallItem]) {
 		}
 		return out
 	}).OnClick(func() { d.openTitle(it.Peek().title, "library") })
+	keepCardVisible(b, p.scroll, ui.Vertical, func() (float32, float32, float32) {
+		v := it.Get()
+		return row.Get().top + v.y, v.size.h + wallText, p.view.Get().Height
+	})
+	over := hovering(b)
 	p.cells[id] = b
 	ui.OnCleanup(func() {
 		if p.cells[id] == b {
@@ -176,7 +190,7 @@ func (p *wallPage) cell(it *ui.Store[wallItem]) {
 	b.ContextMenu(func(m *ui.Menu) { d.titleMenu(it.Peek().title, p.dlg)(m) }).Children(func() {
 		ui.Box().Style(s.Height(px(func(v wallItem) float32 { return v.size.h })), s.NoShrink(true), s.Radius(tileRadius), s.Shadow(rest), raise, s.GroupHover(s.Shadow(lift), s.Y(-3))).Children(func() {
 			p.picture(it, key, missing)
-			ui.Show(func() bool { return say.Get().play != "" && !missing() }, func() { p.play(it, key, say) })
+			ui.Show(func() bool { return say.Get().play != "" && !missing() }, func() { p.play(it, key, say, over) })
 		})
 		ui.Row().Style(s.MarginTop(8), s.Gap(4), s.NoShrink(true)).Children(func() {
 			ui.Text(func() string { return card().Series.Title }).TooltipTruncated().Style(strong, cut, s.Shrink(1), s.MinWidth(0), s.TextAlign(s.Start),
@@ -236,9 +250,12 @@ func (p *wallPage) picture(it *ui.Store[wallItem], key coverKey, missing func() 
 	})
 }
 
-func (p *wallPage) play(it *ui.Store[wallItem], key coverKey, say *ui.Memo[caption]) {
+func (p *wallPage) play(it *ui.Store[wallItem], key coverKey, say *ui.Memo[caption], over func() bool) {
+	// A direct click on the cover opens its details. The play target
+	// only takes a click once it can be seen.
+	alpha := ui.AnimateTo(func() float32 { return float32(number01(over())) }, ui.Animation{Duration: hoverTime})
 	wide := func() float32 { return min(100, it.Get().size.w-14) }
-	b := ui.ButtonBase().TabStop(false).Label(func() string {
+	b := ui.ButtonBase().TabStop(false).IgnoreInput(func() bool { return !over() || alpha.Get() < .5 }).Label(func() string {
 		what := say.Get().play
 		if what != "重看" {
 			what = "播放" + what
@@ -247,7 +264,7 @@ func (p *wallPage) play(it *ui.Store[wallItem], key coverKey, say *ui.Memo[capti
 	}).OnClick(func() { p.desk.play(app.PlayRequest{SeriesID: key.series}, key) })
 	b.Style(s.Position(s.Absolute), s.Left(func() s.Length { return s.Px((it.Get().size.w - wide()) / 2) }), s.Top(func() s.Length { return s.Px(it.Get().size.h*0.42 - 20) }),
 		s.Width(func() s.Length { return s.Px(wide()) }), s.Height(40), s.Gap(6), s.Radius(20), s.Background(white), s.TextColor(onWhite), s.FontSize(13), s.FontWeight(s.Semibold), s.Shadow(lift),
-		s.Opacity(0), s.GroupHover(s.Opacity(1)), s.Hover(s.Background(s.Hex("#E6E6E6"))), ui.Animate(&ui.Transition{Opacity: true, Colors: true, Animation: ui.Animation{Duration: hoverTime}}))
+		s.Opacity(alpha.Get), fadeColors, s.Hover(s.Background(s.Hex("#E6E6E6"))))
 	b.Children(func() {
 		glyph(iconPlay, 15)
 		ui.Text(func() string { return say.Get().play }).Style(cut)

@@ -452,3 +452,72 @@ func TestLibraryCaptionAgreesWithTab(t *testing.T) {
 		}
 	}
 }
+
+func TestLibraryKeepsKeyboardSelectionOnReflow(t *testing.T) {
+	var names []string
+	for i := range 36 {
+		names = append(names, fmt.Sprintf("星之旅%02d", i))
+	}
+	r := newRig(t, names...)
+	r.see("新添加")
+	r.Resize(1440, 800)
+	r.press("追番")
+	r.see(names[0])
+	r.rest()
+	if err := r.Focus(names[0] + "，未看"); err != nil {
+		t.Fatal(err)
+	}
+	for range 8 {
+		r.Key(0, ui.KeyRight)
+		r.rest()
+	}
+	var name string
+	for _, a := range r.AccessAll() {
+		if a.Focused {
+			name = a.Name
+		}
+	}
+	if name == "" || name == names[0]+"，未看" {
+		t.Fatalf("arrow keys left focus on %q", name)
+	}
+	for _, w := range []float32{900, 1440, 900} {
+		r.Resize(w, 800)
+		r.rest()
+		a, ok := r.AccessNamed(name)
+		if !ok || !a.Focused || a.Offscreen || a.Bounds.H+1 < a.UnclippedBounds.H {
+			t.Fatalf("at width %v, lost the selected cover %q: %+v", w, name, a)
+		}
+	}
+	r.desk.set(func(p *settings.Settings) { p.PosterWidth = 280 })
+	r.rest()
+	if a, ok := r.AccessNamed(name); !ok || !a.Focused || a.Bounds.H+1 < a.UnclippedBounds.H {
+		t.Fatalf("larger posters hid the selected cover %q: %+v", name, a)
+	}
+	r.Key(0, ui.KeyEnter)
+	r.rest()
+	if r.desk.at.Peek().page != pageSeries {
+		t.Fatal("Enter failed to open the selected cover")
+	}
+}
+
+func TestLibraryPlayRequiresVisibleButton(t *testing.T) {
+	r := newRig(t, "初夏列车", "蓝色星群")
+	r.see("新添加")
+	r.press("追番")
+	r.see("初夏列车")
+	r.MoveTo(ui.Point{X: 1, Y: 1})
+	r.rest()
+	cover := r.at("初夏列车，未看")
+	play := ui.Point{X: cover.Center().X, Y: cover.Y + (cover.H-wallText)*.42}
+	r.ClickAt(play)
+	r.rest()
+	if r.desk.player.Peek() != nil || r.desk.at.Peek().page != pageSeries {
+		t.Fatal("a hidden play button took a click on the poster")
+	}
+	r.press("返回")
+	r.see("初夏列车")
+	r.MoveTo(play)
+	r.rest()
+	r.ClickAt(play)
+	r.until("play from the cover", func() bool { return r.desk.player.Peek() != nil })
+}

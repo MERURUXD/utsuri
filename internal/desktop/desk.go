@@ -458,6 +458,30 @@ func (d *desk) scroll(name string) *ui.ScrollState {
 	return v
 }
 
+// keepCardVisible follows keyboard focus through reflow. Use layout
+// destinations, not animated positions. On the home row only the area
+// beyond the sidebar counts as visible. Scrolling alone never moves focus.
+func keepCardVisible(card ui.Element, scroll *ui.ScrollState, axis ui.Orientation, measure func() (start, length, room float32)) {
+	type span struct{ start, length, room float32 }
+	ui.Watch(func() span {
+		if !card.FocusVisible() {
+			return span{}
+		}
+		start, length, room := measure()
+		return span{start, length, room}
+	}, func(v, _ span) {
+		if v.room <= 0 || v.start < 0 {
+			return
+		}
+		reveal := func(at float32) float32 { return min(v.start, max(at, v.start+v.length-v.room)) }
+		if axis == ui.Horizontal {
+			scroll.ScrollTo(reveal(scroll.X()), 0)
+		} else {
+			scroll.ScrollTo(0, reveal(scroll.Y()))
+		}
+	})
+}
+
 func (d *desk) goBack() {
 	if n := len(d.trail); n > 0 {
 		r := d.trail[n-1]
