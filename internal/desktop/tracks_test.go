@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"utsuri/internal/app"
 	"utsuri/internal/domain"
 	"utsuri/internal/playback"
@@ -143,6 +145,93 @@ func TestTrackMenuAudioSubtitlesAndDelay(t *testing.T) {
 		pr, err := r.app.Prefs(t.Context(), assetID)
 		return err == nil && pr.SubtitleDelay == 100*time.Millisecond
 	})
+}
+
+func TestTrackMenuFollowsFile(t *testing.T) {
+	for _, change := range []string{"episode", "sidecar"} {
+		t.Run(change, func(t *testing.T) {
+			r, p, m := heldPlayer(t, playback.Track{Kind: playback.TrackAudio, ID: "a1", Language: "en"})
+			items := p.open.Peek().Playlist()
+			sidecar := func(i int, ext string) string {
+				return strings.TrimSuffix(items[i].Path, ".mkv") + ".en." + ext
+			}
+			for i := range 2 {
+				if err := os.WriteFile(sidecar(i, "ass"), []byte("[Script Info]"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wakePlayerControls(r)
+			r.press("字幕和音轨")
+			r.see("英语（外挂）")
+			seeExact(r, "音轨")
+			r.Advance(menuTime)
+			var want string
+			switch change {
+			case "episode":
+				r.press("字幕延后")
+				r.until("first delay", func() bool { return m.State().SubtitleDelay == 100*time.Millisecond })
+				r.Key(0, ui.KeyN)
+				r.until("second file opening", func() bool { return len(m.State().Opens) == 2 && p.snap.Peek().Index == 1 })
+				if v := p.tracks.Peek(); p.hold.Peek() != 0 || len(v.files) != 0 || len(v.tracks) != 0 || p.delay.Peek() != 0 {
+					t.Errorf("old track menu during open: hold=%d streams=%+v delay=%v", p.hold.Peek(), v, p.delay.Peek())
+				}
+				emitPlayerEvent(t, m, playback.EventLoaded, playback.OutcomeNone)
+				want = sidecar(1, "ass")
+			case "sidecar":
+				// Same count and display name. The click must use the new path.
+				want = sidecar(0, "srt")
+				if err := os.Rename(sidecar(0, "ass"), want); err != nil {
+					t.Fatal(err)
+				}
+				emitPlayerEvent(t, m, playback.EventTracksChanged, playback.OutcomeNone)
+			}
+			r.until("updated sidecar", func() bool {
+				files := p.tracks.Peek().files
+				return len(files) == 1 && files[0].Path == want && p.bill.Peek() != nil && p.bill.Peek().key == p.snap.Peek().Item.Path
+			})
+			if change == "episode" {
+				r.press("字幕和音轨")
+				r.Advance(menuTime)
+			}
+			r.press("英语（外挂）")
+			id := p.bill.Peek().ep.Assets[0].Asset.ID
+			var saved domain.AssetPrefs
+			r.until("subtitle choice saved", func() bool {
+				saved, _ = r.app.Prefs(t.Context(), id)
+				return saved.SubtitlePath != ""
+			})
+			if saved.SubtitlePath != want {
+				t.Fatalf("attached %q, want %q", saved.SubtitlePath, want)
+			}
+		})
+	}
+}
+
+func TestTrackMenuLatePicker(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	m := <-r.mocks
+	path := filepath.Join(r.dir, "first.srt")
+	if err := os.WriteFile(path, []byte("1\n00:00:01,000 --> 00:00:02,000\nhello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var release func()
+	r.desk.PickSubtitle = func() string {
+		// The next command reaches the engine while the picker is open.
+		// Its result is queued before the window learns of the new file.
+		p.advance()
+		release = holdPlayerCommands(p)
+		return path
+	}
+	r.press("字幕和音轨")
+	r.Advance(menuTime)
+	r.press("添加字幕文件…")
+	r.until("second episode playing", func() bool { return p.playing() && p.snap.Peek().Index == 1 })
+	release()
+	r.Key(0, ui.KeyM)
+	r.until("picker command drained", func() bool { return m.State().Muted })
+	if tracks, err := m.Tracks(t.Context()); err != nil || len(tracks) != 0 {
+		t.Fatalf("old picker changed the second file: %+v, %v", tracks, err)
+	}
 }
 
 func TestTrackMenuSubtitlePickerEdges(t *testing.T) {

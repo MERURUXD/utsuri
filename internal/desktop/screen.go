@@ -423,17 +423,18 @@ func (p *player) menuPanel(b ui.Element, width float32, fn func(shut func())) {
 			shut()
 		}
 	})
-	ui.Watch(p.statusVisible, func(on, _ bool) {
-		if on {
-			shut()
-		}
-	})
 	ui.Watch(open.Get, func(on, was bool) {
 		if on != was {
 			p.keep(on)
 		}
 	})
 	floating(b, open, aboveTimeline, width, func() {
+		g := p.snap.Peek().Generation
+		ui.Watch(func() bool { return p.statusVisible() || p.snap.Get().Generation != g }, func(close, _ bool) {
+			if close {
+				shut()
+			}
+		})
 		panel := ui.Column().Style(s.NoShrink(true), s.Gap(2)).OnShortcut(0, ui.KeyEscape, shut)
 		// Widgets and focus groups take arrows first. An empty menu, its
 		// anchor or a lone action must not pass them on to playback.
@@ -505,11 +506,22 @@ func trackChoice(name string, external bool, on func() bool, do func()) {
 	})
 }
 
+// Selection has its own binding. Keep focus when only the check mark moves,
+// but rebuild the actions when even a same-named sidecar changes path.
+func sameTrackChoices(a, b *streams) bool {
+	return slices.Equal(a.files, b.files) && slices.EqualFunc(a.tracks, b.tracks, func(x, y playback.Track) bool {
+		x.Selected, y.Selected = false, false
+		return x == y
+	})
+}
+
 func (p *player) trackMenu() {
-	p.menuPanel(menuIcon("字幕和音轨", iconSubtitles), 376, func(shut func()) {
-		p.listTracks()
-		ui.DynamicOn(func() int { v := p.tracks.Get(); return len(v.tracks)<<8 | len(v.files) }, func(int) {
-			tracks := p.tracks.Peek().tracks
+	b := menuIcon("字幕和音轨", iconSubtitles).Disabled(func() bool { return p.snap.Get().State == playback.StateOpening })
+	p.menuPanel(b, 376, func(shut func()) {
+		g := p.snap.Peek().Generation
+		p.listTracks(g)
+		ui.DynamicOnFunc(p.tracks.Get, func(v *streams) {
+			tracks := v.tracks
 			off := func(k playback.TrackKind) bool {
 				return !slices.ContainsFunc(p.tracks.Get().tracks, func(t playback.Track) bool { return t.Kind == k && t.Selected })
 			}
@@ -520,13 +532,13 @@ func (p *player) trackMenu() {
 					}
 					trackChoice(trackName(t), t.External, func() bool {
 						return slices.ContainsFunc(p.tracks.Get().tracks, func(v playback.Track) bool { return v.Kind == k && v.ID == t.ID && v.Selected })
-					}, func() { p.choose(k, t.ID) })
+					}, func() { p.choose(g, k, t.ID) })
 				}
 			}
 			heading("字幕")
 			playerChoices("字幕", func() {
 				list(playback.TrackSubtitle)
-				for _, sub := range p.tracks.Peek().files {
+				for _, sub := range v.files {
 					if slices.ContainsFunc(tracks, func(t playback.Track) bool { return t.External && t.Title == sub.Title }) {
 						continue
 					}
@@ -534,47 +546,47 @@ func (p *player) trackMenu() {
 					if name == "" {
 						name = filepath.Base(sub.Path)
 					}
-					trackChoice(name, true, nil, func() { p.addSubtitle(sub.Path, sub.Title, sub.Language) })
+					trackChoice(name, true, nil, func() { p.addSubtitle(g, sub.Path, sub.Title, sub.Language) })
 				}
-				trackChoice("关闭", false, func() bool { return off(playback.TrackSubtitle) }, func() { p.choose(playback.TrackSubtitle, "") })
+				trackChoice("关闭", false, func() bool { return off(playback.TrackSubtitle) }, func() { p.choose(g, playback.TrackSubtitle, "") })
 			})
 			menuAction("添加字幕文件…", iconPlus, func() {
-				if v := p.PickSubtitle(); v != "" {
-					p.addSubtitle(v, filepath.Base(v), "")
+				if path := p.PickSubtitle(); path != "" && p.current(g) {
+					p.addSubtitle(g, path, filepath.Base(path), "")
 				}
 			})
 			ui.Row().FocusGroup(ui.Horizontal|ui.Vertical).Style(s.Height(44), s.Padding(0, 12), s.Gap(4), s.NoShrink(true)).Children(func() {
 				ui.Text("字幕延迟").Style(body, s.Grow(1))
-				p.nudge("字幕提前", "−", -100*time.Millisecond)
+				p.nudge(g, "字幕提前", "−", -100*time.Millisecond)
 				ui.Text(func() string { return fmt.Sprintf("%.1f 秒", p.delay.Get().Seconds()) }).ContentTransition(digit).Style(s.MinWidth(72), s.NoWrap(true), s.TextAlign(s.Center), s.FontFeatures("tnum"))
-				p.nudge("字幕延后", "+", 100*time.Millisecond)
+				p.nudge(g, "字幕延后", "+", 100*time.Millisecond)
 			})
 			if slices.ContainsFunc(tracks, func(t playback.Track) bool { return t.Kind == playback.TrackAudio }) {
 				playerDivider()
 				heading("音轨")
 				playerChoices("音轨", func() { list(playback.TrackAudio) })
 			}
-		})
+		}, sameTrackChoices)
 	})
 }
 
-func (p *player) nudge(label, sign string, by time.Duration) {
+func (p *player) nudge(g playback.Generation, label, sign string, by time.Duration) {
 	ui.ButtonBase().Label(label).Tooltip(label).OnClick(func() {
 		v := p.delay.Peek() + by
 		p.delay.Set(v)
-		p.do(func(ctx context.Context, pb *app.Playback) error { return pb.SetSubtitleDelay(ctx, v) })
+		p.doFor(g, func(ctx context.Context, pb *app.Playback) error { return pb.SetSubtitleDelay(ctx, v) })
 	}).Style(s.Size(s.Px(small32.height())), s.Radius(small32.height()/2), s.Background(picked), s.FontSize(16), s.FontWeight(s.Semibold),
 		fadeColors, s.Hover(s.Background(raisedUp)), s.Pressed(s.Background(washDown))).Children(func() { ui.Text(sign) })
 }
 
-func (p *player) choose(k playback.TrackKind, id playback.TrackID) {
-	p.do(func(ctx context.Context, pb *app.Playback) error { return pb.SelectTrack(ctx, k, id) })
-	p.listTracks()
+func (p *player) choose(g playback.Generation, k playback.TrackKind, id playback.TrackID) {
+	p.doFor(g, func(ctx context.Context, pb *app.Playback) error { return pb.SelectTrack(ctx, k, id) })
+	p.listTracks(g)
 }
 
-func (p *player) addSubtitle(path, title, lang string) {
-	p.do(func(ctx context.Context, pb *app.Playback) error { return pb.AddSubtitle(ctx, path, title, lang, true) })
-	p.listTracks()
+func (p *player) addSubtitle(g playback.Generation, path, title, lang string) {
+	p.doFor(g, func(ctx context.Context, pb *app.Playback) error { return pb.AddSubtitle(ctx, path, title, lang, true) })
+	p.listTracks(g)
 }
 
 // Arrows move focus within a group. Only Enter or Space activates a row.
@@ -588,6 +600,7 @@ func playerChoices(label string, rows func()) {
 
 func (p *player) listMenu() {
 	p.menuPanel(menuIcon("选集", iconList), 400, func(shut func()) {
+		g := p.snap.Peek().Generation
 		ui.DynamicOn(p.bill.Get, func(b *billing) {
 			if b == nil || b.series == nil {
 				heading("文件待确认")
@@ -599,7 +612,7 @@ func (p *player) listMenu() {
 					for _, a := range b.ep.Assets {
 						p.version(a, func() bool { return a.Path != "" && a.Path == p.snap.Get().Item.Path }, func() {
 							shut()
-							p.doFor(p.snap.Peek().Generation, func(ctx context.Context, pb *app.Playback) error { return pb.SwitchVersion(ctx, a.Asset.ID) })
+							p.doFor(g, func(ctx context.Context, pb *app.Playback) error { return pb.SwitchVersion(ctx, a.Asset.ID) })
 						})
 					}
 				})

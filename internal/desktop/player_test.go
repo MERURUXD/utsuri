@@ -14,10 +14,11 @@ import (
 )
 
 // Keep new files opening until the test supplies a load or failure.
-func heldPlayer(t *testing.T) (*rig, *player, *playback.Mock) {
+func heldPlayer(t *testing.T, tracks ...playback.Track) (*rig, *player, *playback.Mock) {
 	t.Helper()
 	m := playback.NewMock()
 	m.HoldOpen = true
+	m.Streams = tracks
 	r := newRigWith(t, func(d *app.Deps, _ string) {
 		d.Engine = func() (playback.Backend, error) { return m, nil }
 	}, "星海")
@@ -74,12 +75,7 @@ func TestPlayerNextFromEnd(t *testing.T) {
 	}
 }
 
-func TestPlayerNextOnlyOnce(t *testing.T) {
-	r, p, m := heldPlayer(t)
-	emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeEOF)
-	r.see("立即播放")
-	r.Advance(enterTime)
-	// Both inputs arrive before the first command reaches the player.
+func holdPlayerCommands(p *player) func() {
 	release := make(chan struct{})
 	p.work <- func(ctx context.Context) {
 		select {
@@ -87,9 +83,19 @@ func TestPlayerNextOnlyOnce(t *testing.T) {
 		case <-ctx.Done():
 		}
 	}
+	return func() { close(release) }
+}
+
+func TestPlayerNextOnlyOnce(t *testing.T) {
+	r, p, m := heldPlayer(t)
+	emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeEOF)
+	r.see("立即播放")
+	r.Advance(enterTime)
+	// Both inputs arrive before the first command reaches the player.
+	release := holdPlayerCommands(p)
 	r.press("立即播放")
 	r.Key(0, ui.KeyN)
-	close(release)
+	release()
 	r.until("next open", func() bool { return p.snap.Peek().Index > 0 })
 	r.Key(0, ui.KeyN)
 	r.Advance(10 * time.Second)

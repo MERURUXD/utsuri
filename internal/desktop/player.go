@@ -240,9 +240,10 @@ func (p *player) apply(u playback.Update) {
 		p.seeking = false
 		p.aim.Set(-1)
 		p.bill.Set(nil)
+		p.tracks.Set(&streams{})
+		p.delay.Set(0)
 		p.identify(s)
-	}
-	if !s.Seeking && !p.seeking {
+	} else if !s.Seeking && !p.seeking {
 		p.aim.Set(-1)
 	}
 	// A shutdown can replace an ending even without opening another file.
@@ -260,8 +261,8 @@ func (p *player) apply(u playback.Update) {
 		p.err.Set(nil)
 	}
 	p.updateMedia(u, prev)
-	if u.Kind == playback.UpdateTracks || u.Kind == playback.UpdateState && s.State == playback.StatePlaying {
-		p.listTracks()
+	if u.Kind == playback.UpdateTracks || u.Kind == playback.UpdateState && (s.State == playback.StatePlaying || s.State == playback.StatePaused) {
+		p.listTracks(s.Generation)
 	}
 	if u.Kind == playback.UpdateState {
 		p.wake()
@@ -332,14 +333,18 @@ func (b *billing) findNext(list []playback.Item, index int) {
 	}
 }
 
-func (p *player) listTracks() {
+func (p *player) listTracks(g playback.Generation) {
 	p.do(func(ctx context.Context, pb *app.Playback) error {
-		ts, err := pb.Tracks(ctx)
+		ts, err := pb.For(g).Tracks(ctx)
 		if err != nil {
 			return nil // a file on its way in or out has none
 		}
 		subs, _ := pb.Sidecars()
-		p.c.Post(func() { p.tracks.Set(&streams{ts, subs}) })
+		p.c.Post(func() {
+			if p.current(g) {
+				p.tracks.Set(&streams{ts, subs})
+			}
+		})
 		return nil
 	})
 }
@@ -460,7 +465,9 @@ func (p *player) mute() {
 }
 
 func (p *player) previous() {
-	p.playIndex(p.snap.Peek().Index - 1)
+	if s := p.snap.Peek(); s.State != playback.StateOpening {
+		p.playIndex(s.Index - 1)
+	}
 }
 
 // follows says whether the engine has an item after this one.
@@ -470,18 +477,17 @@ func (p *player) follows() bool {
 }
 
 func (p *player) advance() {
-	if p.follows() {
+	if p.snap.Peek().State != playback.StateOpening && p.follows() {
 		p.playIndex(p.snap.Peek().Index + 1)
 	}
 }
 
 func (p *player) playIndex(i int) {
-	s := p.snap.Peek()
-	if i < 0 || s.State == playback.StateOpening || p.leaving {
+	if i < 0 || p.leaving {
 		return
 	}
 	p.countdown(-1)
-	p.doFor(s.Generation, func(ctx context.Context, pb *app.Playback) error { return pb.Jump(ctx, i) })
+	p.doFor(p.snap.Peek().Generation, func(ctx context.Context, pb *app.Playback) error { return pb.Jump(ctx, i) })
 }
 
 // jump plays an episode of the same series, through the playlist when it has it.
