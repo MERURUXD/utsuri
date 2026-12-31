@@ -45,6 +45,8 @@ type record struct {
 	Torrent   []byte
 	Magnet    string
 	AutoTitle bool
+	RetryAt   time.Time
+	Retries   int
 }
 
 type task struct {
@@ -119,6 +121,8 @@ func (m *Manager) signal() {
 func (m *Manager) run() {
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
+	retry := time.NewTimer(0)
+	defer retry.Stop()
 	var poll <-chan time.Time
 	for {
 		select {
@@ -140,6 +144,18 @@ func (m *Manager) run() {
 			poll = nil
 			if m.client != nil {
 				poll = tick.C
+			} else {
+				// A lone timeout closes the client, so there may be no more ticks.
+				var next time.Time
+				for _, t := range m.tasks {
+					if t.State == domain.DownloadFailed && !t.RetryAt.IsZero() && (next.IsZero() || t.RetryAt.Before(next)) {
+						next = t.RetryAt
+					}
+				}
+				if !next.IsZero() {
+					retry.Reset(next.Sub(m.opt.Clock()))
+					poll = retry.C
+				}
 			}
 			m.publish(false)
 		}
@@ -228,19 +244,33 @@ func (m *Manager) Add(ctx context.Context, r domain.DownloadRequest) (domain.Dow
 	if m.closed {
 		return zero, closed()
 	}
-	if k := m.find(t.Hash); k >= 0 {
+	k := m.find(t.Hash)
+	if k >= 0 {
 		old := m.tasks[k]
 		if old.State != domain.DownloadFailed {
 			return zero, conflict()
 		}
-		if err = m.remove(ctx, k, false); err != nil {
-			return zero, err
+		// Replace the record in one write. Never discard partial files or
+		// forget their identities if the store rejects the retry.
+		if old.Folder == t.Folder {
+			t.ownership, t.Done = old.ownership, old.Done
+			if len(t.Torrent) == 0 && len(old.Torrent) != 0 {
+				t.Torrent, t.Magnet = old.Torrent, ""
+				t.Files, t.Size = old.Files, old.Size
+			}
+		} else if len(old.Owned) != 0 || len(old.Dirs) != 0 || old.CreatedFolder {
+			return zero, conflict()
 		}
+		t.AddedAt = old.AddedAt
 	}
 	if err = m.save(ctx, t); err != nil {
 		return zero, err
 	}
-	m.tasks = append(m.tasks, t)
+	if k >= 0 {
+		m.tasks[k] = t
+	} else {
+		m.tasks = append(m.tasks, t)
+	}
 	m.publish(true)
 	m.signal()
 	out := t.Download
@@ -261,11 +291,11 @@ func (m *Manager) change(ctx context.Context, hash string, apply func(*task)) er
 		return domain.E(domain.CodeNotFound, "download", nil)
 	}
 	t := m.tasks[k]
-	prev := t.Download
+	prev := t.record
 	apply(t)
 	m.signal()
 	if err := m.save(ctx, t); err != nil {
-		t.Download = prev
+		t.record = prev
 		if t.torrent == nil && active(t.State) {
 			t.State = domain.DownloadQueued
 		}
@@ -284,6 +314,7 @@ func (m *Manager) Pause(ctx context.Context, hash string) error {
 		if t.State != domain.DownloadDone {
 			t.drop()
 			t.State, t.Code = domain.DownloadPaused, ""
+			t.RetryAt, t.Retries = time.Time{}, 0
 		}
 	})
 }
@@ -292,6 +323,7 @@ func (m *Manager) Resume(ctx context.Context, hash string) error {
 	return m.change(ctx, hash, func(t *task) {
 		if t.State == domain.DownloadPaused || t.State == domain.DownloadFailed {
 			t.State, t.Code = domain.DownloadQueued, ""
+			t.RetryAt, t.Retries = time.Time{}, 0
 		}
 	})
 }
