@@ -9,6 +9,65 @@ import (
 	"utsuri/internal/domain"
 )
 
+// Hold the replacement before the engine switches files, as when preparing
+// fonts on a slow drive. The old file is still in the decoder.
+type slowReplacement struct {
+	*Mock
+	ready chan struct{}
+}
+
+func (m *slowReplacement) Open(ctx context.Context, r OpenRequest) error {
+	if r.Generation > 1 {
+		select {
+		case <-m.ready:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return m.Mock.Open(ctx, r)
+}
+
+func TestFreezeOutgoingItem(t *testing.T) {
+	for _, action := range []string{"load", "pause", "skip", "stop"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := &slowReplacement{NewMock(), make(chan struct{})}
+				p := New(m, Options{})
+				defer p.Close()
+				ctx := t.Context()
+				check(t, p.Load(ctx, items(), 0))
+				synctest.Wait()
+				check(t, p.Next(ctx))
+				synctest.Wait()
+				if s := p.Snapshot(); s.State != StateOpening || s.Index != 1 || !m.State().Paused {
+					t.Fatalf("previous file still playing during replacement: %+v, %+v", s, m.State())
+				}
+				want, index := StatePlaying, 1
+				switch action {
+				case "pause":
+					check(t, p.Pause(ctx))
+					want = StatePaused
+				case "skip":
+					check(t, p.Next(ctx))
+					index = 2
+				case "stop":
+					check(t, p.Stop(ctx))
+					synctest.Wait()
+					if s := m.State(); len(s.Opens) != 1 || s.Stops != 1 || p.Snapshot().State != StateIdle {
+						t.Fatalf("canceled replacement: %+v", s)
+					}
+					return
+				}
+				close(m.ready)
+				synctest.Wait()
+				if s := p.Snapshot(); s.State != want || s.Index != index || m.State().Paused != (want == StatePaused) || len(m.State().Opens) != 2 {
+					t.Fatalf("unexpected state after replacement: %+v, %+v", s, m.State())
+				}
+			})
+		})
+	}
+}
+
 type delayedPause struct {
 	*Mock
 	events chan Event

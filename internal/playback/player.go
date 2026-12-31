@@ -265,6 +265,7 @@ func (s *session) open(index int) error {
 	if index < 0 || index >= len(s.list) {
 		return invalid()
 	}
+	replacing := s.active()
 	s.end(OutcomeStopped, nil)
 	item := s.list[index]
 	s.Snapshot = Snapshot{
@@ -286,6 +287,11 @@ func (s *session) open(index int) error {
 	s.tracks, s.unsent = false, false
 	s.lastPosition = time.Time{}
 	s.emit(UpdateState)
+	if replacing {
+		// The engine can keep playing the previous file while preparing
+		// shaders and fonts. Hold its last frame without pausing the new item.
+		s.enqueue(func(ctx context.Context) error { return s.backend.SetPaused(ctx, true) }, s.warn)
+	}
 	if s.UpscaleActive != UpscaleOff {
 		// Before the file, or its first frames would wait for the compiler.
 		s.applyUpscale()
