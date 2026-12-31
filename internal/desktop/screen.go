@@ -662,8 +662,8 @@ func playerActions(content func()) {
 // after is what shows when an episode is over.
 func (p *player) after() {
 	ui.Box().Style(cover, s.Background(ground.Alpha(0.84)), fade)
-	ui.DynamicOn(p.end.Get, func(e ending) {
-		b := p.bill.Peek()
+	ui.Dynamic(func() {
+		e, b := p.end.Get(), p.bill.Get()
 		if b == nil {
 			b = &billing{}
 		}
@@ -742,8 +742,8 @@ func (p *player) upNext(b *billing, done string) {
 			name += "　" + n.Episode.Title
 		}
 		series = b.series.Title
-		if a := local(*n); a != nil && duration(*a) > 0 {
-			length = clock(duration(*a))
+		if b.nextDuration > 0 {
+			length = clock(b.nextDuration)
 		}
 	}
 	ui.Row().Style(cover, center, s.Gap(40), s.TextColor(white), s.Padding(80, 48), appear).Children(func() {

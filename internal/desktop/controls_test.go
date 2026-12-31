@@ -335,12 +335,9 @@ func TestPlayerAfterDoneAndSuggest(t *testing.T) {
 	r.see("铁皮花园")
 }
 
-func TestPlayerAfterMissingNext(t *testing.T) {
-	// Put episode 1 in root1 and episode 2 in root2, then unplug root2 so
-	// episode 2 exists in the catalog without a playable local file.
-	r, _, _ := customRig(t, map[string]string{
-		"海雾与口琴/[组] 海雾与口琴 - 01 [1080p].mkv": "episode one payload",
-	}, nil)
+func offlineSecondEpisode(r *rig) {
+	r.Helper()
+	t := r.T
 	ctx := t.Context()
 	root2Dir := filepath.Join(r.dir, "removable")
 	ep2 := filepath.Join(root2Dir, "海雾与口琴", "[组] 海雾与口琴 - 02 [1080p].mkv")
@@ -365,6 +362,30 @@ func TestPlayerAfterMissingNext(t *testing.T) {
 	}
 	r.desk.c.Post(r.desk.reload)
 	r.see("开始播放")
+}
+
+func TestPlayerPreviewSkipsOfflineEpisode(t *testing.T) {
+	r, _, _ := customRig(t, map[string]string{
+		"海雾与口琴/[组] 海雾与口琴 - 01 [1080p].mkv": "episode one payload",
+		"海雾与口琴/[组] 海雾与口琴 - 03 [1080p].mkv": "episode three payload",
+	}, nil)
+	offlineSecondEpisode(r)
+	p, m := startMedia(r, listen(r))
+	emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeEOF)
+	r.see("立即播放")
+	r.Advance(enterTime)
+	if !r.HasExactText("第 3 集") || r.HasText("第 2 集") {
+		t.Errorf("preview does not match the next playable item: %q", r.Texts())
+	}
+	r.press("立即播放")
+	r.until("third episode playing", func() bool { return p.playing() && p.snap.Peek().Index == 1 && r.HasText("第 3 集") })
+}
+
+func TestPlayerAfterMissingNext(t *testing.T) {
+	r, _, _ := customRig(t, map[string]string{
+		"海雾与口琴/[组] 海雾与口琴 - 01 [1080p].mkv": "episode one payload",
+	}, nil)
+	offlineSecondEpisode(r)
 
 	h := listen(r)
 	p, m := startMedia(r, h)
@@ -372,9 +393,7 @@ func TestPlayerAfterMissingNext(t *testing.T) {
 		b := p.bill.Peek()
 		return b != nil && b.next != nil
 	})
-	if err := m.Emit(ctx, playback.Event{Generation: p.snap.Peek().Generation, Kind: playback.EventEnded, Outcome: playback.OutcomeEOF}); err != nil {
-		t.Fatal(err)
-	}
+	emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeEOF)
 	r.see("第 1 集已看完")
 	r.see("缺少第 2 集")
 	r.see("返回番剧")

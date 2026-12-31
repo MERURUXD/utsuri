@@ -28,11 +28,12 @@ const (
 
 // billing is what the library knows about the item playing.
 type billing struct {
-	key    string // of the item
-	ep     *domain.EpisodeView
-	series *domain.Series
-	eps    []domain.EpisodeView
-	next   *domain.EpisodeView // whether or not it has a file
+	key          string // of the item
+	ep           *domain.EpisodeView
+	series       *domain.Series
+	eps          []domain.EpisodeView
+	next         *domain.EpisodeView // playlist target, or the missing episode at the end
+	nextDuration time.Duration
 }
 
 // streams are the tracks of the file playing, and the subtitle files beside
@@ -239,7 +240,7 @@ func (p *player) apply(u playback.Update) {
 		p.seeking = false
 		p.aim.Set(-1)
 		p.bill.Set(nil)
-		p.identify(s.Item, s.Generation)
+		p.identify(s)
 	}
 	if !s.Seeking && !p.seeking {
 		p.aim.Set(-1)
@@ -271,7 +272,7 @@ func (p *player) current(g playback.Generation) bool {
 	return !p.leaving && p.ctx.Err() == nil && p.snap.Peek().Generation == g
 }
 
-func (p *player) identify(item playback.Item, generation playback.Generation) {
+func (p *player) identify(s playback.Snapshot) {
 	pb := p.open.Peek()
 	if pb == nil {
 		p.mu.Lock()
@@ -279,39 +280,56 @@ func (p *player) identify(item playback.Item, generation playback.Generation) {
 		p.mu.Unlock()
 	}
 	p.jobs.Go(func() {
-		b := &billing{key: item.Path}
+		b := &billing{key: s.Item.Path}
 		var err error
 		var prefs domain.AssetPrefs
-		b.ep, b.series, err = pb.Identify(p.ctx, item)
+		b.ep, b.series, err = pb.Identify(p.ctx, s.Item)
 		if err == nil && b.series != nil {
 			b.eps, err = p.App.Episodes(p.ctx, b.series.ID)
 			for _, a := range b.ep.Assets {
-				if a.Path == item.Path {
+				if a.Path == b.key {
 					prefs, _ = p.App.Prefs(p.ctx, a.Asset.ID)
 				}
 			}
 			b.eps = slices.DeleteFunc(b.eps, func(e domain.EpisodeView) bool { return e.Episode.Kind.Extra() && e.Episode.ID != b.ep.Episode.ID })
-			if i := slices.IndexFunc(b.eps, func(e domain.EpisodeView) bool { return e.Episode.ID == b.ep.Episode.ID }); i >= 0 {
-				// A file of several episodes is followed by the first it lacks.
-				for _, e := range b.eps[i+1:] {
-					if !slices.ContainsFunc(e.Assets, func(a domain.AssetView) bool { return a.Path == item.Path }) {
-						b.next = &e
-						break
-					}
-				}
-			}
+			b.findNext(pb.Playlist(), s.Index)
 		}
 		if err != nil && p.ctx.Err() == nil {
 			p.Logger.Error("identify", "error", err)
 		}
 		p.c.Post(func() {
-			if p.current(generation) {
+			if p.current(s.Generation) {
 				p.bill.Set(b)
+				if p.end.Peek() == endDone && b.next != nil {
+					p.end.Set(endMissing)
+				}
 				p.delay.Set(prefs.SubtitleDelay)
 				p.publishMedia(b)
 			}
 		})
 	})
+}
+
+func (b *billing) findNext(list []playback.Item, index int) {
+	i := slices.IndexFunc(b.eps, func(e domain.EpisodeView) bool { return e.Episode.ID == b.ep.Episode.ID })
+	if i < 0 {
+		return
+	}
+	for _, e := range b.eps[i+1:] {
+		if index+1 < len(list) {
+			// The playlist skips offline files and chooses a particular version.
+			for _, a := range e.Assets {
+				if a.Path == list[index+1].Path {
+					b.next, b.nextDuration = &e, duration(a)
+					return
+				}
+			}
+		} else if !slices.ContainsFunc(e.Assets, func(a domain.AssetView) bool { return a.Path == b.key }) {
+			// At the end of a combined file, report the first episode it lacks.
+			b.next = &e
+			return
+		}
+	}
 }
 
 func (p *player) listTracks() {
