@@ -205,6 +205,14 @@ func (p *Playback) remaining(ctx context.Context, eps []domain.Episode, old, id 
 	return items, nil
 }
 
+// The catalog may persist explicit choices atomically for the asset and its
+// season. Catalogs without season support still remember individual files.
+type seasonTrackStore interface {
+	SeasonTracks(context.Context, domain.AssetID) (domain.SeasonTracks, error)
+	SaveAudioChoice(context.Context, domain.AssetID, string) error
+	SaveSubtitleChoice(ctx context.Context, id domain.AssetID, lang, path string, off bool) error
+}
+
 // Choose only among requested languages so an unrelated sidecar cannot
 // displace an embedded match or the file's default.
 func choose(tracks []domain.SubtitleTrack, langs []string) int {
@@ -246,15 +254,27 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 	if p.configured >= s.Generation || p.Snapshot().Generation != s.Generation {
 		return nil
 	}
-	p.configured = s.Generation
+	// A canceled foreground change can race the initial state update. Let
+	// that update configure the item if we never reached the engine.
+	if ctx.Err() != nil {
+		return domain.E(domain.CodeCanceled, "track preferences", ctx.Err())
+	}
 	p.external = make(map[playback.TrackID]string)
 	var prefs domain.AssetPrefs
+	var season domain.SeasonTracks
 	if id, ok := assetID(s.Item); ok {
 		v, err := p.app.Prefs(ctx, id)
 		if err != nil {
 			return err
 		}
 		prefs = v
+		if db, ok := p.app.Catalog.(seasonTrackStore); ok {
+			season, err = db.SeasonTracks(ctx, id)
+			if err != nil {
+				p.app.d.Logger.Warn("season tracks", "error", err)
+				season = domain.SeasonTracks{}
+			}
+		}
 	}
 	subs, err := subtitle.Discover(s.Item.Path)
 	if err != nil {
@@ -271,7 +291,12 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 	if err = item.SetSubtitleDelay(ctx, prefs.SubtitleDelay); err != nil {
 		return err
 	}
-	id := embedded(tracks, playback.TrackAudio, []string{prefs.AudioLang})
+	p.configured = s.Generation
+	audio := prefs.AudioLang
+	if audio == "" {
+		audio = season.AudioLang
+	}
+	id := embedded(tracks, playback.TrackAudio, []string{audio})
 	if id == "" {
 		id = embedded(tracks, playback.TrackAudio, p.audio)
 	}
@@ -302,37 +327,60 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 		}
 		return nil
 	}
-	if prefs.SubtitleOff {
+	return p.restoreSubtitles(ctx, s.Generation, tracks, subs, prefs, season)
+}
+
+func (p *Playback) restoreSubtitles(ctx context.Context, g playback.Generation, tracks []playback.Track, subs []domain.SubtitleTrack, prefs domain.AssetPrefs, season domain.SeasonTracks) error {
+	item := p.For(g)
+	// A saved path can only be used on its own asset. An inherited external
+	// preference must find a new matching sidecar for this episode.
+	lang, path, off := prefs.SubtitleLang, prefs.SubtitlePath, prefs.SubtitleOff
+	preferExternal := path != ""
+	if !off && lang == "" && path == "" {
+		off = p.silent || season.SubtitleOff
+		lang, preferExternal = season.SubtitleLang, season.SubtitleExternal
+	}
+	if off {
 		return item.SelectTrack(ctx, playback.TrackSubtitle, "")
 	}
-	if path := prefs.SubtitlePath; path != "" {
-		if err = p.add(ctx, item, path, filepath.Base(path), prefs.SubtitleLang, true); err == nil {
+	if path != "" {
+		if err := p.add(ctx, item, path, filepath.Base(path), lang, true); err == nil || p.Snapshot().Generation != g || ctx.Err() != nil {
+			return err
+		} else {
+			p.app.d.Logger.Warn("subtitle path", "error", err)
+		}
+	}
+	failed := -1
+	tryExternal := func(langs []string) bool {
+		i := choose(subs, langs)
+		if i < 0 || i == failed || subs[i].Path == path {
+			return false
+		}
+		sub := subs[i]
+		if err := p.add(ctx, item, sub.Path, sub.Title, sub.Language, true); err != nil {
+			if p.Snapshot().Generation != g || ctx.Err() != nil {
+				return false
+			}
+			failed = i
+			p.app.d.Logger.Warn("subtitle file", "error", err)
+			return false
+		}
+		return true
+	}
+	if lang != "" {
+		preferred := []string{lang}
+		id := embedded(tracks, playback.TrackSubtitle, preferred)
+		if (preferExternal || id == "") && tryExternal(preferred) {
 			return nil
 		}
-		p.app.d.Logger.Warn("subtitle path", "error", err)
-		if i := choose(subs, []string{prefs.SubtitleLang}); i >= 0 && subs[i].Path != path {
-			sub := subs[i]
-			if err = p.add(ctx, item, sub.Path, sub.Title, sub.Language, true); err == nil {
-				return nil
-			}
+		if id != "" {
+			return item.SelectTrack(ctx, playback.TrackSubtitle, id)
 		}
 	}
-	if p.silent && prefs.SubtitleLang == "" && prefs.SubtitlePath == "" {
-		return item.SelectTrack(ctx, playback.TrackSubtitle, "")
+	if tryExternal(p.subs) {
+		return nil
 	}
-	langs := p.subs
-	id = embedded(tracks, playback.TrackSubtitle, []string{prefs.SubtitleLang})
-	if id == "" {
-		if i := choose(subs, langs); i >= 0 {
-			sub := subs[i]
-			if err = p.add(ctx, item, sub.Path, sub.Title, sub.Language, true); err == nil {
-				return nil
-			}
-			p.app.d.Logger.Warn("subtitle file", "error", err)
-		}
-		id = embedded(tracks, playback.TrackSubtitle, langs)
-	}
-	if id != "" {
+	if id := embedded(tracks, playback.TrackSubtitle, p.subs); id != "" {
 		return item.SelectTrack(ctx, playback.TrackSubtitle, id)
 	}
 	return nil
@@ -360,19 +408,22 @@ func (p *Playback) add(ctx context.Context, item playback.Controls, path, title,
 	return nil
 }
 
-func (p *Playback) change(ctx context.Context, f func(playback.Controls, *domain.AssetPrefs) error) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+func (p *Playback) change(ctx context.Context, f func(playback.Controls, domain.AssetPrefs) error) error {
+	// The episode may advance while we wait for configuration or a write.
 	s := p.Snapshot()
 	if s.State != playback.StatePlaying && s.State != playback.StatePaused {
+		return domain.E(domain.CodeInvalidState, "track change", nil)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Snapshot().Generation != s.Generation {
 		return domain.E(domain.CodeInvalidState, "track change", nil)
 	}
 	if err := p.configure(ctx, s); err != nil {
 		return err
 	}
-	id, known := assetID(s.Item)
 	var v domain.AssetPrefs
-	if known {
+	if id, known := assetID(s.Item); known {
 		var err error
 		v, err = p.app.Prefs(ctx, id)
 		if err != nil {
@@ -380,45 +431,52 @@ func (p *Playback) change(ctx context.Context, f func(playback.Controls, *domain
 		}
 		v.AssetID = id
 	}
-	if p.Snapshot().Generation != s.Generation {
-		return domain.E(domain.CodeInvalidState, "track change", nil)
+	return f(p.For(s.Generation), v)
+}
+
+// Only explicit selections can change the season. Restoring a file on
+// replay or wake must never promote its settings to the entire season.
+func (p *Playback) saveChoice(ctx context.Context, v domain.AssetPrefs, kind playback.TrackKind) error {
+	if v.AssetID == 0 {
+		return nil
 	}
-	if err := f(p.For(s.Generation), &v); err != nil {
-		return err
+	if db, ok := p.app.Catalog.(seasonTrackStore); ok {
+		switch kind {
+		case playback.TrackAudio:
+			return db.SaveAudioChoice(ctx, v.AssetID, v.AudioLang)
+		case playback.TrackSubtitle:
+			return db.SaveSubtitleChoice(ctx, v.AssetID, v.SubtitleLang, v.SubtitlePath, v.SubtitleOff)
+		}
 	}
-	if known {
-		return p.app.SavePrefs(ctx, v)
-	}
-	return nil
+	return p.app.SavePrefs(ctx, v)
 }
 
 func (p *Playback) SetSubtitleDelay(ctx context.Context, d time.Duration) error {
-	return p.change(ctx, func(item playback.Controls, v *domain.AssetPrefs) error {
+	return p.change(ctx, func(item playback.Controls, v domain.AssetPrefs) error {
+		if err := item.SetSubtitleDelay(ctx, d); err != nil || v.AssetID == 0 {
+			return err
+		}
 		v.SubtitleDelay = d
-		return item.SetSubtitleDelay(ctx, d)
+		return p.app.SavePrefs(ctx, v)
 	})
 }
 
 func (p *Playback) AddSubtitle(ctx context.Context, path, title, lang string, selected bool) error {
-	return p.change(ctx, func(item playback.Controls, v *domain.AssetPrefs) error {
+	return p.change(ctx, func(item playback.Controls, v domain.AssetPrefs) error {
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			return domain.E(domain.CodeInvalidArgument, "subtitle path", err)
 		}
-		if err := p.add(ctx, item, abs, title, lang, selected); err != nil {
+		if err := p.add(ctx, item, abs, title, lang, selected); err != nil || !selected {
 			return err
 		}
-		if selected {
-			v.SubtitlePath = abs
-			v.SubtitleLang = lang
-			v.SubtitleOff = false
-		}
-		return nil
+		v.SubtitlePath, v.SubtitleLang, v.SubtitleOff = abs, lang, false
+		return p.saveChoice(ctx, v, playback.TrackSubtitle)
 	})
 }
 
 func (p *Playback) SelectTrack(ctx context.Context, k playback.TrackKind, id playback.TrackID) error {
-	return p.change(ctx, func(item playback.Controls, v *domain.AssetPrefs) error {
+	return p.change(ctx, func(item playback.Controls, v domain.AssetPrefs) error {
 		tracks, err := item.Tracks(ctx)
 		if err != nil {
 			return err
@@ -430,6 +488,10 @@ func (p *Playback) SelectTrack(ctx context.Context, k playback.TrackKind, id pla
 				break
 			}
 		}
+		if err := item.SelectTrack(ctx, k, id); err != nil {
+			return err
+		}
+
 		switch k {
 		case playback.TrackAudio:
 			v.AudioLang = lang
@@ -437,7 +499,9 @@ func (p *Playback) SelectTrack(ctx context.Context, k playback.TrackKind, id pla
 			v.SubtitleLang = lang
 			v.SubtitleOff = id == ""
 			v.SubtitlePath = p.external[id]
+		default:
+			return nil
 		}
-		return item.SelectTrack(ctx, k, id)
+		return p.saveChoice(ctx, v, k)
 	})
 }
