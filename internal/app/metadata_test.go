@@ -388,3 +388,84 @@ func TestMetadataWithoutEpisodes(t *testing.T) {
 		}
 	})
 }
+
+func TestRefreshPreservesManualSeasonWithoutFiles(t *testing.T) {
+	ctx := t.Context()
+	a, _ := seasonApp(t)
+	id := addShow(t, a, "星海", [2]int{2, 1})
+	followOK(t, a.LinkSeason(ctx, id, 2, 2))
+	followOK(t, a.LinkSeason(ctx, id, 1, 2))
+	followOK(t, a.RefreshMetadata(ctx, id))
+	expect(t, links(t, a, id), "1:2:manual 2:0:auto")
+}
+
+func TestPromoteSplitPartKeepsSiblings(t *testing.T) {
+	ctx := t.Context()
+	a, _ := seasonApp(t)
+	id := addShow(t, a, "星海", [2]int{1, 1}, [2]int{3, 1}, [2]int{3, 13})
+	followOK(t, a.LinkSeason(ctx, id, 1, 1))
+	followOK(t, a.LinkSeason(ctx, id, 3, 3, 4))
+	followOK(t, a.LinkSubject(ctx, id, 4)) // title does not name a season
+	followOK(t, a.RefreshMetadata(ctx, id))
+	expect(t, links(t, a, id), "3:4:manual 1:1:manual 3:3:manual")
+	expect(t, titles(t, a, id), "1/1=1-1 3/1=3-1 3/13=4-1")
+	followOK(t, a.LinkSubject(ctx, id, 3))
+	expect(t, links(t, a, id), "3:3:manual 1:1:manual 3:4:manual")
+	m, err := a.Metadata(ctx, id)
+	followOK(t, err)
+	eps, err := a.Episodes(ctx, id)
+	followOK(t, err)
+	places := numbering.New(m, eps)
+	for _, v := range eps {
+		subject, ep, ok := places.SyncTarget(v)
+		want := numbering.SeasonOf(v)
+		if *v.Episode.Number == 13 {
+			want = 4
+		}
+		if !ok || subject != want || ep != want*100+1 {
+			t.Fatalf("local %d: %d/%d, %t", v.Episode.ID, subject, ep, ok)
+		}
+	}
+}
+
+func TestManualMainRefusalSurvivesNewMain(t *testing.T) {
+	ctx := t.Context()
+	a, _ := seasonApp(t)
+	id := addShow(t, a, "星海", [2]int{1, 1}, [2]int{2, 1})
+	followOK(t, a.LinkSeason(ctx, id, 1))
+	followOK(t, a.LinkSubject(ctx, id, 2))
+	followOK(t, a.RefreshMetadata(ctx, id))
+	expect(t, links(t, a, id), "2:2:manual 1:0:manual")
+}
+
+func TestMatchPartRequiresUniqueNextPart(t *testing.T) {
+	first := domain.Subject{ID: 1, Title: "Sky", Episodes: 12, AirDate: "2020-01-01"}
+	next := domain.Subject{ID: 2, Title: "Sky Part 2", Episodes: 12, AirDate: "2020-07-01"}
+	if id := matchSeason(domain.Series{Title: "Sky"}, 2, 1, []domain.Subject{{ID: 8, Title: "Sky 第二季 前半部分"}}); id != 8 {
+		t.Fatalf("failed to identify the first part of season two: %d", id)
+	}
+	other := next
+	other.ID = 3
+	if id := matchPart([]domain.Subject{first}, []domain.Subject{next, other}); id != 0 {
+		t.Fatalf("picked one of two candidates: %d", id)
+	}
+	next.Aliases = []string{"Sky Part 3"}
+	if id := matchPart([]domain.Subject{first}, []domain.Subject{next}); id != 0 {
+		t.Fatalf("ignored contradictory part name: %d", id)
+	}
+	if id := matchSeason(domain.Series{Title: "Sky"}, 1, 1, []domain.Subject{{ID: 4, Title: "Sky Part 2", Aliases: []string{"Sky"}}}); id != 0 {
+		t.Fatalf("matched a later part as the whole season: %d", id)
+	}
+}
+
+func TestSeasonRefusedBeforeFirstSync(t *testing.T) {
+	ctx := t.Context()
+	a, b := seasonApp(t)
+	b.hidden[5] = true
+	id := addShow(t, a, "星海", [2]int{2, 1})
+	followOK(t, a.LinkSeason(ctx, id, 1))
+	_, err := a.EnsureEpisode(ctx, domain.Episode{SeriesID: id, Number: new(1.0)}, new(1))
+	followOK(t, err)
+	syncAll(t, a)
+	expect(t, links(t, a, id), "0:0:auto 1:0:manual 2:2:auto")
+}

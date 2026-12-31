@@ -38,3 +38,23 @@ func TestSeasons(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
+func TestDoubtDoesNotReplaceOnlineEpisode(t *testing.T) {
+	a := New(Deps{})
+	m := domain.Metadata{Season: 1, Subject: domain.Subject{ID: 1, Episodes: 1}, Episodes: []domain.SubjectEpisode{regularEpisode(11, 1, "")},
+		More: []domain.SeasonSubject{{Season: 2, Subject: domain.Subject{ID: 2, Episodes: 2},
+			Episodes: []domain.SubjectEpisode{regularEpisode(21, 1, ""), regularEpisode(22, 2, "")}}}}
+	eps := []domain.EpisodeView{numbered(1, 2, 2)}
+	if got := EpisodeTitles(eps, m); len(got) != 0 {
+		t.Fatalf("overlaid a doubtful title: %v", got)
+	}
+	got := a.Seasons(eps, m)
+	if len(got) != 1 || len(got[0].Episodes) != 3 {
+		t.Fatal(got)
+	}
+	for _, row := range got[0].Episodes {
+		if row.Local != nil && row.Online.ID != 0 {
+			t.Fatalf("doubtful match: %+v", row)
+		}
+	}
+}

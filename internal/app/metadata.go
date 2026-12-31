@@ -183,12 +183,12 @@ func (a *App) LinkSubject(ctx context.Context, id domain.SeriesID, subject int) 
 	if subject <= 0 {
 		return domain.E(domain.CodeInvalidArgument, "subject id", nil)
 	}
-	return a.chooseSubject(ctx, id, subject, 0)
+	return a.chooseSubject(ctx, id, subject, 0, nil)
 }
 
 // UnlinkSubject wants nothing from Bangumi for the series, in any season.
 func (a *App) UnlinkSubject(ctx context.Context, id domain.SeriesID) error {
-	return a.chooseSubject(ctx, id, 0, 0)
+	return a.chooseSubject(ctx, id, 0, 0, nil)
 }
 
 // LinkSeason chooses the subjects of one season, several where Bangumi splits
@@ -236,19 +236,25 @@ func (a *App) LinkSeason(ctx context.Context, id domain.SeriesID, season int, su
 		links = append(links, l)
 	}
 	if main {
-		if err = a.chooseSubject(ctx, id, lead, season); err != nil {
-			return err
-		}
-	} else if len(links) == 0 {
+		return a.chooseSubject(ctx, id, lead, season, links)
+	}
+	if len(links) == 0 {
 		links = []domain.SeasonSubject{{Season: season, Origin: domain.OriginManual, CheckedAt: a.d.Clock()}}
 	}
 	return a.editSeasons(ctx, id, func(m *domain.Metadata) bool {
-		m.More = slices.DeleteFunc(m.More, func(l domain.SeasonSubject) bool {
-			return l.Season == season || l.Subject.ID > 0 && slices.Contains(subjects, l.Subject.ID)
-		})
-		m.More = append(m.More, links...)
+		replaceSeason(m, season, links)
 		return true
 	})
+}
+
+// A selected subject moves with the choice, even across seasons.
+func replaceSeason(m *domain.Metadata, season int, links []domain.SeasonSubject) {
+	m.More = slices.DeleteFunc(m.More, func(l domain.SeasonSubject) bool {
+		return l.Season == season || l.Subject.ID > 0 && slices.ContainsFunc(links, func(k domain.SeasonSubject) bool {
+			return k.Subject.ID == l.Subject.ID
+		})
+	})
+	m.More = append(m.More, links...)
 }
 
 // A choice is made again when a sync saved something meanwhile.
@@ -306,29 +312,44 @@ func rearrange(known, m domain.Metadata, eps []domain.EpisodeView) domain.Metada
 	if m.Subject.ID == 0 {
 		return m
 	}
+	// Promoting a linked part changes the series card, not the other
+	// links of that season. Its title need not name the season at all.
+	promoted := false
 	if m.Season == 0 {
-		at := domain.Metadata{Subject: m.Subject, More: m.More}
 		if known.Subject.ID == m.Subject.ID {
-			at.Season = known.Season
+			m.Season = numbering.Season(known, eps)
+		} else {
+			for _, l := range known.More {
+				if l.Subject.ID == m.Subject.ID {
+					m.Season, promoted = l.Season, true
+					break
+				}
+			}
+			if !promoted {
+				m.Season = numbering.Season(domain.Metadata{Subject: m.Subject, More: m.More}, eps)
+			}
 		}
-		m.Season = numbering.Season(at, eps)
 	}
-	moved := false
-	if known.Subject.ID > 0 && known.Subject.ID != m.Subject.ID && m.Season > 0 {
-		old := max(1, numbering.Season(known, eps))
-		if moved = old != m.Season; moved {
-			m.More = slices.DeleteFunc(m.More, func(l domain.SeasonSubject) bool { return l.Season == old && l.Subject.ID == 0 })
-			m.More = append(m.More, domain.SeasonSubject{Season: old, Subject: known.Subject, Episodes: known.Episodes, Origin: known.Origin, CheckedAt: known.CheckedAt})
-		}
+	old := max(1, numbering.Season(known, eps))
+	moved := old != m.Season && m.Season > 0
+	keep := known.Subject.ID > 0 || known.Season > 0 && known.Origin == domain.OriginManual
+	if keep && known.Subject.ID != m.Subject.ID && (moved || promoted) {
+		m.More = slices.DeleteFunc(m.More, func(l domain.SeasonSubject) bool { return l.Season == old && l.Subject.ID == 0 })
+		m.More = append(m.More, domain.SeasonSubject{Season: old, Subject: known.Subject, Episodes: known.Episodes, Origin: known.Origin, CheckedAt: known.CheckedAt})
 	}
 	m.More = slices.DeleteFunc(m.More, func(l domain.SeasonSubject) bool {
-		return l.Season == m.Season && (moved && m.Origin == domain.OriginManual || l.Origin != domain.OriginManual || l.Subject.ID == 0) &&
-			(known.Subject.ID != m.Subject.ID || l.Subject.ID == 0) // else it is a further part
+		if l.Season != m.Season {
+			return false
+		}
+		if l.Subject.ID == 0 {
+			return true
+		}
+		return !promoted && known.Subject.ID != m.Subject.ID && (moved && m.Origin == domain.OriginManual || l.Origin != domain.OriginManual)
 	})
 	return m
 }
 
-func (a *App) chooseSubject(ctx context.Context, id domain.SeriesID, subject, season int) error {
+func (a *App) chooseSubject(ctx context.Context, id domain.SeriesID, subject, season int, links []domain.SeasonSubject) error {
 	m, cover := domain.Metadata{CheckedAt: a.d.Clock()}, ""
 	if subject != 0 {
 		var err error
@@ -346,7 +367,13 @@ func (a *App) chooseSubject(ctx context.Context, id domain.SeriesID, subject, se
 		if err != nil {
 			return err
 		}
-		if saved, err := a.SaveMetadata(ctx, rearrange(known, m, eps), cover, &known); saved || err != nil {
+		next := rearrange(known, m, eps)
+		if season > 0 {
+			// Commit the main subject and its parts together. Readers must
+			// never see a mixture of the old and new numbering.
+			replaceSeason(&next, season, links)
+		}
+		if saved, err := a.SaveMetadata(ctx, next, cover, &known); saved || err != nil {
 			return err
 		}
 	}
@@ -495,8 +522,10 @@ func (a *App) refreshMain(ctx context.Context, s domain.Series, old domain.Metad
 	if right && !earlier(old, eps) {
 		return a.linkSubject(ctx, s.ID, id, domain.OriginAuto, old, eps)
 	}
-	if slices.ContainsFunc(old.More, func(l domain.SeasonSubject) bool { return l.Season == first && l.Subject.ID > 0 }) {
-		return a.linkSubject(ctx, s.ID, 0, domain.OriginAuto, old, eps) // that season has one
+	if slices.ContainsFunc(old.More, func(l domain.SeasonSubject) bool {
+		return l.Season == first && (l.Subject.ID > 0 || l.Origin == domain.OriginManual)
+	}) {
+		return a.linkSubject(ctx, s.ID, 0, domain.OriginAuto, old, eps) // that season is settled
 	}
 	candidates, err := a.SearchSubjects(ctx, s.Title)
 	if err != nil {
@@ -627,22 +656,35 @@ func subjectsOf(m domain.Metadata, eps []domain.EpisodeView, season int) []domai
 // it has the same name but for the part, and that is the next one.
 func matchPart(linked, options []domain.Subject) int {
 	names := map[string]bool{}
-	for _, sub := range linked {
+	for i, sub := range linked {
 		for _, name := range append([]string{sub.Title, sub.Original}, sub.Aliases...) {
-			if key, _ := numbering.SplitPart(name); key != "" {
+			key, n := numbering.SplitPart(name)
+			if n != 0 && n != i+1 {
+				return 0 // a part is missing, or the names disagree
+			}
+			if key != "" {
 				names[key] = true
 			}
 		}
+	}
+	if len(names) == 0 {
+		return 0
 	}
 	last, found := linked[len(linked)-1], 0
 	for _, sub := range options {
 		if sub.ID <= 0 || sub.ID == found || sub.Episodes <= 0 || last.AirDate == "" || sub.AirDate <= last.AirDate || sub.Kind != last.Kind {
 			continue
 		}
-		if !slices.ContainsFunc(append([]string{sub.Title, sub.Original}, sub.Aliases...), func(name string) bool {
+		fits := false
+		for _, name := range append([]string{sub.Title, sub.Original}, sub.Aliases...) {
 			key, n := numbering.SplitPart(name)
-			return n == len(linked)+1 && names[key]
-		}) {
+			if n != 0 && n != len(linked)+1 {
+				fits = false
+				break
+			}
+			fits = fits || n != 0 && names[key]
+		}
+		if !fits {
 			continue
 		}
 		if found != 0 {
@@ -864,6 +906,10 @@ func matchSeason(s domain.Series, season, base int, options []domain.Subject) in
 		}
 		fits, explicit := false, 0
 		for _, name := range append([]string{sub.Title, sub.Original}, sub.Aliases...) {
+			if _, part := numbering.SplitPart(name); part > 1 {
+				fits = false
+				break
+			}
 			key, n := numbering.SplitSeason(name)
 			if n != 0 {
 				if n != season {
@@ -897,7 +943,9 @@ func (*App) EpisodeTitles(eps []domain.EpisodeView, m domain.Metadata) map[domai
 func EpisodeTitles(eps []domain.EpisodeView, m domain.Metadata) map[domain.EpisodeID]domain.SubjectEpisode {
 	out := make(map[domain.EpisodeID]domain.SubjectEpisode)
 	for id, p := range numbering.New(m, eps).Episodes(eps) {
-		out[id] = p.Episode
+		if !p.Doubt {
+			out[id] = p.Episode
+		}
 	}
 	return out
 }
