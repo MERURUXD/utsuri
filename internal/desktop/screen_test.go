@@ -1,0 +1,176 @@
+package desktop
+
+import (
+	"math"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"utsuri/internal/playback"
+)
+
+func TestPlayerControlLayout(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.SetTitleBar(ui.TitleBar{ControlsLeft: 78})
+	snap := p.snap.Peek()
+	snap.State = playback.StatePaused
+	snap.Duration = 12*time.Hour + 18*time.Minute
+	snap.Position = 72 * time.Minute
+	snap.Speed = 1.25
+	snap.Upscale = playback.UpscaleRestore
+	p.snap.Set(snap)
+	for _, width := range []float32{900, 1280, 1920} {
+		r.Resize(width, max(600, width*9/16))
+		r.Advance(time.Second)
+		if got := r.middle("播放或暂停").X; math.Abs(float64(got-width/2)) > 1 {
+			t.Errorf("play is at %v in a window %v wide", got, width)
+		}
+		right := float32(16)
+		for _, label := range []string{"静音", "音量", "倍速", "上一集", "后退", "播放或暂停", "前进", "下一集", "弹幕", "超分", "字幕和音轨", "选集", "全屏"} {
+			b := r.at(label)
+			if b.X < right || b.W == 0 || b.X+b.W > width-16 {
+				t.Errorf("%s at %+v overlaps a neighbor or leaves the window", label, b)
+			}
+			right = b.X + b.W
+		}
+		bar := r.at("播放位置")
+		for _, label := range []string{"1:12:00", "-11:06:00"} {
+			if b := r.at(label); b.H > bar.H || b.Y < bar.Y-1 || b.Y+b.H > bar.Y+bar.H+1 {
+				t.Errorf("%s wraps or leaves the timeline: %+v vs %+v", label, b, bar)
+			}
+		}
+		for _, x := range []float32{bar.X + 1, bar.X + bar.W - 1} {
+			r.MoveTo(ui.Point{X: x, Y: bar.Y + bar.H/2})
+			r.Advance(300 * time.Millisecond)
+			found := false
+			for _, v := range r.AccessAll() {
+				if strings.Contains(v.Name, "往前") || strings.Contains(v.Name, "往后") {
+					found = true
+					if b := v.UnclippedBounds; b.X < 16 || b.X+b.W > width-16 || b.Y+b.H > bar.Y {
+						t.Errorf("preview %q at %+v clipped or covering controls", v.Name, b)
+					}
+				}
+			}
+			if !found {
+				t.Error("timeline preview missing")
+			}
+		}
+	}
+}
+
+func TestPlayerSeekPreviewFollowsControls(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	bar := r.at("播放位置")
+	// Near the bottom the pointer stays inside the bar even as it slides away.
+	r.MoveTo(ui.Point{X: bar.X + bar.W/2, Y: bar.Y + bar.H - 2})
+	r.see("往后")
+	r.Advance(12 * time.Second)
+	if p.bar.Peek() || r.HasText("往后") {
+		t.Fatal("the seek preview stayed over the picture after the controls hid")
+	}
+	r.MoveTo(ui.Point{X: bar.X, Y: bar.Y - 40})
+	r.Advance(400 * time.Millisecond)
+	if !p.bar.Peek() || r.HasText("往后") {
+		t.Fatal("moving over the picture should reveal the controls without the old preview")
+	}
+}
+
+func TestPlayerEndTitlesFitAfterResize(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.until("episode titles", func() bool { return p.bill.Peek() != nil && p.bill.Peek().next != nil })
+	b := *p.bill.Peek()
+	series, next := *b.series, *b.next
+	series.Title = strings.Repeat("特别篇 夏日海边与灯塔 ", 18)
+	next.Episode.Title = strings.Repeat("The last train ", 36)
+	b.series, b.next = &series, &next
+	p.bill.Set(&b)
+	p.end.Set(endNext)
+	p.left.Set(12)
+	r.Advance(time.Second)
+	r.Resize(900, 600)
+	r.Advance(time.Second)
+	check := func(label string) {
+		t.Helper()
+		v, ok := r.AccessNamed(label)
+		b := v.UnclippedBounds
+		if !ok || b.X < 16 || b.X+b.W > 884 || b.Y < 80 || b.Y+b.H > 584 || b.H == 0 {
+			t.Errorf("end screen item %q outside the viewing area: %+v", label, b)
+		}
+	}
+	check("立即播放")
+	check(episodeName(next.Episode) + "　" + next.Episode.Title)
+	p.end.Set(endDone)
+	r.Advance(time.Second)
+	check(series.Title + "，已看完")
+	check("重看")
+}
+
+func TestPlayerEpisodeMenuKeepsFullNames(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.SetPreferences(ui.Preferences{ReduceMotion: true, ReduceTransparency: true})
+	r.Resize(900, 600)
+	r.until("episode list", func() bool { return p.bill.Peek() != nil && len(p.bill.Peek().eps) == 3 })
+	b := *p.bill.Peek()
+	b.eps = slices.Clone(b.eps)
+	b.eps[0].Episode.Title = strings.Repeat("海雾与口琴 ", 24) + "上篇"
+	b.eps[1].Episode.Title = strings.Repeat("海雾与口琴 ", 24) + "下篇"
+	b.eps[1].Assets = nil
+	p.bill.Set(&b)
+	r.press("选集")
+	r.Advance(menuTime)
+	for i, ep := range b.eps[:2] {
+		full := episodeName(ep.Episode) + "　" + ep.Episode.Title
+		row, ok := r.AccessByRole(ui.RoleRadio, full)
+		if !ok || row.Checked != (i == 0) || row.Disabled != (i == 1) {
+			t.Fatalf("incorrect episode choice %d: %+v", i, row)
+		}
+		if bounds := row.UnclippedBounds; bounds.X < 16 || bounds.X+bounds.W > 884 || bounds.Y+bounds.H > r.at("播放位置").Y {
+			t.Errorf("episode row overlaps the controls or window edge: %+v", bounds)
+		}
+	}
+	if len(r.Untracked()) != 0 || len(r.StaticEffects()) != 0 {
+		t.Errorf("untracked reads %v, static effects %v", r.Untracked(), r.StaticEffects())
+	}
+	r.Key(0, ui.KeyEscape)
+	if p.hold.Peek() != 0 || r.desk.player.Peek() != p {
+		t.Fatal("Escape must dismiss the episode list and leave playback in place")
+	}
+}
+
+func TestPlayerTooltipContrast(t *testing.T) {
+	r, p := danmakuPlayer(t, "")
+	r.MoveTo(r.middle("全屏"))
+	r.Advance(time.Second)
+	tip, ok := r.AccessByRole(ui.RoleTooltip, "")
+	if !ok {
+		t.Fatal("no tooltip for the fullscreen button")
+	}
+	// The text is in the access tree even when the player's transparent
+	// background has made the tooltip ink transparent. Check the inside.
+	b, im := tip.Bounds, r.Image()
+	if bar := r.at("播放位置"); b.Y+b.H > bar.Y {
+		t.Errorf("tooltip at %+v obscures the timeline at %+v", b, bar)
+	}
+	lo, hi := 255, 0
+	for y := int(b.Y) + 4; y < int(b.Y+b.H)-4; y++ {
+		for x := int(b.X) + 4; x < int(b.X+b.W)-4; x++ {
+			v := int(im.RGBAAt(x, y).G)
+			lo, hi = min(lo, v), max(hi, v)
+		}
+	}
+	if hi-lo < 100 {
+		t.Fatalf("tooltip text invisible at %+v: pixel range %d to %d", b, lo, hi)
+	}
+	r.Advance(12 * time.Second)
+	if _, visible := r.AccessByRole(ui.RoleTooltip, ""); p.bar.Peek() || visible {
+		t.Fatal("the tooltip stayed over the picture after the controls hid")
+	}
+	r.Key(0, ui.KeyTab)
+	r.Advance(400 * time.Millisecond)
+	if !p.bar.Peek() || !r.Focused("返回") {
+		t.Error("Tab did not reveal and focus the controls")
+	}
+}

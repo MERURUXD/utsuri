@@ -389,14 +389,16 @@ func (d *desk) danmakuSliders(width float32) []func() {
 	}
 }
 
+func (d *desk) danmakuAreaControl() {
+	i := ui.NewSignal(d.prefs.Peek().DanmakuArea/25 - 1)
+	ui.Watch(func() int { return d.prefs.Get().DanmakuArea }, func(v, _ int) { i.Set(v/25 - 1) })
+	segments(i, "显示区域", segment{name: "25%"}, segment{name: "50%"}, segment{name: "75%"}, segment{name: "100%"}).OnChange(func() {
+		d.set(func(v *settings.Settings) { v.DanmakuArea = (i.Peek() + 1) * 25 })
+	})
+}
+
 func (d *desk) danmakuSettings() {
-	rows := []func(){d.showDanmaku(), d.whenDanmaku(line("显示区域", "", func() {
-		i := ui.NewSignal(d.prefs.Peek().DanmakuArea/25 - 1)
-		ui.Watch(func() int { return d.prefs.Get().DanmakuArea }, func(v, _ int) { i.Set(v/25 - 1) })
-		segments(i, "显示区域", segment{name: "25%"}, segment{name: "50%"}, segment{name: "75%"}, segment{name: "100%"}).OnChange(func() {
-			d.set(func(v *settings.Settings) { v.DanmakuArea = (i.Peek() + 1) * 25 })
-		})
-	}))}
+	rows := []func(){d.showDanmaku(), d.whenDanmaku(line("显示区域", "", d.danmakuAreaControl))}
 	rows = append(rows, d.danmakuSliders(170)...)
 	rows = append(rows,
 		d.whenDanmaku(d.flag("显示固定弹幕", "", func(v *settings.Settings) *bool { return &v.DanmakuFixed })),
@@ -409,16 +411,11 @@ func (d *desk) danmakuSettings() {
 
 func (p *player) danmakuMenu() {
 	b := iconButtonText("弹幕", func() string { return "弹幕" })
-	p.menu(b, 320, func(shut func()) {
+	p.menu(b, 376, func(shut func()) {
 		p.danmakuSourceSection(shut)
 		p.showDanmaku()()
-		heading("显示区域")
-		for _, area := range []int{25, 50, 75, 100} {
-			option(strconv.Itoa(area)+"%", func() bool { return p.prefs.Get().DanmakuArea == area }, func() {
-				p.set(func(v *settings.Settings) { v.DanmakuArea = area })
-			}, nil).Disabled(p.danmakuOff)
-		}
-		for _, row := range p.danmakuSliders(138) {
+		p.whenDanmaku(line("显示区域", "", p.danmakuAreaControl))()
+		for _, row := range p.danmakuSliders(168) {
 			row()
 		}
 	})

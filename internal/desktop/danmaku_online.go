@@ -277,15 +277,21 @@ func candidateLabel(e app.DanmakuEpisode) string {
 	return strings.TrimSpace(e.Anime + " " + e.Title)
 }
 
-func menuAction(label string, ic *mark, do func()) ui.Element {
-	return ui.ButtonBase().Label(label).OnClick(do).Style(
-		s.Height(36), s.Padding(0, 10), s.Gap(10), s.Radius(10), s.Justify(s.Start), s.NoShrink(true), s.Width(s.Fill),
-		fadeColors, s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown)),
-	).Children(func() {
+func menuAction(label string, ic *mark, do func()) {
+	row := playerRow(label, do)
+	over := hovering(row)
+	row.Children(func() {
 		if ic != nil {
-			glyph(ic, 16)
+			glyph(ic, 16, over)
 		}
-		ui.Text(label).Style(s.FontWeight(s.Medium))
+		ui.Text(label).TruncateMiddle().Style(body, cut, s.MinWidth(0), s.TextAlign(s.Start))
+	})
+}
+
+func danmakuSourceTitle(title, detail string) {
+	ui.Column().Style(s.Padding(8, 12), s.Gap(4), s.NoShrink(true)).Children(func() {
+		ui.Text(title).TruncateMiddle().TooltipTruncated().Style(strong, cut)
+		ui.Text(detail).Style(small, s.FontFeatures("tnum"))
 	})
 }
 
@@ -327,16 +333,10 @@ func (p *player) danmakuSourceSection(shut func()) {
 		}
 		return st
 	}, func(st danmakuMenuState) {
-		divider := func() {
-			ui.Box().Style(s.Height(1), s.Margin(6, 10), s.NoShrink(true), s.Background(border))
-		}
 		if !st.online {
 			if st.source == app.DanmakuFile {
-				ui.Column().Style(s.Padding(6, 10, 4, 10), s.Gap(2)).Children(func() {
-					ui.Text("本地文件").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(ink), cut)
-					ui.Text(fmt.Sprintf("%d 条", st.total)).Style(small)
-				})
-				divider()
+				danmakuSourceTitle("本地文件", fmt.Sprintf("%d 条", st.total))
+				playerDivider()
 			} else if st.hasList && st.allCount == 0 {
 				heading("没有弹幕文件")
 			}
@@ -350,12 +350,12 @@ func (p *player) danmakuSourceSection(shut func()) {
 
 		switch st.status {
 		case danmakuLoading:
-			ui.Row().Style(s.Padding(8, 10), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Padding(12), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Spinner().Style(s.Size(s.Px(14)), s.TextColor(muted))
 				ui.Text("正在获取弹幕").Style(small)
 			})
 		case danmakuFailed:
-			ui.Text(st.errMsg).Role(ui.RoleAlert).Style(s.FontSize(12), s.TextColor(danger), s.Padding(6, 10, 4, 10), s.LineHeight(1.4))
+			ui.Text(st.errMsg).Role(ui.RoleAlert).Style(s.FontSize(13), s.TextColor(danger), s.Padding(8, 12), s.LineHeight(1.4))
 			menuAction("重试", iconRefresh, p.refreshDanmaku)
 			menuAction("选择弹幕…", iconSearch, openPicker)
 			if st.origin == domain.OriginManual {
@@ -364,20 +364,14 @@ func (p *player) danmakuSourceSection(shut func()) {
 		case danmakuReady:
 			switch st.source {
 			case app.DanmakuFile:
-				ui.Column().Style(s.Padding(6, 10, 4, 10), s.Gap(2)).Children(func() {
-					ui.Text("本地文件").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(ink), cut)
-					ui.Text(fmt.Sprintf("%d 条", st.total)).Style(small)
-				})
+				danmakuSourceTitle("本地文件", fmt.Sprintf("%d 条", st.total))
 				menuAction("选择弹幕…", iconSearch, openPicker)
 			case app.DanmakuOnline:
 				name := st.title
 				if name == "" {
 					name = serviceName(st.service)
 				}
-				ui.Column().Style(s.Padding(6, 10, 4, 10), s.Gap(2)).Children(func() {
-					ui.Text(name).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(ink), cut)
-					ui.Text(fmt.Sprintf("%s，%d 条", serviceName(st.service), st.total)).Style(small)
-				})
+				danmakuSourceTitle(name, fmt.Sprintf("%s，%d 条", serviceName(st.service), st.total))
 				menuAction("选择弹幕…", iconSearch, openPicker)
 				menuAction("重新获取", iconRefresh, p.refreshDanmaku)
 				if st.origin == domain.OriginManual {
@@ -395,21 +389,16 @@ func (p *player) danmakuSourceSection(shut func()) {
 					if label == "" {
 						continue
 					}
-					ui.ButtonBase().Label(label).OnClick(func() {
+					menuAction(label, nil, func() {
 						shut()
 						p.chooseDanmaku(ep)
-					}).Style(
-						s.MinHeight(34), s.Padding(4, 10), s.Radius(10), s.Justify(s.Start), s.NoShrink(true), s.Width(s.Fill),
-						fadeColors, s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown)),
-					).Children(func() {
-						ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(ink), cut, s.TextAlign(s.Start))
 					})
 				}
 				menuAction("选择弹幕…", iconSearch, openPicker)
 				menuAction("重新获取", iconRefresh, p.refreshDanmaku)
 			}
 		}
-		divider()
+		playerDivider()
 	})
 }
 
@@ -477,9 +466,9 @@ func (p *player) danmakuDialog() {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Align(s.Center), s.Justify(s.Center), s.Padding(24), s.Background(shade))
 		panel.Label("选择弹幕").Style(
-			s.Width(500),
+			s.Width(544),
 			s.MaxWidth(func() s.Length { return s.Px(max(280, p.c.Size().Get().Width-48)) }),
-			s.Padding(22, 24), s.Gap(16), s.Radius(16),
+			s.Padding(24), s.Gap(16), s.Radius(24),
 			s.Background(surface), s.BorderWidth(1), s.BorderColor(border), s.Shadow(lift), s.TextColor(ink),
 			ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: menuTime, Ease: arrive}, ExitDuration: exitTime, ExitEase: ui.EaseIn}),
 			s.Enter(s.Opacity(0), s.Scale(0.96)), s.Exit(s.Opacity(0), s.Scale(0.98)),
@@ -583,7 +572,7 @@ func (p *player) danmakuDialogBody() {
 		}
 	}
 
-	ui.Text("选择弹幕").Role(ui.RoleHeading).Style(h3)
+	ui.Text("选择弹幕").Role(ui.RoleHeading).Style(h2)
 	ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
 		search := ui.TextInput(query).Placeholder(placeholder).OnSubmit(runSearch)
 		search.OnTextKey(func(k ui.TextKey) bool {
@@ -617,6 +606,10 @@ func (p *player) danmakuDialogBody() {
 		})
 	})
 
+	// Keep the input and actions still as search results replace each other.
+	results := s.Of(s.Width(s.Fill), s.Height(func() s.Length {
+		return s.Px(min(344, max(120, p.c.Size().Get().Height-320)))
+	}))
 	type searchViewState struct {
 		searching bool
 		searched  bool
@@ -638,13 +631,14 @@ func (p *player) danmakuDialogBody() {
 	}, func(st searchViewState) {
 		switch {
 		case st.searching:
-			ui.Column().Style(center, s.Height(280), s.Width(s.Fill), s.Gap(10)).Children(func() {
+			ui.Column().Style(center, results, s.Gap(12)).Children(func() {
 				ui.Spinner().Style(s.Size(s.Px(24)), s.TextColor(muted))
 				ui.Text("正在搜索").Style(s.FontSize(13), s.TextColor(muted))
 			})
 		case st.errMsg != "":
-			ui.Column().Style(center, s.Height(280), s.Width(s.Fill), s.Gap(12)).Children(func() {
-				ui.Text(st.errMsg).Role(ui.RoleAlert).Style(s.FontSize(13), s.TextColor(danger), s.TextAlign(s.Center))
+			ui.Column().Style(center, results, s.Gap(12)).Children(func() {
+				glyph(duoAlert, 32).Style(s.TextColor(danger))
+				ui.Text(st.errMsg).Role(ui.RoleAlert).Style(body, s.TextAlign(s.Center))
 				if st.canRetry {
 					plainButton("重试", iconRefresh, runSearch)
 				}
@@ -654,15 +648,16 @@ func (p *player) danmakuDialogBody() {
 			if st.searched {
 				text = "没有找到相关弹幕"
 			}
-			ui.Row().Style(center, s.Height(280), s.Width(s.Fill)).Children(func() {
-				ui.Text(text).Style(s.FontSize(14), s.TextColor(muted))
+			ui.Column().Style(center, results, s.Gap(12)).Children(func() {
+				glyph(iconSearch, 28).Style(s.TextColor(muted))
+				ui.Text(text).Style(body, s.TextColor(muted))
 			})
 		default:
 			list := ui.List(rows.Get, func(r danmakuSearchRow) int64 { return r.key },
 				func(r danmakuSearchRow, row ui.ListRow) {
 					if r.header {
-						ui.Row().Style(s.Height(32), s.Padding(8, 10, 4, 10), s.Align(s.Center), s.Width(s.Fill), s.Background(surface)).Children(func() {
-							ui.Text(r.work).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(muted), cut)
+						ui.Row().Style(s.Height(36), s.Padding(12, 12, 4, 12), s.Align(s.Center), s.Width(s.Fill), s.Background(surface)).Children(func() {
+							ui.Text(r.work).TruncateMiddle().TooltipTruncated().Style(small, s.FontWeight(s.Semibold), cut, s.MinWidth(0), s.Grow(1))
 						})
 						return
 					}
@@ -670,16 +665,16 @@ func (p *player) danmakuDialogBody() {
 					if title == "" {
 						title = r.ep.Anime
 					}
-					ui.Row().Style(s.Height(40), s.Padding(0, 12), s.Gap(10), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+					ui.Row().Style(s.Height(44), s.Padding(0, 12), s.Gap(12), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
 						ring(row.Selected)
-						ui.Text(title).Style(body, cut, s.Grow(1), s.MinWidth(0))
+						ui.Text(title).TooltipTruncated().Style(body, cut, s.Grow(1), s.MinWidth(0))
 					})
 				}).
-				EstimatedRowHeight(38).
+				EstimatedRowHeight(42).
 				Select(chosen).
 				Header(func(r danmakuSearchRow) bool { return r.header }).
 				SelectionColor(picked).SelectionTextColor(ink).
-				RowStyle(s.Radius(10)).
+				RowStyle(s.Radius(12)).
 				RowLabel(func(r danmakuSearchRow) string {
 					if r.header {
 						return r.work
@@ -692,7 +687,7 @@ func (p *player) danmakuDialogBody() {
 						pickEpisode(r.ep)
 					}
 				})
-			list.Style(s.Width(s.Fill), s.Height(280))
+			list.Style(results)
 			listEl = list.Element
 		}
 	})
