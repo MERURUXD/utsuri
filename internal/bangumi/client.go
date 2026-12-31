@@ -362,39 +362,46 @@ func (c *Client) Subject(ctx context.Context, id int) (domain.Subject, error) {
 
 const episodesPath = "/v0/episodes"
 
+type episode struct {
+	SubjectID     int `json:"subject_id"`
+	ID            int
+	Type          *int
+	Name, Airdate string
+	Chinese       string `json:"name_cn"`
+	Sort, Ep      float64
+}
+
+func (e episode) value() domain.SubjectEpisode {
+	v := domain.SubjectEpisode{ID: e.ID, Original: clean(e.Name), Title: cmp.Or(clean(e.Chinese), clean(e.Name)), AirDate: e.Airdate, Sort: e.Sort, Kind: domain.EpisodeOther}
+	if e.Type != nil {
+		switch *e.Type {
+		case 0:
+			v.Kind = domain.EpisodeRegular
+			v.Number = e.Ep
+		case 1:
+			v.Kind = domain.EpisodeSpecial
+		case 2:
+			v.Kind = domain.EpisodeOpening
+		case 3:
+			v.Kind = domain.EpisodeEnding
+		}
+	}
+	return v
+}
+
 func (c *Client) Episodes(ctx context.Context, id int) ([]domain.SubjectEpisode, error) {
 	var out []domain.SubjectEpisode
 	for range 100 {
 		var page struct {
 			Total int
-			Data  []struct {
-				ID            int
-				Type          *int
-				Name, Airdate string
-				Chinese       string `json:"name_cn"`
-				Sort, Ep      float64
-			}
+			Data  []episode
 		}
 		path := fmt.Sprintf(episodesPath+"?subject_id=%d&limit=100&offset=%d", id, len(out))
 		if err := c.decode(ctx, path, nil, &page); err != nil {
 			return nil, err
 		}
 		for _, e := range page.Data {
-			v := domain.SubjectEpisode{ID: e.ID, Original: clean(e.Name), Title: cmp.Or(clean(e.Chinese), clean(e.Name)), AirDate: e.Airdate, Sort: e.Sort, Kind: domain.EpisodeOther}
-			if e.Type != nil {
-				switch *e.Type {
-				case 0:
-					v.Kind = domain.EpisodeRegular
-					v.Number = e.Ep
-				case 1:
-					v.Kind = domain.EpisodeSpecial
-				case 2:
-					v.Kind = domain.EpisodeOpening
-				case 3:
-					v.Kind = domain.EpisodeEnding
-				}
-			}
-			out = append(out, v)
+			out = append(out, e.value())
 		}
 		if len(out) >= page.Total {
 			return out, nil

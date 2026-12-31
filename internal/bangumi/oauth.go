@@ -1,6 +1,7 @@
 package bangumi
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -110,16 +111,50 @@ func (o OAuth) token(ctx context.Context, form url.Values) (Tokens, error) {
 	return t, nil
 }
 
+// HTTPError preserves the status of a failed collection request without
+// retaining a response body, account name or credentials.
+type HTTPError struct {
+	StatusCode int
+}
+
+func (e *HTTPError) Error() string { return fmt.Sprintf("HTTP status %d", e.StatusCode) }
+
+func collectionStatus(status int) error {
+	code := domain.CodeUnavailable
+	switch {
+	case status == 401 || status == 403:
+		code = domain.CodeInvalidState
+	case status == 404:
+		code = domain.CodeNotFound
+	case status == 429:
+		// Rate limiting is temporary, unlike request validation errors.
+	case status >= 400 && status < 500:
+		code = domain.CodeInvalidArgument
+	}
+	return domain.E(code, "bangumi collection", &HTTPError{StatusCode: status})
+}
+
 func (o OAuth) do(req *http.Request, out any) error {
 	req.Header.Set("User-Agent", "utsuri")
 	client := http.Client{Transport: o.Transport, Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	// Transport errors and response bodies can contain credentials, so an error
 	// names only the endpoint, the status and a known reason.
+	op := "bangumi " + req.URL.Path
+	collection := strings.HasPrefix(req.URL.Path, "/v0/users/")
+	if collection {
+		op = "bangumi collection"
+	}
 	failed := func(code domain.Code, reason string) error {
-		return domain.E(code, "bangumi "+req.URL.Path, errors.New(reason))
+		return domain.E(code, op, errors.New(reason))
+	}
+	if err := req.Context().Err(); err != nil {
+		return networkError(err)
 	}
 	res, err := client.Do(req)
 	if err != nil {
+		if req.Context().Err() != nil {
+			return networkError(req.Context().Err())
+		}
 		var late interface{ Timeout() bool }
 		if errors.As(err, &late) && late.Timeout() {
 			return failed(domain.CodeTimeout, "no answer in time")
@@ -127,9 +162,22 @@ func (o OAuth) do(req *http.Request, out any) error {
 		return failed(domain.CodeUnavailable, "no connection")
 	}
 	defer res.Body.Close()
-	const limit = 64 << 10
+	limit := int64(64 << 10)
+	if collection {
+		if out == nil && res.StatusCode == http.StatusNoContent {
+			return nil
+		}
+		if out == nil || res.StatusCode != http.StatusOK {
+			return collectionStatus(res.StatusCode)
+		}
+		// A page of subjects or episodes includes metadata for every entry.
+		limit = 8 << 20
+	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || len(data) > limit {
+	if req.Context().Err() != nil {
+		return networkError(req.Context().Err())
+	}
+	if err != nil || int64(len(data)) > limit {
 		return failed(domain.CodeUnavailable, "unreadable answer")
 	}
 	var rejection struct{ Error string }
@@ -141,23 +189,6 @@ func (o OAuth) do(req *http.Request, out any) error {
 			return failed(domain.CodeInvalidArgument, rejection.Error)
 		}
 	}
-	if strings.HasPrefix(req.URL.Path, "/v0/users/") {
-		if res.StatusCode == 404 {
-			return failed(domain.CodeNotFound, "not collected")
-		}
-		if res.StatusCode == 400 {
-			return failed(domain.CodeInvalidArgument, "refused")
-		}
-		if res.StatusCode == 401 {
-			return failed(domain.CodeInvalidState, "unauthorized")
-		}
-		if out == nil {
-			if res.StatusCode == 204 {
-				return nil
-			}
-			return failed(domain.CodeUnavailable, fmt.Sprintf("status %d", res.StatusCode))
-		}
-	}
 	if res.StatusCode != http.StatusOK {
 		return failed(domain.CodeUnavailable, fmt.Sprintf("status %d", res.StatusCode))
 	}
@@ -167,14 +198,40 @@ func (o OAuth) do(req *http.Request, out any) error {
 	return nil
 }
 
-func (o OAuth) Rating(ctx context.Context, access, username string, subject int) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.bgm.tv/v0/users/%s/collections/%d", url.PathEscape(username), subject), nil)
-	if err != nil || username == "" || username == "." || username == ".." || subject <= 0 {
-		return 0, domain.E(domain.CodeInvalidArgument, "collection", nil)
+func (o OAuth) collectionRequest(ctx context.Context, access, method, path string, payload, out any) error {
+	if strings.TrimSpace(access) == "" {
+		return domain.E(domain.CodeInvalidArgument, "collection access", nil)
+	}
+	var body io.Reader
+	if payload != nil {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return domain.E(domain.CodeInvalidArgument, "collection payload", err)
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "https://api.bgm.tv/v0/users/"+path, body)
+	if err != nil {
+		return domain.E(domain.CodeInvalidArgument, "collection request", nil)
 	}
 	req.Header.Set("Authorization", "Bearer "+access)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return o.do(req, out)
+}
+
+func validUsername(username string) bool {
+	return strings.TrimSpace(username) != "" && username != "." && username != ".."
+}
+
+func (o OAuth) Rating(ctx context.Context, access, username string, subject int) (int, error) {
+	if !validUsername(username) || subject <= 0 {
+		return 0, domain.E(domain.CodeInvalidArgument, "collection", nil)
+	}
+	path := fmt.Sprintf("%s/collections/%d", url.PathEscape(username), subject)
 	var answer struct{ Rate *int }
-	if err = o.do(req, &answer); domain.CodeOf(err) == domain.CodeNotFound {
+	if err := o.collectionRequest(ctx, access, http.MethodGet, path, nil, &answer); domain.CodeOf(err) == domain.CodeNotFound {
 		return 0, nil
 	} else if err != nil {
 		return 0, err
@@ -194,12 +251,9 @@ func (o OAuth) SetRating(ctx context.Context, access string, subject, score, kin
 	if subject <= 0 || score < 0 || score > 10 || kind != 0 && (score == 0 || kind != 2 && kind != 3) {
 		return domain.E(domain.CodeInvalidArgument, "collection", nil)
 	}
-	body, _ := json.Marshal(struct {
+	body := struct {
 		Rate int `json:"rate"`
 		Type int `json:"type,omitempty"`
-	}{score, kind})
-	req, _ := http.NewRequestWithContext(ctx, method, fmt.Sprintf("https://api.bgm.tv/v0/users/-/collections/%d", subject), strings.NewReader(string(body)))
-	req.Header.Set("Authorization", "Bearer "+access)
-	req.Header.Set("Content-Type", "application/json")
-	return o.do(req, nil)
+	}{score, kind}
+	return o.collectionRequest(ctx, access, method, fmt.Sprintf("-/collections/%d", subject), body, nil)
 }
