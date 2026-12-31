@@ -40,12 +40,17 @@ func (d *desk) visitSubject(url string) {
 	}
 }
 
-// listedDetail is all that the calendar tells of e.
-func (d *desk) listedDetail(e schedule.Entry) *detail {
+func entrySubject(e schedule.Entry) domain.Subject {
 	sub := domain.Subject{ID: e.ID, CoverURL: e.Cover, Title: e.Title, Original: e.Original, Score: e.Score, Votes: e.Votes, URL: e.URL}
 	if !e.AirDate.IsZero() {
 		sub.AirDate = e.AirDate.Format(time.DateOnly)
 	}
+	return sub
+}
+
+// listedDetail is all that the calendar tells of e.
+func (d *desk) listedDetail(e schedule.Entry) *detail {
+	sub := entrySubject(e)
 	v := &detail{entry: &e, waiting: true}
 	d.describe(v, sub)
 	v.card.Series.CoverPath = d.calendarCover(e.Cover).Peek().file

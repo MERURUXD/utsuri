@@ -1,15 +1,19 @@
 package desktop
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
 	"utsuri/internal/domain"
+	"utsuri/internal/schedule"
 	"utsuri/internal/settings"
 )
 
@@ -96,5 +100,69 @@ func TestCollectionHiddenOnHome(t *testing.T) {
 	}
 	if got := (&collected{titles: v.titles, text: "星海"}).in(domain.FilterAll, false); len(got) != 2 {
 		t.Fatal("search did not recover hidden title")
+	}
+}
+
+func TestCollectionExploreAndListedDetail(t *testing.T) {
+	r := newExploreRig(t, func(searched) (int, []searchHit, int) { return 0, nil, 200 })
+	var week schedule.Week
+	week.Days[time.Monday] = []schedule.Entry{{ID: 82, Title: "蓝色山谷", Cover: "https://lain.bgm.tv/test.jpg", AirDate: time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)}}
+	r.open(week)
+	r.wait("蓝色山谷")
+	saved := make(chan domain.Collection, 2)
+	r.desk.calls.setCollection = func(ctx context.Context, sub domain.Subject, kind domain.CollectionType) error {
+		saved <- domain.Collection{Subject: sub, Type: kind}
+		return nil
+	}
+	if err := r.RightClick("蓝色山谷"); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"想看", "在看", "看过", "搁置", "抛弃"} {
+		if !slices.Contains(r.Menu(), label) {
+			t.Fatal(r.Menu())
+		}
+	}
+	if err := r.ChooseMenuItem("想看"); err != nil {
+		t.Fatal(err)
+	}
+	r.until("wish saved", func() bool { return len(saved) == 1 && !r.desk.savingCollection[82] })
+	if got := <-saved; got.Subject.ID != 82 || got.Type != domain.Wish || got.Subject.AirDate != "2025-01-02" || got.Subject.CoverURL != week.Days[time.Monday][0].Cover {
+		t.Fatal(got)
+	}
+	r.press("蓝色山谷")
+	r.see("在 Bangumi 查看")
+	r.see("重试")
+	r.rest()
+	if r.named("喜欢") {
+		t.Fatal("local favorite without a series")
+	}
+	r.press("更多")
+	r.rest()
+	r.press("在看")
+	r.until("doing saved", func() bool { return len(saved) == 1 })
+	if got := <-saved; got.Subject.ID != 82 || got.Type != domain.Doing {
+		t.Fatal(got)
+	}
+}
+
+func TestCollectionMenuAndLocalFavorite(t *testing.T) {
+	r := wallRig(t, []wallShow{{name: "云海", ago: 1}})
+	saved := make(chan domain.Collection, 2)
+	r.desk.calls.setCollection = func(ctx context.Context, sub domain.Subject, kind domain.CollectionType) error {
+		saved <- domain.Collection{Subject: sub, Type: kind}
+		return nil
+	}
+	if err := r.RightClick("云海，未看"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(r.Menu(), "喜欢（仅本机）") {
+		t.Fatal(r.Menu())
+	}
+	if err := r.ChooseMenuItem("收藏状态", "抛弃"); err != nil {
+		t.Fatal(err)
+	}
+	r.until("drop saved", func() bool { return len(saved) == 1 })
+	if got := <-saved; got.Subject.ID != 100 || got.Type != domain.Dropped || r.desk.shelf.Peek().cards[0].Series.Favorite {
+		t.Fatal(got)
 	}
 }

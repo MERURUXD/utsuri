@@ -394,7 +394,7 @@ func (p *explorePage) bookmark(v *ui.Store[show], size float32, place ...s.Attr)
 
 func (p *explorePage) tile(v *ui.Store[show], in s.Attr) {
 	ui.Box().Style(s.MinWidth(0), settle).Children(func() {
-		ui.ButtonBase().Group().Label(p.label(v)).OnClick(func() { p.openShow(v.Peek()) }).Style(
+		ui.ButtonBase().Group().Label(p.label(v)).OnClick(func() { p.openShow(v.Peek()) }).ContextMenu(p.showMenu(v)).Style(
 			s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(s.Fill), s.Radius(12), in,
 		).Children(func() {
 			ui.Box().Style(s.Width(s.Fill), s.AspectRatio(2.0/3), s.NoShrink(true), raise, s.GroupHover(s.Y(-3))).Children(func() { p.picture(v) })
@@ -434,7 +434,7 @@ func (p *explorePage) picture(v *ui.Store[show]) {
 func (p *explorePage) card(v *ui.Store[show], in s.Attr) {
 	ui.Box().Style(s.MinWidth(0), settle).Children(func() {
 		ui.Box().Style(in).Children(func() {
-			ui.ButtonBase().Label(p.label(v)).OnClick(func() { p.openShow(v.Peek()) }).Style(
+			ui.ButtonBase().Label(p.label(v)).OnClick(func() { p.openShow(v.Peek()) }).ContextMenu(p.showMenu(v)).Style(
 				s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Center), s.Width(s.Fill), s.Height(76), s.Padding(0, 16), s.Gap(2), s.Radius(14),
 				s.Background(surface), s.Shadow(rest), raise, s.Hover(s.Shadow(lift), s.Y(-2)), s.Pressed(s.Y(0)),
 			).Children(func() {

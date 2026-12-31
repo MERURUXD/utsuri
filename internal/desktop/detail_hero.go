@@ -725,7 +725,7 @@ func (d *desk) seriesHeroBackdrop(r route, art *ui.Signal[*domain.Artwork], late
 	})
 }
 
-func (d *desk) seriesHeroText(v *detail, stateA bool, hasBackdrop bool, darkHero bool, windowDark bool, logo *chosenLogo, expanded *ui.Signal[bool], clamped *ui.Signal[bool], dlg *editDialog, choose func()) {
+func (d *desk) seriesHeroText(v *detail, stateA bool, hasBackdrop bool, darkHero bool, windowDark bool, logo *chosenLogo, expanded *ui.Signal[bool], clamped *ui.Signal[bool], tab *ui.Signal[int], dlg *editDialog, choose func()) {
 	c := ui.Current()
 	m := d.heroMetricsPeek()
 	room := d.roomPeek()
@@ -884,7 +884,7 @@ func (d *desk) seriesHeroText(v *detail, stateA bool, hasBackdrop bool, darkHero
 			}
 
 			// Action buttons row (never wraps).
-			d.heroButtons(v, m, hasBackdrop, dlg, choose)
+			d.heroButtons(v, m, hasBackdrop, tab, dlg, choose)
 
 			// Progress and follow status line.
 			d.heroStatusLine(v, m, darkHero)
@@ -997,7 +997,7 @@ func seriesKindWord(k domain.SeriesKind) string {
 	return ""
 }
 
-func (d *desk) heroButtons(v *detail, m heroMetrics, hasBackdrop bool, dlg *editDialog, choose func()) {
+func (d *desk) heroButtons(v *detail, m heroMetrics, hasBackdrop bool, tab *ui.Signal[int], dlg *editDialog, choose func()) {
 	c := v.card
 	sub := v.meta.Subject
 	if sub.ID > 0 {
@@ -1030,10 +1030,8 @@ func (d *desk) heroButtons(v *detail, m heroMetrics, hasBackdrop bool, dlg *edit
 
 	// Estimate row width so the row never wraps; collapse follow to icon when tight.
 	playW := ui.Current().ShapeText(playLabel, s.Of(s.FontSize(15), s.FontWeight(s.Semibold)), 0).Width + 62
-	iconCount := 2 // heart + more
-	if v.entry != nil {
-		iconCount = 1
-	} else if showDownload {
+	iconCount := 2 // heart or external link, and more
+	if v.entry == nil && showDownload {
 		iconCount++
 	}
 	neededWithLabel := playW + 8 + 106 + float32(iconCount)*48
@@ -1052,8 +1050,12 @@ func (d *desk) heroButtons(v *detail, m heroMetrics, hasBackdrop bool, dlg *edit
 	ui.Row().Style(s.Gap(4), s.Height(44), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		if v.entry != nil {
 			onBangumi := func() { d.visitSubject(sub.URL) }
+			more := func() {
+				iconButton("更多", iconMore, 44, nil).PopoverMenuButton(func(menu *ui.Menu) { d.collectionItems(menu, sub) })
+			}
 			if !showDownload {
 				heroButton(playLabel, iconExternal, false, onBangumi).Disabled(!ui.SafeToOpen(sub.URL))
+				more()
 				return
 			}
 			heroButton(playLabel, iconDownload, false, func() { d.showReleases(sub) })
@@ -1062,6 +1064,7 @@ func (d *desk) heroButtons(v *detail, m heroMetrics, hasBackdrop bool, dlg *edit
 				d.heroFollowButton(sub, compactFollow)
 			}
 			iconButton("在 Bangumi 查看", iconExternal, 44, onBangumi).Disabled(!ui.SafeToOpen(sub.URL))
+			more()
 			return
 		}
 		heroButton(playLabel, iconPlay, false, func() {
@@ -1081,6 +1084,7 @@ func (d *desk) heroButtons(v *detail, m heroMetrics, hasBackdrop bool, dlg *edit
 			watchLabel = "全部标记为未看"
 		}
 		iconButton("更多", iconMore, 44, nil).PopoverMenuButton(func(menu *ui.Menu) {
+			d.seasonCollectionMenu(menu, v, tab.Peek())
 			menu.Item(watchLabel).Disabled(c.Episodes == 0).OnClick(func() { d.watchAll(c.Series.ID, !all) })
 			menu.Item("从第 1 集重看").Disabled(c.Playable == 0).OnClick(func() { d.playFirst(v) })
 			for _, e := range v.eps {

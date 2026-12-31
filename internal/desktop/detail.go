@@ -48,6 +48,7 @@ type detailCalls struct {
 	seasons          func([]domain.EpisodeView, domain.Metadata) []app.Season
 	rating           func(context.Context, int) (domain.Rating, error)
 	rate             func(context.Context, int, int) error
+	setCollection    func(context.Context, domain.Subject, domain.CollectionType) error
 	syncRatings      func(context.Context) error
 	pullRating       func(context.Context, int) (bool, error)
 	fetchListedStill func(context.Context, domain.Metadata, int) (domain.Still, error)
@@ -56,7 +57,7 @@ type detailCalls struct {
 }
 
 func callsOf(a *app.App) detailCalls {
-	return detailCalls{a.ArtworkAvailable, a.Artwork, a.FetchArtwork, a.FetchStill, a.Seasons, a.Rating, a.Rate, a.SyncRatings, a.PullRating, a.FetchListedStill, a.SubjectArtwork, a.FetchSubjectArtwork}
+	return detailCalls{a.ArtworkAvailable, a.Artwork, a.FetchArtwork, a.FetchStill, a.Seasons, a.Rating, a.Rate, a.SetCollection, a.SyncRatings, a.PullRating, a.FetchListedStill, a.SubjectArtwork, a.FetchSubjectArtwork}
 }
 
 const folded = 24 // episodes of a long season shown at first
@@ -468,7 +469,7 @@ func (d *desk) seriesPage(r route) {
 							ui.Box().Style(s.Height(func() s.Length { return s.Px(d.heroMetrics().textBottom) }))
 							return
 						}
-						d.seriesHeroText(k.v, k.stateA, k.hasBackdrop, k.darkHero, k.windowDark, k.logo, expanded, clamped, dlg, choose)
+						d.seriesHeroText(k.v, k.stateA, k.hasBackdrop, k.darkHero, k.windowDark, k.logo, expanded, clamped, tab, dlg, choose)
 					})
 
 					// Episodes and Ratings+Facts sections.
@@ -489,9 +490,9 @@ func seriesScroll(id domain.SeriesID) string { return "series/" + strconv.Format
 
 // heart answers a press by swelling for a moment.
 func (d *desk) heart(v domain.Series) {
-	tip := "收藏"
+	tip := "喜欢"
 	if v.Favorite {
-		tip = "取消收藏"
+		tip = "取消喜欢"
 	}
 	iconButton(tip, func() *mark {
 		if v.Favorite {

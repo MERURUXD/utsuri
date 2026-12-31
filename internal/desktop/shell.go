@@ -163,7 +163,7 @@ func filterName(f domain.SeriesFilter) string {
 	case domain.FilterWatched:
 		return "看完"
 	case domain.FilterFavorite:
-		return "收藏"
+		return "喜欢"
 	}
 	return "全部"
 }

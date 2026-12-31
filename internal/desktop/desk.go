@@ -115,17 +115,18 @@ type desk struct {
 	loads   guard
 	scans   sync.Mutex // one scan at a time
 
-	account     *ui.Signal[accountView]
-	expireLogin func()
-	metadata    metadataSync
-	artwork     artworkSync
-	downloads   downloadView
-	follows     followView
-	history     *historyView
-	calls       detailCalls
-	darkHero    *ui.Signal[domain.SeriesID] // whose page has a dark picture under the bar
-	artCache    *artAnalysisCache
-	backdrops   *ui.Signal[int] // bumped when a cached series backdrop changes
+	savingCollection map[int]bool
+	account          *ui.Signal[accountView]
+	expireLogin      func()
+	metadata         metadataSync
+	artwork          artworkSync
+	downloads        downloadView
+	follows          followView
+	history          *historyView
+	calls            detailCalls
+	darkHero         *ui.Signal[domain.SeriesID] // whose page has a dark picture under the bar
+	artCache         *artAnalysisCache
+	backdrops        *ui.Signal[int] // bumped when a cached series backdrop changes
 
 	prefs  *ui.Signal[settings.Settings]
 	shades *ui.Signal[shades] // the accent on show

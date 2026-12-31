@@ -122,7 +122,7 @@ func (d *desk) unfilled(filter domain.SeriesFilter) blank {
 	case domain.FilterWatched:
 		return blank{duo(duoCheck, 48), "没有看完的番剧", "", browse}
 	case domain.FilterFavorite:
-		return blank{duo(duoHeart, 48), "没有收藏", "在番剧页点心形收藏", browse}
+		return blank{duo(duoHeart, 48), "没有喜欢", "在番剧页点心形，仅保存在本机", browse}
 	}
 	return blank{duo(duoCheck, 48), "全部看过", "", nil}
 }
@@ -152,12 +152,17 @@ func (d *desk) titleMenu(t app.Title, dlg *editDialog) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
 		m.Item("打开番剧页").OnClick(func() { d.openTitle(t, "") })
 		if owned {
-			label := "收藏"
+			label := "喜欢（仅本机）"
 			if c.Series.Favorite {
-				label = "取消收藏"
+				label = "取消喜欢（仅本机）"
 			}
 			m.Item(label).OnClick(func() { d.favorite(c.Series) })
 		}
+		sub := t.Subject()
+		if owned && sub.ID == 0 {
+			sub = d.seriesSubject(c.Series.ID)
+		}
+		d.collectionMenu(m, sub)
 		if t.Follow != nil {
 			d.followItems(m, *t.Follow)
 		}
