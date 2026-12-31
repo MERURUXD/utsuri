@@ -260,7 +260,7 @@ func (d *desk) appearance() {
 				ui.Text(v[1]).Style(s.TextAlign(s.Center), s.FontWeight(s.Semibold), s.FontSize(13), s.FixedLineHeight(20))
 			})
 		}
-	}).Label("外观").Style(s.Direction(s.Horizontal), s.Gap(12), s.Padding(12, rowInset))
+	}).Label("外观").FocusGroup(ui.Horizontal|ui.Vertical).Style(s.Direction(s.Horizontal), s.Gap(12), s.Padding(12, rowInset))
 }
 
 func (d *desk) general(*ui.Context) {

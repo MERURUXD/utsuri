@@ -307,13 +307,13 @@ func (d *desk) accents() {
 	}
 	ui.Row().Style(s.MinHeight(52), s.Padding(6, 14), s.Gap(8)).Children(func() {
 		ui.Text("强调色").Style(s.FontWeight(s.Medium), s.Grow(1))
-		ui.Row().Role(ui.RoleRadioGroup).Label("强调色").Style(s.Gap(4)).Children(func() {
+		ui.RadioGroup(func() {
 			swatch("默认", func() bool { return is(settings.AccentDefault) }, func() shades { return standard }).OnClick(func() { use(settings.AccentDefault) })
 			for _, v := range presets {
 				look := shadesOf(s.Hex(v.color))
 				swatch(v.name, func() bool { return is(v.color) }, func() shades { return look }).OnClick(func() { use(v.color) })
 			}
-		})
+		}).Label("强调色").FocusGroup(ui.Horizontal|ui.Vertical).Style(s.Direction(s.Horizontal), s.Gap(4))
 		open := ui.NewSignal(false)
 		toggle := func() { open.Set(!open.Peek()) }
 		ui.Show(own, func() {

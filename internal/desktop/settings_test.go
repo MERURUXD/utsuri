@@ -47,6 +47,19 @@ func TestSettingsKeyboardNavigation(t *testing.T) {
 		if !ok || !radio.Checked || !radio.Focused || r.prefs.Get().Appearance != step.value {
 			t.Fatalf("appearance after %v: %+v, saved %q", step.key, radio, r.prefs.Get().Appearance)
 		}
+		w.Key(ui.Shift, ui.KeyTab)
+		w.Key(0, ui.KeyTab)
+		if !w.Focused(step.name) {
+			t.Fatalf("returning to Appearance lost the checked choice %q", step.name)
+		}
+	}
+	w.Key(0, ui.KeyTab)
+	w.Key(0, ui.KeyHome)
+	w.Key(0, ui.KeyRight)
+	w.Key(ui.Shift, ui.KeyTab)
+	w.Key(0, ui.KeyTab)
+	if !w.Focused(presets[0].name) || r.prefs.Get().Accent != presets[0].color {
+		t.Fatal("returning to Accent lost the chosen color")
 	}
 	if len(w.Untracked()) != 0 || len(w.StaticEffects()) != 0 {
 		t.Fatal(w.Untracked(), w.StaticEffects())
