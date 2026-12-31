@@ -86,6 +86,76 @@ func holdPlayerCommands(p *player) func() {
 	return func() { close(release) }
 }
 
+func TestPlayerDoubleClick(t *testing.T) {
+	for _, action := range []string{"opening", "playing", "paused", "next", "space", "late report"} {
+		t.Run(action, func(t *testing.T) {
+			ready := make(chan struct{})
+			m := playback.NewMock()
+			r := newRigWith(t, func(d *app.Deps, _ string) {
+				d.Engine = func() (playback.Backend, error) {
+					select {
+					case <-ready:
+					case <-t.Context().Done():
+					}
+					return m, nil
+				}
+			}, "星海")
+			r.see("开始播放")
+			r.press("开始播放")
+			r.until("picture covers the page", r.desk.under.Peek)
+			p := r.desk.player.Peek()
+			if action != "opening" {
+				close(ready)
+				r.until("playing", p.playing)
+			}
+			if action == "paused" {
+				r.Key(0, ui.KeySpace)
+				r.until("paused", func() bool { return p.snap.Peek().State == playback.StatePaused && m.State().Paused })
+			}
+
+			full := 0
+			r.desk.ToggleFullScreen = func() { full++ }
+			at := ui.Point{X: 500, Y: 380}
+			// Both presses can see the same snapshot even when the queue changes files.
+			release := holdPlayerCommands(p)
+			r.ClickAt(at)
+			switch action {
+			case "opening":
+				close(ready)
+				r.until("playing between clicks", p.playing)
+			case "next":
+				r.Key(0, ui.KeyN)
+			case "space":
+				r.Key(0, ui.KeySpace)
+			case "late report":
+				release()
+				r.until("first press paused", func() bool { return m.State().Paused && !p.playing() })
+				emitPlayerEvent(t, m, playback.EventPaused, playback.OutcomeNone)
+				r.until("late playing report", p.playing)
+			}
+			r.PressButton(at, 0, 2)
+			r.ReleaseButton(at, 0)
+			if action != "late report" {
+				release()
+			}
+			if action == "next" {
+				r.until("next loaded", func() bool { return p.snap.Peek().Index == 1 && p.snap.Peek().State != playback.StateOpening })
+			}
+			r.Key(0, ui.KeyM)
+			r.until("commands drained", func() bool { return m.State().Muted })
+			// Wait for the backend reports as well as the commands they answer.
+			if err := m.Emit(t.Context(), playback.Event{Generation: p.snap.Peek().Generation, Kind: playback.EventPosition, Position: time.Second}); err != nil {
+				t.Fatal(err)
+			}
+			r.until("reports drained", func() bool { return p.snap.Peek().Position == time.Second })
+			wantPaused := action == "paused" || action == "space"
+			if full != 1 || m.State().Paused != wantPaused || (p.snap.Peek().State == playback.StatePaused) != wantPaused {
+				t.Fatalf("double click: fullscreen toggles %d, paused %t, state %v", full, m.State().Paused, p.snap.Peek().State)
+			}
+		})
+	}
+}
+
 func TestPlayerNextOnlyOnce(t *testing.T) {
 	r, p, m := heldPlayer(t)
 	emitPlayerEvent(t, m, playback.EventEnded, playback.OutcomeEOF)

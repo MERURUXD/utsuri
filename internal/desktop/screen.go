@@ -156,7 +156,7 @@ func (p *player) stage() {
 			if e.Clicks == 2 {
 				p.ToggleFullScreen()
 			}
-			p.toggle()
+			p.togglePlayback(e.Clicks)
 		})
 		wait := func() bool {
 			v := p.snap.Get()

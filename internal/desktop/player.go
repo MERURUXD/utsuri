@@ -55,6 +55,10 @@ type player struct {
 	work   chan func(context.Context) // commands, run in order
 	once   sync.Once
 
+	// The first picture press, read and written only on the command queue.
+	clickGeneration playback.Generation
+	clickState      playback.State
+
 	mu     sync.Mutex
 	pb     *app.Playback // under mu until open is set, then fixed
 	closed bool          // under mu
@@ -382,11 +386,37 @@ func (p *player) doFor(g playback.Generation, fn func(context.Context, *app.Play
 
 func (p *player) playing() bool { return p.snap.Get().State == playback.StatePlaying }
 
-func (p *player) toggle() {
-	if p.err.Peek() == nil && p.end.Peek() == endNone {
-		p.do(func(ctx context.Context, pb *app.Playback) error { return pb.Toggle(ctx) })
-	}
+func (p *player) toggle() { p.togglePlayback(0) }
+
+// clicks is the picture's click count, or zero for a button or shortcut.
+func (p *player) togglePlayback(clicks int) {
 	p.wake()
+	if p.err.Peek() != nil || p.end.Peek() != endNone {
+		return
+	}
+	p.do(func(ctx context.Context, pb *app.Playback) error {
+		switch clicks {
+		case 1:
+			// The command queue can be a file ahead of the window.
+			s := pb.Snapshot()
+			p.clickGeneration, p.clickState = s.Generation, s.State
+		case 2:
+			if p.clickGeneration != pb.Snapshot().Generation {
+				return nil
+			}
+			// A late pause report can make a second toggle repeat the first.
+			switch p.clickState {
+			case playback.StatePlaying:
+				return pb.Play(ctx)
+			case playback.StatePaused:
+				return pb.Pause(ctx)
+			}
+		default:
+			// Keep a Space press between the two clicks.
+			p.clickState = ""
+		}
+		return pb.Toggle(ctx)
+	})
 }
 
 // now is the position to show: a seek shows where it goes at once.
