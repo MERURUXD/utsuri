@@ -61,7 +61,7 @@ func ringSampleLinear(p vec2, r float) vec3 {
 	return v / 24.0
 }
 func wideSample(p vec2, wideR float, hasCenter bool, center vec3, phase vec2) vec3 {
-	// 预模糊已覆盖整个采样半径时，额外的八个采样点都落在中心。
+	// Once the backdrop supplies the full blur, all eight taps hit the center.
 	if wideR == 0.0 {
 		if hasCenter {
 			return center

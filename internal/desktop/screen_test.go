@@ -165,13 +165,17 @@ func TestPlayerPanelLeavesPictureOutsideUntinted(t *testing.T) {
 	y := int(panel.Y + panel.H/2)
 	outside := r.Image().RGBAAt(20, y)
 	// The gap between the two rows belongs to the panel, even where
-	// there are no buttons. It becomes opaque with reduced transparency.
+	// there are no buttons. Both accessibility settings make it opaque.
 	p.wake()
 	r.SetPreferences(ui.Preferences{ReduceTransparency: true})
 	r.Advance(enterTime)
 	x := int(panel.X + panel.W/2)
 	gap := int(r.at("播放或暂停").Y) - 5
 	solid := r.Image().RGBAAt(x, gap)
+	p.wake()
+	r.SetPreferences(ui.Preferences{HighContrast: true})
+	r.Advance(enterTime)
+	contrast := r.Image().RGBAAt(x, gap)
 	p.bar.Set(false)
 	r.Advance(time.Second)
 	picture := r.Image().RGBAAt(20, y)
@@ -180,6 +184,9 @@ func TestPlayerPanelLeavesPictureOutsideUntinted(t *testing.T) {
 	}
 	if solid == r.Image().RGBAAt(x, gap) {
 		t.Error("no solid backing behind the controls with reduced transparency")
+	}
+	if contrast == r.Image().RGBAAt(x, gap) {
+		t.Error("no solid backing behind the controls with high contrast")
 	}
 }
 
