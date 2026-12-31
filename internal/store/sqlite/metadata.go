@@ -273,7 +273,7 @@ func (s *Store) mergeMetadata(ctx context.Context, tx *sql.Tx, into, from domain
 		if m.Subject.ID == 0 {
 			continue
 		}
-		eps, err := views(ctx, tx, "WHERE e.series_id=?", m.id)
+		eps, err := views(ctx, tx, 0, "WHERE e.series_id=?", m.id)
 		if err != nil {
 			return err
 		}

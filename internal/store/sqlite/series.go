@@ -105,9 +105,9 @@ func (s *Store) cards(ctx context.Context, q domain.SeriesQuery, id *domain.Seri
 			index[v.ID] = &summary{SeriesCard: domain.SeriesCard{Series: v}}
 		}
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+episodeCols+`,coalesce(w.watched,0),w.watched_at,
+	rows, err := tx.QueryContext(ctx, "SELECT "+episodeCols+`,coalesce(b.watched,w.watched,0),`+watchTimeSQL+`,
  EXISTS(SELECT 1 FROM episode_assets l JOIN sources x ON x.asset_id=l.asset_id JOIN library_roots r ON r.id=x.root_id WHERE l.episode_id=e.id AND x.available AND r.online),
- EXISTS(SELECT 1 FROM episode_assets l JOIN progress p ON p.asset_id=l.asset_id WHERE l.episode_id=e.id AND p.position>0 AND NOT p.completed)`+episodeFrom+episodes+episodeOrder, args...)
+ EXISTS(SELECT 1 FROM episode_assets l JOIN progress p ON p.asset_id=l.asset_id WHERE l.episode_id=e.id AND p.position>0 AND NOT p.completed)`+episodeFrom+episodes+episodeOrder, append([]any{s.owner.Load()}, args...)...)
 	if err != nil {
 		return nil, fail(err)
 	}
@@ -247,15 +247,17 @@ func (s *Store) unfinished(ctx context.Context, away bool) ([]domain.ContinueIte
 	disconnected := func(a domain.AssetView) bool {
 		return a.Path == "" && slices.ContainsFunc(a.Sources, func(src domain.MediaSource) bool { return offline[src.RootID] })
 	}
+	owner := s.owner.Load()
 	series, err := collect(ctx, tx, readSeries, "SELECT "+seriesCols+` FROM series s WHERE s.id IN (
  SELECT e.series_id FROM episodes e JOIN episode_watch w ON w.episode_id=e.id WHERE w.watched
- UNION SELECT e.series_id FROM progress p JOIN episode_assets l ON l.asset_id=p.asset_id JOIN episodes e ON e.id=l.episode_id WHERE p.completed OR p.position>0)`)
+ UNION SELECT e.series_id FROM episodes e JOIN sync_projection b ON b.episode_id=e.id WHERE b.owner=? AND b.watched
+ UNION SELECT e.series_id FROM progress p JOIN episode_assets l ON l.asset_id=p.asset_id JOIN episodes e ON e.id=l.episode_id WHERE p.completed OR p.position>0)`, owner)
 	if err != nil {
 		return nil, err
 	}
 	var out []domain.ContinueItem
 	for _, v := range series {
-		eps, err := views(ctx, tx, "WHERE e.series_id=?", v.ID)
+		eps, err := views(ctx, tx, owner, "WHERE e.series_id=?", v.ID)
 		if err != nil {
 			return nil, err
 		}

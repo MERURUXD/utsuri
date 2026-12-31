@@ -38,13 +38,13 @@ func TestSeriesPageMigration(t *testing.T) {
 	if !saved {
 		t.Fatal("save")
 	}
-	check(t, s.SaveRating(ctx, domain.Rating{Subject: 42, Score: 9, At: time.Now()}))
+	check(t, s.EditSync(ctx, 0, []int{42}, 0, func(r *domain.SyncRecord) { r.Score = domain.SyncValue{Value: 9, Dirty: true} }))
 	check(t, s.MergeSeries(ctx, 2, 1))
-	r, err := s.LoadRating(ctx, 42)
+	r, err := s.SyncRecord(ctx, 0, 42)
 	check(t, err)
 	art, err := s.LoadArtwork(ctx, 1)
 	check(t, err)
-	if !r.Pending || r.Score != 9 || art.ID != 0 {
+	if !r.Pending() || r.Score.Value != 9 || art.ID != 0 {
 		t.Fatal(r, art)
 	}
 }

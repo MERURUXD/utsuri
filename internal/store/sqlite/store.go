@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	driver "modernc.org/sqlite"
@@ -31,6 +32,7 @@ type Options struct {
 }
 
 type Store struct {
+	owner  atomic.Int64
 	db     *sql.DB
 	key    func(string) string
 	policy watch.Policy

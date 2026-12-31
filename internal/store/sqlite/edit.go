@@ -244,6 +244,7 @@ func mergeEpisode(ctx context.Context, tx *sql.Tx, into, from domain.EpisodeID) 
 	for _, q := range []string{
 		"UPDATE OR IGNORE episode_assets SET episode_id=? WHERE episode_id=?",
 		"UPDATE history SET episode_id=? WHERE episode_id=?",
+		"UPDATE OR IGNORE sync_watch SET episode=? WHERE episode=?",
 		// Keep what either side knows. On a disagreement a manual value wins.
 		`UPDATE episodes AS e SET
  title=CASE WHEN e.title='' OR x.origin='manual' AND e.origin<>'manual' AND x.title<>'' THEN x.title ELSE e.title END,

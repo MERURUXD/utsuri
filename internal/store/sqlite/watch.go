@@ -80,6 +80,15 @@ func (s *Store) SaveCheckpoint(ctx context.Context, c watch.Checkpoint) error {
 			return err
 		}
 		if c.Completed {
+			owner := s.owner.Load()
+			// One file spanning several episodes has no per-episode coverage.
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO sync_watch(owner,episode,watched,manual,at)
+ SELECT ?,min(episode_id),1,0,? FROM episode_assets WHERE asset_id=? HAVING count(*)=1`, owner, c.At.UnixMilli(), p.AssetID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "DELETE FROM sync_projection WHERE episode_id IN (SELECT episode_id FROM episode_assets WHERE asset_id=?) AND owner=?", p.AssetID, owner); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO episode_watch SELECT episode_id,1,1,'auto',?,? FROM episode_assets WHERE asset_id=? ON CONFLICT(episode_id) DO UPDATE SET watched=1,count=count+1,origin='auto',watched_at=excluded.watched_at,updated_at=excluded.updated_at`, c.At.UnixMilli(), c.At.UnixMilli(), p.AssetID); err != nil {
 				return fail(err)
 			}
@@ -99,6 +108,14 @@ func (s *Store) RecoverHistory(ctx context.Context) (int, error) {
 
 func (s *Store) SetWatched(ctx context.Context, id domain.EpisodeID, watched bool, at time.Time) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
+		owner := s.owner.Load()
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO sync_watch(owner,episode,watched,manual,at)
+ SELECT ?,id,?,1,? FROM episodes WHERE id=?`, owner, watched, at.UnixMilli(), id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM sync_projection WHERE owner=? AND episode_id=?", owner, id); err != nil {
+			return err
+		}
 		var when any
 		if watched {
 			when = at.UnixMilli()

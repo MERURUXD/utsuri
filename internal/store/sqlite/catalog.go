@@ -119,7 +119,9 @@ func compareAssets(a, b domain.AssetView) int {
 }
 
 const episodeOrder = ` ORDER BY t.number NULLS LAST,e.kind IN ('ncop','nced','other'),e.kind!='regular',e.number NULLS LAST,e.id`
-const episodeFrom = ` FROM episodes e LEFT JOIN seasons t ON e.season_id=t.id LEFT JOIN episode_watch w ON w.episode_id=e.id `
+const episodeFrom = ` FROM episodes e LEFT JOIN seasons t ON e.season_id=t.id LEFT JOIN episode_watch w ON w.episode_id=e.id
+ LEFT JOIN sync_projection b ON b.episode_id=e.id AND b.owner=? `
+const watchTimeSQL = "CASE WHEN b.watched IS NULL THEN w.watched_at WHEN b.watched THEN b.at END"
 
 func readView(r row) (domain.EpisodeView, error) {
 	var v domain.EpisodeView
@@ -142,8 +144,8 @@ func readView(r row) (domain.EpisodeView, error) {
 	return v, nil
 }
 
-func views(ctx context.Context, tx *sql.Tx, where string, args ...any) ([]domain.EpisodeView, error) {
-	eps, err := collect(ctx, tx, readView, "SELECT "+episodeCols+`,t.number,t.title,coalesce(w.watched,0),coalesce(w.count,0),coalesce(w.origin,''),w.watched_at,w.updated_at`+episodeFrom+where+episodeOrder, args...)
+func views(ctx context.Context, tx *sql.Tx, owner int64, where string, args ...any) ([]domain.EpisodeView, error) {
+	eps, err := collect(ctx, tx, readView, "SELECT "+episodeCols+`,t.number,t.title,coalesce(b.watched,w.watched,0),coalesce(w.count,0),coalesce(w.origin,''),`+watchTimeSQL+`,coalesce(b.at,w.updated_at)`+episodeFrom+where+episodeOrder, append([]any{owner}, args...)...)
 	if err != nil || len(eps) == 0 {
 		return eps, err
 	}
@@ -177,7 +179,7 @@ func (s *Store) Episodes(ctx context.Context, id domain.SeriesID) ([]domain.Epis
 		return nil, fail(err)
 	}
 	defer tx.Rollback()
-	return views(ctx, tx, "WHERE e.series_id=?", id)
+	return views(ctx, tx, s.owner.Load(), "WHERE e.series_id=?", id)
 }
 
 func (s *Store) EpisodeByID(ctx context.Context, id domain.EpisodeID) (domain.EpisodeView, error) {
@@ -186,7 +188,7 @@ func (s *Store) EpisodeByID(ctx context.Context, id domain.EpisodeID) (domain.Ep
 		return domain.EpisodeView{}, fail(err)
 	}
 	defer tx.Rollback()
-	list, err := views(ctx, tx, "WHERE e.id=?", id)
+	list, err := views(ctx, tx, s.owner.Load(), "WHERE e.id=?", id)
 	if err != nil {
 		return domain.EpisodeView{}, err
 	}
