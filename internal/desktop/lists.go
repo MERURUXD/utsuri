@@ -26,6 +26,25 @@ func (d *desk) column(name string, fn func()) {
 	})
 }
 
+// Ignore source timestamps and progress in the form key. A concurrent
+// scan can refresh either while the user is typing into the same file.
+type pendingFile struct {
+	id         domain.AssetID
+	name, path string
+}
+
+func (d *desk) pendingFiles() []pendingFile {
+	shelf := d.shelf.Get()
+	if shelf == nil {
+		return nil
+	}
+	files := make([]pendingFile, 0, len(shelf.pending))
+	for _, a := range shelf.pending {
+		files = append(files, pendingFile{a.Asset.ID, a.Asset.OriginalName, a.Path})
+	}
+	return files
+}
+
 func (d *desk) pendingPage() {
 	ui.DynamicOn(func() int {
 		if v := d.shelf.Get(); v != nil {
@@ -39,21 +58,21 @@ func (d *desk) pendingPage() {
 		case 1:
 			d.column("pending", func() {
 				ui.Column().Style(s.Gap(14)).Children(func() {
-					ui.For(func() []domain.AssetView { return d.shelf.Get().pending }, func(a domain.AssetView) domain.AssetID { return a.Asset.ID }, d.confirm)
+					ui.For(d.pendingFiles, func(a pendingFile) domain.AssetID { return a.id }, d.confirm)
 				})
 			})
 		}
 	})
 }
 
-func (d *desk) confirm(a domain.AssetView) {
+func (d *desk) confirm(a pendingFile) {
 	initial := struct{ title, season, number, kind string }{season: "1", kind: string(domain.EpisodeRegular)}
 	form := newAssignForm(initial.title, initial.season, initial.number, domain.EpisodeKind(initial.kind))
 	busy := ui.NewSignal(false)
 	guess := ui.NewSignal("正在识别…")
-	if a.Path != "" {
+	if a.path != "" {
 		d.run(func(ctx context.Context) func() {
-			v, err := d.App.Inspect(ctx, a.Path)
+			v, err := d.App.Inspect(ctx, a.path)
 			return func() {
 				p := v.Parsed
 				if err != nil || p.Title == "" && len(p.Episodes) == 0 {
@@ -101,7 +120,7 @@ func (d *desk) confirm(a domain.AssetView) {
 		}
 		busy.Set(true)
 		d.run(func(ctx context.Context) func() {
-			err := d.App.AssignByTitle(ctx, a.Asset.ID, target.title, target.episode, target.season)
+			err := d.App.AssignByTitle(ctx, a.id, target.title, target.episode, target.season)
 			return func() {
 				busy.Set(false)
 				if err != nil {
@@ -116,10 +135,10 @@ func (d *desk) confirm(a domain.AssetView) {
 	ui.Column().Style(s.Background(surface), s.Radius(16), s.Padding(18, 20), s.Gap(14), s.Shadow(rest), settle).Children(func() {
 		ui.Row().Style(s.Gap(14)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(3)).Children(func() {
-				ui.Text(a.Asset.OriginalName).Tooltip(home(a.Path)).Style(strong, cut)
+				ui.Text(a.name).Tooltip(home(a.path)).Style(strong, cut)
 				ui.Text(guess.Get).Style(s.FontSize(13), s.TextColor(muted))
 			})
-			plainButton("直接播放", iconPlay, func() { d.play(app.PlayRequest{Path: a.Path}, heroKey{}) }).Disabled(a.Path == "")
+			plainButton("直接播放", iconPlay, func() { d.play(app.PlayRequest{Path: a.path}, heroKey{}) }).Disabled(a.path == "")
 		})
 		ui.Row().Style(s.Gap(16), s.Wrap(true)).Children(func() {
 			d.assignTitleField(form, send)

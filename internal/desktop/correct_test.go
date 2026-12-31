@@ -675,7 +675,18 @@ func TestPendingGuessKeepsWhatWasTyped(t *testing.T) {
 			r.see("1 个文件待确认")
 			r.press("1 个文件待确认")
 			r.see("正在识别…")
+			// Finish the page transition while the probe is still blocked.
+			r.rest()
 			clearAndType(r, typed.field, typed.text)
+			if v, ok := r.AccessNamed(typed.field); !ok || v.Value != typed.text {
+				t.Fatalf("before probe: %s holds %q, want %q", typed.field, v.Value, typed.text)
+			}
+			// A rescan republishes source metadata for the same file.
+			shelf := *r.desk.shelf.Peek()
+			shelf.pending = append([]domain.AssetView(nil), shelf.pending...)
+			shelf.pending[0].Sources = nil
+			r.desk.shelf.Set(&shelf)
+			r.rest()
 			close(p.release)
 			r.see("可能是“mystery”，未识别集数")
 			for field, want := range map[string]string{"番剧": typed.title, "集": typed.number} {
