@@ -99,7 +99,7 @@ func (a *App) SetSyncOptions(ctx context.Context, options domain.SyncOptions) er
 	err = a.updateStatus(ctx, me.ID, func(v *domain.SyncStatus) { v.Options = options })
 	if err == nil {
 		a.account.vault.Lock()
-		if me.ID == a.account.owner {
+		if me.ID == a.currentOwner() {
 			a.account.renew()
 		}
 		a.account.vault.Unlock()

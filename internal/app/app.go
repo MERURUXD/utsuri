@@ -106,7 +106,7 @@ func (a *App) SetWatched(ctx context.Context, id domain.EpisodeID, v bool) error
 	if owner, bound := ctx.Value(intendedAccount{}).(int); bound {
 		a.account.vault.Lock()
 		defer a.account.vault.Unlock()
-		if owner != a.account.owner {
+		if owner != a.currentOwner() {
 			return domain.E(domain.CodeCanceled, "watch account changed", nil)
 		}
 	}

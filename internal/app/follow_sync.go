@@ -30,9 +30,7 @@ func (a *App) followSyncFor(ctx context.Context, owner, subject int) (followSync
 	if err != nil {
 		return followSyncState{}, err
 	}
-	a.account.vault.Lock()
-	current := a.account.owner
-	a.account.vault.Unlock()
+	current := a.currentOwner()
 	if current != owner || ctx.Err() != nil {
 		return followSyncState{}, domain.E(domain.CodeCanceled, "follow account", ctx.Err())
 	}

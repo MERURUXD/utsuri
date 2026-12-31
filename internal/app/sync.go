@@ -39,7 +39,7 @@ func (a *App) RunCollectionSync(ctx context.Context, changed func()) {
 	}
 	delay := time.Duration(0)
 	failures := 0
-	lastOwner := a.currentOwner()
+	generation := a.account.generation.Load()
 	for ctx.Err() == nil {
 		timer := time.NewTimer(delay)
 		select {
@@ -58,8 +58,8 @@ func (a *App) RunCollectionSync(ctx context.Context, changed func()) {
 		case <-timer.C:
 		}
 		did, err := a.syncCollections(ctx, syncScheduled, 0)
-		if owner := a.currentOwner(); owner != lastOwner {
-			lastOwner, did = owner, true
+		if current := a.account.generation.Load(); current != generation {
+			generation, did = current, true
 			a.wakeFollows()
 		}
 		if did && ctx.Err() == nil && changed != nil {
@@ -99,7 +99,7 @@ func (a *App) syncCollections(ctx context.Context, mode syncMode, id int) (bool,
 		return false, err
 	}
 	a.account.vault.Lock()
-	life, owner := a.account.session, a.account.owner
+	life, owner := a.account.session, a.currentOwner()
 	a.account.vault.Unlock()
 	if me.ID != owner {
 		return false, context.Canceled

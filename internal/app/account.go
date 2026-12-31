@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"utsuri/internal/bangumi"
@@ -25,11 +26,12 @@ type accountState struct {
 	login   sync.Mutex
 	pending *bangumi.Authorization
 
-	vault   sync.Mutex
-	refresh *tokenRefresh
-	owner   int
-	session context.Context
-	end     context.CancelFunc
+	vault      sync.Mutex
+	refresh    *tokenRefresh
+	owner      atomic.Int64
+	generation atomic.Uint64
+	session    context.Context
+	end        context.CancelFunc
 }
 
 type tokenRefresh struct {
@@ -147,9 +149,7 @@ func (a *App) readAccount(ctx context.Context) (credentials, error) {
 }
 
 func (a *App) currentOwner() int {
-	a.account.vault.Lock()
-	defer a.account.vault.Unlock()
-	return a.account.owner
+	return int(a.account.owner.Load())
 }
 
 type intendedAccount struct{}
@@ -278,12 +278,15 @@ func (a *App) Token(ctx context.Context) (string, error) {
 // another user's token. Retiring the session also cancels in-flight requests.
 func (a *App) switchOwner(owner int) {
 	s := &a.account
-	if owner == s.owner && s.session != nil {
+	if owner == a.currentOwner() && s.session != nil {
 		return
 	}
 	s.refresh = nil
 	s.renew()
-	s.owner = owner
+	if owner != a.currentOwner() {
+		s.owner.Store(int64(owner))
+		s.generation.Add(1)
+	}
 	if a.Catalog != nil {
 		a.SetSyncOwner(owner)
 	}
