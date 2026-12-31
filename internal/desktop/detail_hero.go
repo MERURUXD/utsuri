@@ -365,7 +365,7 @@ func (d *desk) edgePeek() float32 { return d.side.Peek() + 24 }
 func (d *desk) roomPeek() float32 {
 	side := float32(sideWidth)
 	if d.prefs.Peek().SidebarHidden {
-		side = railWidth
+		side = railSpan(d.c.TitleBar().Peek())
 	}
 	return d.c.Size().Peek().Width - (side + 24) - edge
 }

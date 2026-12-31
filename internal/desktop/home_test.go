@@ -190,7 +190,7 @@ func TestHomeChoosesThenPlays(t *testing.T) {
 
 // What is on show stays until the user chooses another or it leaves the row.
 func TestHomePosterClearsPager(t *testing.T) {
-	for _, side := range []float32{sideWidth, railWidth} {
+	for _, side := range []float32{sideWidth, railWidth, 88} {
 		for width := float32(900); width <= 1680; width += 5 {
 			m := computeHeroMetrics(width, side, width-side-2*edge)
 			z := sceneOf(m, true)

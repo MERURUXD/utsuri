@@ -33,9 +33,15 @@ func (d *desk) themes(c *ui.Context) {
 	})
 }
 
+// Left reaches the far edge of the last window button. ControlsLeft is
+// the gap before the first one. Mirror that gap after the last button.
+func railSpan(bar ui.TitleBar) float32 {
+	return min(sideWidth, max(railWidth, bar.Left+bar.ControlsLeft))
+}
+
 func (d *desk) sideTarget() float32 {
 	if d.prefs.Get().SidebarHidden {
-		return railWidth
+		return railSpan(d.c.TitleBar().Get())
 	}
 	return sideWidth
 }
@@ -200,11 +206,12 @@ type sidePlace struct {
 
 const (
 	sideRow     = 36
-	sidePad     = 16
-	sideRadius  = 12
-	sideStep    = sideRow + 6
-	firstGroup  = 108
-	secondGroup = firstGroup + 3*sideStep + 24
+	sidePad     = 12
+	railWidth   = sideRow + 2*sidePad // minimum width without window buttons
+	sideRadius  = 10
+	sideStep    = sideRow + 4
+	firstGroup  = 60
+	secondGroup = firstGroup + 3*sideStep + 20
 )
 
 var places = []sidePlace{
@@ -216,32 +223,19 @@ var places = []sidePlace{
 	{"下载", iconDownload, pageDownloads, secondGroup + 2*sideStep},
 }
 
-// A small version of the app's lighthouse, recognizable on the rail too.
-var lighthouse = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
- <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#172044"/><stop offset="1" stop-color="#5868a0"/></linearGradient>
- <clipPath id="lens"><rect width="32" height="32" rx="9"/></clipPath></defs>
- <g clip-path="url(#lens)">
- <path fill="url(#sky)" d="M0 0h32v32H0z"/>
- <path fill="#ffe8ab" opacity=".55" d="M21 9L0 5v7zm1 0 10-2v4z"/>
- <circle fill="#fff2c3" cx="9" cy="16" r="4"/>
- <path fill="#354274" d="M0 22l10-2 6 2 10-5 6 4v11H0z"/>
- <path fill="#10162d" d="M0 28l11-2 6-2 2-12h-1v-2h7v2h-1l1.5 11L32 25v7H0zM18 7l3.5-4L25 7z"/>
- <path fill="#ffdf92" d="M19.5 7h4v3h-4zM5 22h8v1H5zm2 2h4v1H7z"/>
- <path fill="#e9edfd" d="M18.5 15h5.8l.3 3H18z"/>
- </g></svg>`))
-
-func wordmark(words func() float32) {
-	ui.Row().AccessHidden(true).PassThrough(true).Style(s.Position(s.Absolute), s.Left(railWidth/2-14), s.Top(52), s.Height(barHeight), s.Width(sideWidth-railWidth/2), s.Gap(10)).Children(func() {
-		ui.Image(lighthouse).Style(s.Size(s.Px(28)), s.NoShrink(true))
-		ui.Text("Utsuri").Style(s.FontSize(20), s.FontWeight(s.Bold), s.LetterSpacing(-.65), s.TextColor(ink), s.Opacity(words))
-	})
-}
-
-// sidebar is a pane of glass along the window, over the rows that scroll
-// under it. It folds into a rail on which every icon stays where it was.
+// The buttons keep their height and fold into squares. A wider macOS
+// rail centers the icons under the window buttons, even as they disappear
+// on entering full screen.
 func (d *desk) sidebar() {
-	open := func() float32 { return (d.side.Get() - railWidth) / (sideWidth - railWidth) }
-	words := func() float32 { return max(0, min(open()*2-1, 1)) } // in the wider half only
+	const full = sideWidth - 2*sidePad
+	width := ui.AnimateTo(func() float32 {
+		if d.prefs.Get().SidebarHidden {
+			return sideRow
+		}
+		return full
+	}, ui.Animation{Duration: foldTime, Ease: glide})
+	pad := func() float32 { return (d.side.Get() - width.Get()) / 2 }
+	words := func() float32 { return max(0, min(2*(width.Get()-sideRow)/(full-sideRow)-1, 1)) }
 	at := func() int {
 		d.back.Get()
 		r := d.at.Get()
@@ -275,10 +269,10 @@ func (d *desk) sidebar() {
 				}
 			})
 		}
-		b.Style(s.Position(s.Absolute), s.Left(sidePad), s.Width(func() s.Length { return s.Px(d.side.Get() - 2*sidePad) }), s.Height(sideRow), y,
+		b.Style(s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(pad()) }), s.Width(func() s.Length { return s.Px(width.Get()) }), s.Height(sideRow), y,
 			s.Radius(sideRadius), s.Overflow(s.Clip), s.Justify(s.Start), s.TextColor(ink)).Children(func() {
 			underlay(over, func() bool { return on != nil && on() }, sideRadius)
-			ui.Row().Style(s.Width(sideWidth-2*sidePad), s.NoShrink(true), s.Padding(0, 12, 0, railWidth/2-sidePad-10), s.Gap(12)).Children(func() {
+			ui.Row().Style(s.Width(full), s.NoShrink(true), s.Padding(0, 10, 0, (sideRow-20)/2), s.Gap(10)).Children(func() {
 				glyph(icon, 20, cues...).Style(fadeColors, s.TextColor(func() s.Color {
 					if on != nil && on() {
 						return accent
@@ -301,7 +295,7 @@ func (d *desk) sidebar() {
 						ui.Row().Style(center, s.MinWidth(22), s.Height(20), s.Padding(0, 6), s.Background(wash), s.Radius(10), s.Opacity(words)).Children(func() {
 							ui.Text(func() string { return strconv.Itoa(d.downloads.list.Get().active) }).Style(small, s.FontWeight(s.Semibold), s.TextColor(soft), s.FontFeatures("tnum"))
 						})
-						ui.Box().AccessHidden(true).PassThrough(true).Style(s.Position(s.Absolute), s.Top(6), s.Left(railWidth/2-sidePad+8), s.Size(s.Px(6)), s.Radius(3), s.Background(accent), s.Opacity(func() float32 { return 1 - words() }))
+						ui.Box().AccessHidden(true).PassThrough(true).Style(s.Position(s.Absolute), s.Top(6), s.Left(sideRow/2+8), s.Size(s.Px(6)), s.Radius(3), s.Background(accent), s.Opacity(func() float32 { return 1 - words() }))
 					})
 				}
 			})
@@ -311,12 +305,13 @@ func (d *desk) sidebar() {
 	side.Material(glassFor(glass.Sidebar, false)).Style(
 		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(func() s.Length { return s.Px(d.side.Get()) }), s.Overflow(s.Clip),
 	).Children(func() {
-		live(ui.Box().PassThrough(true).Style(cover), func() { spot.Get(); d.side.Get() }, func(p *ui.Painter, r ui.Rect) {
+		live(ui.Box().PassThrough(true).Style(cover), func() { spot.Get(); d.side.Get(); width.Get() }, func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y, W: 1, H: r.H}, hairline, 0)
-			p.Fill(ui.Rect{X: r.X + sidePad, Y: r.Y + spot.Peek(), W: r.W - 2*sidePad, H: sideRow}, picked, sideRadius)
-			p.Fill(ui.Rect{X: r.X + railWidth/2 - 12, Y: r.Y + secondGroup - 15, W: r.W - railWidth + 24, H: 1}, hairline, 0)
+			w := width.Peek()
+			x := r.X + (r.W-w)/2
+			p.Fill(ui.Rect{X: x, Y: r.Y + spot.Peek(), W: w, H: sideRow}, picked, sideRadius)
+			p.Fill(ui.Rect{X: x + 8, Y: r.Y + secondGroup - 12, W: w - 16, H: 1}, hairline, 0)
 		})
-		wordmark(words)
 		for i, v := range places {
 			row(v.label, v.icon, s.Top(v.y), func() bool { return at() == i }, func() {
 				r := route{page: v.page}
@@ -329,19 +324,20 @@ func (d *desk) sidebar() {
 				d.open(r)
 			})
 		}
-		ui.Show(func() bool { return d.scan.Get() != nil }, d.scanNote)
-		row("设置", iconGear, s.Bottom(16), nil, d.OpenSettings)
+		ui.Show(func() bool { return d.scan.Get() != nil }, func() { d.scanNote(pad, words) })
+		row("设置", iconGear, s.Bottom(sidePad), nil, d.OpenSettings)
 	})
 }
 
-func (d *desk) scanNote() {
-	ui.Column().Style(s.Position(s.Absolute), s.Left(sidePad+12), s.Right(sidePad+12), s.Bottom(64), s.Gap(6), s.Overflow(s.Clip), fade).Children(func() {
+func (d *desk) scanNote(pad, words func() float32) {
+	margin := func() s.Length { return s.Px(pad() + 8*words()) }
+	ui.Column().Style(s.Position(s.Absolute), s.Left(margin), s.Right(margin), s.Bottom(64), s.Gap(6), s.Overflow(s.Clip), fade).Children(func() {
 		ui.Text(func() string {
 			if v := d.scan.Get(); v != nil {
 				return "正在扫描“" + filepath.Base(v.root.Path) + "”"
 			}
 			return ""
-		}).Style(small, cut, s.FontWeight(s.Medium), s.Opacity(func() float32 { return min(max((d.side.Get()-railWidth-52)/84, 0), 1) })).TooltipTruncated()
+		}).Style(small, cut, s.FontWeight(s.Medium), s.Opacity(words)).TooltipTruncated()
 		progress(d.scanned, 4, wash)
 	})
 }
@@ -357,7 +353,8 @@ func (d *desk) scanned() float64 {
 // This single control stays clear of the traffic lights and passes over
 // the edge of the folding sidebar. Only the title bar needs to yield to it.
 func (d *desk) toggleLeft() float32 {
-	return max(d.side.Get()-sidePad-barHeight, max(railWidth, d.c.TitleBar().Get().ControlsLeft)+8)
+	bar := d.c.TitleBar().Get()
+	return max(d.side.Get()-sidePad-barHeight, max(railSpan(bar), bar.Left)+8)
 }
 
 // The ground comes in as artwork scrolls away from the controls.

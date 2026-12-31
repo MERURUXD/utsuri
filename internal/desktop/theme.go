@@ -76,8 +76,7 @@ const (
 	barTop      = 8   // of the floating top bar
 	barHeight   = 36  // of its controls
 	pageTop     = 64  // where a page's content starts below the bar
-	sideWidth   = 216 // of the sidebar, and of the rail it folds into: twice
-	railWidth   = 80  // the distance of its icons' centers from the window
+	sideWidth   = 200 // expanded navigation pane
 	choicesH    = 48  // of the row of choices some pages have there
 	edge        = 24  // room at the right of a page
 	tileRadius  = 12  // of a standard cover
