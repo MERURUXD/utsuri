@@ -24,7 +24,7 @@ INSERT INTO episode_assets VALUES(1,6,0),(2,6,1),(1,7,0),(3,7,1),(1,8,0),(5,8,1)
 	check(t, err)
 	check(t, s.SavePrefs(ctx, domain.AssetPrefs{AssetID: 1, SubtitleDelay: -time.Second}))
 	check(t, s.SaveAudioChoice(ctx, 1, "jpn"))
-	check(t, s.SaveSubtitleChoice(ctx, 1, "zh-Hant", "first.ass", false))
+	check(t, s.SaveSubtitleChoice(ctx, domain.AssetPrefs{AssetID: 1, SubtitleLang: "zh-Hant", SubtitlePath: "first.ass"}))
 	check(t, s.Close())
 	s = openDB(t, path)
 	want := domain.SeasonTracks{AudioLang: "jpn", SubtitleLang: "zh-Hant", SubtitleExternal: true}
@@ -48,8 +48,18 @@ INSERT INTO episode_assets VALUES(1,6,0),(2,6,1),(1,7,0),(3,7,1),(1,8,0),(5,8,1)
 	if prefs != (domain.AssetPrefs{AssetID: 1, AudioLang: "jpn", SubtitleLang: "zh-Hant", SubtitlePath: "first.ass", SubtitleDelay: -time.Second}) {
 		t.Fatal(prefs)
 	}
-	check(t, s.SaveSubtitleChoice(ctx, 6, "", "", true))
+	check(t, s.SaveSubtitleChoice(ctx, domain.AssetPrefs{AssetID: 6, SubtitleOff: true}))
 	assert(2, domain.SeasonTracks{AudioLang: "jpn", SubtitleOff: true})
+	check(t, s.SaveSubtitleChoice(ctx, domain.AssetPrefs{AssetID: 1, SubtitleIndex: 2}))
+	check(t, s.Close())
+	s = openDB(t, path)
+	assert(2, domain.SeasonTracks{AudioLang: "jpn"})
+	prefs, err = s.Prefs(ctx, 1)
+	check(t, err)
+	if prefs != (domain.AssetPrefs{AssetID: 1, AudioLang: "jpn", SubtitleIndex: 2, SubtitleDelay: -time.Second}) {
+		t.Fatal(prefs)
+	}
+	check(t, s.SaveSubtitleChoice(ctx, domain.AssetPrefs{AssetID: 6, SubtitleOff: true}))
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	if err := s.SaveAudioChoice(canceled, 2, "eng"); domain.CodeOf(err) != domain.CodeCanceled {
@@ -59,6 +69,9 @@ INSERT INTO episode_assets VALUES(1,6,0),(2,6,1),(1,7,0),(3,7,1),(1,8,0),(5,8,1)
 	check(t, err)
 	if err := s.SaveAudioChoice(ctx, 2, "eng"); err == nil {
 		t.Fatal("expected rollback")
+	}
+	if err := s.SaveSubtitleChoice(ctx, domain.AssetPrefs{AssetID: 2, SubtitleIndex: 1}); err == nil {
+		t.Fatal("expected subtitle selection to roll back with the season update")
 	}
 	prefs, err = s.Prefs(ctx, 2)
 	check(t, err)

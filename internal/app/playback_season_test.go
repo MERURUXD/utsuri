@@ -136,3 +136,74 @@ func TestSeasonTrackChoices(t *testing.T) {
 		t.Fatal(season)
 	}
 }
+
+func TestUntaggedSubtitleAfterSeasonOff(t *testing.T) {
+	t.Run("missing", func(t *testing.T) { testUntaggedSubtitle(t, "") })
+	t.Run("undetermined", func(t *testing.T) { testUntaggedSubtitle(t, "und") })
+}
+
+func testUntaggedSubtitle(t *testing.T, lang string) {
+	ctx := t.Context()
+	a, _, eps := fixture(t)
+	db := a.Catalog.(*sqlite.Store)
+	first, second := eps[0].Assets[0], eps[3].Assets[0]
+	for i, v := range []domain.AssetView{first, second} {
+		season, number := 1, float64(i+1)
+		check(t, a.Assign(ctx, v.Asset.ID, domain.Episode{SeriesID: eps[0].Episode.SeriesID, Number: &number}, &season))
+	}
+
+	open := func(path string, id playback.TrackID) *app.Playback {
+		t.Helper()
+		m := playback.NewMock()
+		m.Streams = []playback.Track{
+			{ID: "english", Kind: playback.TrackSubtitle, Language: "eng", Selected: true},
+			{ID: "other", Kind: playback.TrackSubtitle},
+			{ID: id, Kind: playback.TrackSubtitle, Language: lang},
+		}
+		if id == "original" {
+			m.Streams = append([]playback.Track{{ID: "sidecar", Kind: playback.TrackSubtitle, External: true}}, m.Streams...)
+		}
+		player := app.New(app.Deps{Catalog: db, Store: db, Engine: func() (playback.Backend, error) { return m, nil }})
+		p, err := player.OpenPlayer(ctx, app.PlayRequest{Path: path, SubtitleLanguages: []string{"en"}})
+		check(t, err)
+		t.Cleanup(func() { p.Close() })
+		wait(t, p, 1, playback.UpdateTracks)
+		return p
+	}
+	disable := func() {
+		t.Helper()
+		p := open(first.Path, "first")
+		check(t, p.SelectTrack(ctx, playback.TrackSubtitle, ""))
+		check(t, p.Close())
+	}
+	disable()
+	p := open(second.Path, "original")
+	check(t, p.SelectTrack(ctx, playback.TrackSubtitle, "original"))
+	check(t, p.SetSubtitleDelay(ctx, time.Second))
+	check(t, p.Close())
+	season, err := db.SeasonTracks(ctx, second.Asset.ID)
+	check(t, err)
+	if season != (domain.SeasonTracks{}) {
+		t.Errorf("enabling an untagged subtitle should clear the season mute: %+v", season)
+	}
+
+	// A later season mute must not override the file. IDs and sidecars can change.
+	disable()
+	p = open(second.Path, "reopened")
+	tracks, err := p.Tracks(ctx)
+	check(t, err)
+	if !tracks[2].Selected {
+		t.Fatalf("lost the selected embedded subtitle on replay: %+v", tracks)
+	}
+	season, err = db.SeasonTracks(ctx, second.Asset.ID)
+	check(t, err)
+	if !season.SubtitleOff {
+		t.Fatal("replaying an explicit file choice changed the season")
+	}
+	check(t, p.SelectTrack(ctx, playback.TrackSubtitle, "english"))
+	prefs, err := db.Prefs(ctx, second.Asset.ID)
+	check(t, err)
+	if prefs.SubtitleIndex != 0 || prefs.SubtitleLang != "eng" || prefs.SubtitleDelay != time.Second {
+		t.Fatal("changing subtitles retained the old track or lost the delay", prefs)
+	}
+}

@@ -283,7 +283,8 @@ func (s *Store) SetExternalID(ctx context.Context, x domain.ExternalID) error {
 func (s *Store) Prefs(ctx context.Context, id domain.AssetID) (domain.AssetPrefs, error) {
 	var p domain.AssetPrefs
 	var delay int64
-	err := s.db.QueryRowContext(ctx, "SELECT * FROM asset_prefs WHERE asset_id=?", id).Scan(&p.AssetID, &p.AudioLang, &p.SubtitleLang, &p.SubtitlePath, &p.SubtitleOff, &delay)
+	err := s.db.QueryRowContext(ctx, `SELECT asset_id,audio_lang,subtitle_lang,subtitle_path,subtitle_off,subtitle_delay,subtitle_index
+ FROM asset_prefs WHERE asset_id=?`, id).Scan(&p.AssetID, &p.AudioLang, &p.SubtitleLang, &p.SubtitlePath, &p.SubtitleOff, &delay, &p.SubtitleIndex)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, nil
 	}
@@ -292,7 +293,8 @@ func (s *Store) Prefs(ctx context.Context, id domain.AssetID) (domain.AssetPrefs
 }
 
 func (s *Store) SavePrefs(ctx context.Context, p domain.AssetPrefs) error {
-	return change(ctx, s.db, "INSERT OR REPLACE INTO asset_prefs VALUES(?,?,?,?,?,?)", p.AssetID, p.AudioLang, p.SubtitleLang, p.SubtitlePath, p.SubtitleOff, p.SubtitleDelay.Milliseconds())
+	return change(ctx, s.db, `INSERT OR REPLACE INTO asset_prefs(asset_id,audio_lang,subtitle_lang,subtitle_path,subtitle_off,subtitle_delay,subtitle_index)
+ VALUES(?,?,?,?,?,?,?)`, p.AssetID, p.AudioLang, p.SubtitleLang, p.SubtitlePath, p.SubtitleOff, p.SubtitleDelay.Milliseconds(), p.SubtitleIndex)
 }
 
 func (s *Store) DanmakuLink(ctx context.Context, id domain.AssetID) (domain.DanmakuLink, error) {

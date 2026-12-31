@@ -42,20 +42,26 @@ func (s *Store) SaveAudioChoice(ctx context.Context, id domain.AssetID, lang str
 	})
 }
 
-func (s *Store) SaveSubtitleChoice(ctx context.Context, id domain.AssetID, lang, path string, off bool) error {
+func (s *Store) SaveSubtitleChoice(ctx context.Context, p domain.AssetPrefs) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO asset_prefs(asset_id,subtitle_lang,subtitle_path,subtitle_off) VALUES(?,?,?,?)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO asset_prefs(asset_id,subtitle_lang,subtitle_path,subtitle_off,subtitle_index) VALUES(?,?,?,?,?)
  ON CONFLICT(asset_id) DO UPDATE SET subtitle_lang=excluded.subtitle_lang,
- subtitle_path=excluded.subtitle_path,subtitle_off=excluded.subtitle_off`, id, lang, path, off); err != nil {
+ subtitle_path=excluded.subtitle_path,subtitle_off=excluded.subtitle_off,subtitle_index=excluded.subtitle_index`,
+			p.AssetID, p.SubtitleLang, p.SubtitlePath, p.SubtitleOff, p.SubtitleIndex); err != nil {
 			return err
 		}
-		if lang == "" && !off {
-			return nil
+		if p.SubtitleLang == "" && !p.SubtitleOff {
+			// Enabling subtitles supersedes a season mute, but the track
+			// position and sidecar path are meaningful only for this file.
+			_, err := tx.ExecContext(ctx, `UPDATE season_tracks SET subtitle_off=0
+ WHERE subtitle_off=1 AND season_id=(`+assetSeason+")", p.AssetID)
+			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO season_tracks(season_id,subtitle_lang,subtitle_off,subtitle_external)
  SELECT season_id,?,?,? FROM (`+assetSeason+`) WHERE true
  ON CONFLICT(season_id) DO UPDATE SET subtitle_lang=excluded.subtitle_lang,
- subtitle_off=excluded.subtitle_off,subtitle_external=excluded.subtitle_external`, lang, off, path != "", id)
+ subtitle_off=excluded.subtitle_off,subtitle_external=excluded.subtitle_external`,
+			p.SubtitleLang, p.SubtitleOff, p.SubtitlePath != "", p.AssetID)
 		return err
 	})
 }

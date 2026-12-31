@@ -52,4 +52,5 @@ type AssetPrefs struct {
 	SubtitlePath  string
 	SubtitleOff   bool
 	SubtitleDelay time.Duration
+	SubtitleIndex int // One-based embedded track position for an untagged subtitle, zero if unset.
 }

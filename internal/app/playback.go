@@ -64,6 +64,7 @@ func (a *App) OpenPlayer(ctx context.Context, r PlayRequest) (*Playback, error) 
 	progress, release := p.Subscribe()
 	settings, stop := p.Subscribe()
 	tracker := watch.New(d.Store, d.Policy, d.Clock, assetID)
+	tracker.Owner = a.currentOwner
 	tracker.OnError = func(err error) {
 		d.Logger.Error("checkpoint", "error", err)
 		p.trackErr = err
@@ -210,7 +211,7 @@ func (p *Playback) remaining(ctx context.Context, eps []domain.Episode, old, id 
 type seasonTrackStore interface {
 	SeasonTracks(context.Context, domain.AssetID) (domain.SeasonTracks, error)
 	SaveAudioChoice(context.Context, domain.AssetID, string) error
-	SaveSubtitleChoice(ctx context.Context, id domain.AssetID, lang, path string, off bool) error
+	SaveSubtitleChoice(context.Context, domain.AssetPrefs) error
 }
 
 // Choose only among requested languages so an unrelated sidecar cannot
@@ -323,11 +324,24 @@ func (p *Playback) configure(ctx context.Context, s playback.Snapshot) error {
 		if id, ok := assetID(s.Item); ok {
 			prefs.AssetID = id
 			prefs.SubtitlePath, prefs.SubtitleLang, prefs.SubtitleOff = path, lang, false
+			prefs.SubtitleIndex = 0
 			return p.app.SavePrefs(ctx, prefs)
 		}
 		return nil
 	}
 	return p.restoreSubtitles(ctx, s.Generation, tracks, subs, prefs, season)
+}
+
+// Track IDs are generation-specific. Only embedded subtitle order is
+// stable across opens of the same asset, even when sidecars change.
+func embeddedSubtitleIDs(tracks []playback.Track) []playback.TrackID {
+	var ids []playback.TrackID
+	for _, t := range tracks {
+		if t.Kind == playback.TrackSubtitle && !t.External {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids
 }
 
 func (p *Playback) restoreSubtitles(ctx context.Context, g playback.Generation, tracks []playback.Track, subs []domain.SubtitleTrack, prefs domain.AssetPrefs, season domain.SeasonTracks) error {
@@ -337,6 +351,11 @@ func (p *Playback) restoreSubtitles(ctx context.Context, g playback.Generation, 
 	lang, path, off := prefs.SubtitleLang, prefs.SubtitlePath, prefs.SubtitleOff
 	preferExternal := path != ""
 	if !off && lang == "" && path == "" {
+		if i := prefs.SubtitleIndex; i > 0 {
+			if ids := embeddedSubtitleIDs(tracks); i <= len(ids) {
+				return item.SelectTrack(ctx, playback.TrackSubtitle, ids[i-1])
+			}
+		}
 		off = p.silent || season.SubtitleOff
 		lang, preferExternal = season.SubtitleLang, season.SubtitleExternal
 	}
@@ -445,7 +464,7 @@ func (p *Playback) saveChoice(ctx context.Context, v domain.AssetPrefs, kind pla
 		case playback.TrackAudio:
 			return db.SaveAudioChoice(ctx, v.AssetID, v.AudioLang)
 		case playback.TrackSubtitle:
-			return db.SaveSubtitleChoice(ctx, v.AssetID, v.SubtitleLang, v.SubtitlePath, v.SubtitleOff)
+			return db.SaveSubtitleChoice(ctx, v)
 		}
 	}
 	return p.app.SavePrefs(ctx, v)
@@ -471,6 +490,7 @@ func (p *Playback) AddSubtitle(ctx context.Context, path, title, lang string, se
 			return err
 		}
 		v.SubtitlePath, v.SubtitleLang, v.SubtitleOff = abs, lang, false
+		v.SubtitleIndex = 0
 		return p.saveChoice(ctx, v, playback.TrackSubtitle)
 	})
 }
@@ -499,6 +519,13 @@ func (p *Playback) SelectTrack(ctx context.Context, k playback.TrackKind, id pla
 			v.SubtitleLang = lang
 			v.SubtitleOff = id == ""
 			v.SubtitlePath = p.external[id]
+			v.SubtitleIndex = 0
+			if !v.SubtitleOff && v.SubtitlePath == "" {
+				if tag, err := language.Parse(lang); err != nil || tag == language.Und {
+					v.SubtitleLang = ""
+					v.SubtitleIndex = slices.Index(embeddedSubtitleIDs(tracks), id) + 1
+				}
+			}
 		default:
 			return nil
 		}
