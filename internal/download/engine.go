@@ -21,6 +21,13 @@ func (m *Manager) transition(t *task, state domain.DownloadState) error {
 func (m *Manager) fail(t *task, err error) {
 	t.drop()
 	t.Code = domain.CodeOf(err)
+	// Only retry discovery and client startup. A missing volume, a path
+	// conflict or bad input needs attention and must stay stopped.
+	t.RetryAt = time.Time{}
+	if (t.Code == domain.CodeTimeout || t.Code == domain.CodeBackendUnavailable) && t.Retries < 3 {
+		t.RetryAt = m.opt.Clock().Add(time.Minute << t.Retries)
+		t.Retries++
+	}
 	if e := m.transition(t, domain.DownloadFailed); e != nil {
 		m.opt.Logger.Warn("save failed download", "err", e)
 		m.publish(true)
@@ -28,6 +35,7 @@ func (m *Manager) fail(t *task, err error) {
 }
 
 func (m *Manager) schedule() {
+	now := m.opt.Clock()
 	slots := max(1, m.opt.Limits.Active)
 	// Stop displaced tasks first. Resuming an older task must not briefly
 	// exceed the limit or collide with a writer about to be paused.
@@ -48,6 +56,16 @@ func (m *Manager) schedule() {
 					m.fail(t, err)
 				}
 			}
+		}
+	}
+	// Background retries may use spare slots but never displace a live transfer.
+	for _, t := range m.tasks {
+		if slots == 0 {
+			break
+		}
+		if t.State == domain.DownloadFailed && !t.RetryAt.IsZero() && !now.Before(t.RetryAt) {
+			t.State, t.Code, t.RetryAt = domain.DownloadQueued, "", time.Time{}
+			slots--
 		}
 	}
 	slots = max(1, m.opt.Limits.Active)

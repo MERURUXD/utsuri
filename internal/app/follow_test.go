@@ -217,10 +217,9 @@ func TestFollowOwnership(t *testing.T) {
 	cards, err := x.Series(ctx, domain.SeriesQuery{})
 	followOK(t, err)
 	for _, c := range cards {
-		if c.Series.Title == "Local" {
-			_, err = x.SaveMetadata(ctx, domain.Metadata{Subject: domain.Subject{ID: 7, Title: "Local"}, SeriesID: c.Series.ID, Origin: domain.OriginManual, CheckedAt: x.now}, "", nil)
-			followOK(t, err)
-		}
+		// Both local series are explicitly linked to the followed season.
+		_, err = x.SaveMetadata(ctx, domain.Metadata{Subject: domain.Subject{ID: 7, Title: c.Series.Title}, Season: 2, SeriesID: c.Series.ID, Origin: domain.OriginManual, CheckedAt: x.now}, "", nil)
+		followOK(t, err)
 	}
 	f := x.f
 	f.Subject.Title = "Sky 第二季"

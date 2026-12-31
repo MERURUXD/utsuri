@@ -32,3 +32,26 @@ func TestFollowRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFollowRestartDoesNotPersistAccountState(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "library.db")
+	s := openDB(t, path)
+	f := domain.Follow{
+		Subject: domain.Subject{ID: 7}, Strategy: domain.FollowCollect, Auto: true, CreatedAt: time.Unix(200, 0).UTC(),
+		Paused: true, SyncPaused: true,
+		Episodes: []domain.FollowEpisode{{ID: 102, Number: 2, RemoteWatched: true, State: domain.FollowTaken, Hash: "taken", Version: 2, NotifiedVersion: 3}},
+	}
+	check(t, s.SaveFollow(ctx, f))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO follows VALUES(1,1,'{"Subject":{"ID":1},"Auto":true}'),(2,2,'{"Subject":{"ID":2},"Auto":false}')`)
+	check(t, err)
+	check(t, s.Close())
+	s = openDB(t, path)
+	got, err := s.LoadFollows(ctx)
+	check(t, err)
+	f.SyncPaused = false
+	f.Episodes[0].RemoteWatched = false
+	if len(got) != 3 || got[0].Mode() != domain.FollowNormal || got[1].Mode() != domain.FollowNotify || !reflect.DeepEqual(got[2], f) {
+		t.Fatal(got)
+	}
+}

@@ -28,6 +28,7 @@ func Refresh(f *domain.Follow, m domain.Metadata, now time.Time) {
 		e.Candidates = slices.Clone(e.Candidates)
 		byNumber[e.Number] = e
 	}
+	ids := make(map[float64]int)
 	for _, v := range m.Episodes {
 		number := cmp.Or(v.Number, v.Sort) // some subjects only fill in one
 		if v.Kind != domain.EpisodeRegular || number <= 0 {
@@ -38,6 +39,11 @@ func Refresh(f *domain.Follow, m domain.Metadata, now time.Time) {
 			e.Number = number
 			e.State = domain.FollowWaiting
 		}
+		e.ID = v.ID
+		if prior, seen := ids[number]; seen && prior != v.ID {
+			e.ID = 0 // conflicting rows cannot justify a remote skip
+		}
+		ids[number] = e.ID
 		e.Title, e.Sort, e.AirDate = cmp.Or(v.Title, v.Original), v.Sort, v.AirDate
 		byNumber[e.Number] = e
 	}
@@ -106,11 +112,20 @@ func best(a, b candidate) int {
 	return cmp.Or(cmp.Compare(b.version, a.version), newest(a.release, b.release))
 }
 
+// Watched only suppresses automatic normal follows. Neither a manual skip
+// nor a permanent ownership decision can be inferred from account data.
+func Watched(f domain.Follow, e domain.FollowEpisode) bool {
+	return f.Mode() == domain.FollowNormal && e.ID > 0 && e.RemoteWatched
+}
+
 // Match reads releases against f. It updates Candidates, Unsure and the states
 // FollowWaiting and FollowOffered, and returns what may be downloaded without
-// asking, at most one for each episode and only when f.Auto. The caller sets
+// asking, at most one for each episode in automatic modes. The caller sets
 // FollowTaken once the download has been accepted.
 func Match(f *domain.Follow, releases []domain.TorrentRelease, now time.Time) []Pick {
+	if f.Paused || f.SyncPaused {
+		return nil
+	}
 	f.Episodes = slices.Clone(f.Episodes)
 	f.Unsure = nil
 	seen := map[string]bool{"": true}
@@ -140,12 +155,16 @@ func Match(f *domain.Follow, releases []domain.TorrentRelease, now time.Time) []
 			continue
 		}
 		e := f.Episodes[i]
+		if Watched(*f, e) {
+			continue
+		}
 		if (pending(e) && e.Number >= f.Rule.From) || (e.State == domain.FollowTaken && c.version > e.Version && c.certain) {
 			choices[i] = append(choices[i], c)
 		}
 	}
 	slices.SortFunc(f.Unsure, newest)
 	f.Unsure = f.Unsure[:min(10, len(f.Unsure))]
+	automatic := f.Mode() == domain.FollowNormal || f.Mode() == domain.FollowCollect
 	var picks []Pick
 	for i, cs := range choices {
 		e := &f.Episodes[i]
@@ -157,7 +176,7 @@ func Match(f *domain.Follow, releases []domain.TorrentRelease, now time.Time) []
 			continue
 		}
 		slices.SortFunc(cs, best)
-		if f.Auto && pending(*e) && cs[0].certain {
+		if automatic && pending(*e) && cs[0].certain {
 			picks = append(picks, Pick{e.Number, cs[0].release, cs[0].version})
 			// A failed handoff must leave an existing offer actionable.
 			if e.State == domain.FollowWaiting {
