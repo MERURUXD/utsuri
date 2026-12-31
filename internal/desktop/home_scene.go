@@ -313,6 +313,7 @@ func (d *desk) sceneText(v lead, small bool) {
 }
 
 func (d *desk) leadMenu(m *ui.Menu, v lead) {
+	d.collectionMenu(m, d.seriesSubject(v.key.series))
 	switch v.kind {
 	case leadStarted:
 		m.Item("从头播放").Disabled(v.away).OnClick(func() {

@@ -40,12 +40,17 @@ func (d *desk) visitSubject(url string) {
 	}
 }
 
-// listedDetail is all that the calendar tells of e.
-func (d *desk) listedDetail(e schedule.Entry) *detail {
-	sub := domain.Subject{ID: e.ID, Title: e.Title, Original: e.Original, Score: e.Score, Votes: e.Votes, URL: e.URL}
+func entrySubject(e schedule.Entry) domain.Subject {
+	sub := domain.Subject{ID: e.ID, CoverURL: e.Cover, Title: e.Title, Original: e.Original, Score: e.Score, Votes: e.Votes, URL: e.URL}
 	if !e.AirDate.IsZero() {
 		sub.AirDate = e.AirDate.Format(time.DateOnly)
 	}
+	return sub
+}
+
+// listedDetail is all that the calendar tells of e.
+func (d *desk) listedDetail(e schedule.Entry) *detail {
+	sub := entrySubject(e)
 	v := &detail{entry: &e, waiting: true}
 	d.describe(v, sub)
 	v.card.Series.CoverPath = d.calendarCover(e.Cover).Peek().file
@@ -59,6 +64,7 @@ func (d *desk) describe(v *detail, sub domain.Subject) {
 	sub.Original = cmp.Or(sub.Original, old.Original)
 	sub.AirDate = cmp.Or(sub.AirDate, old.AirDate)
 	sub.URL = cmp.Or(sub.URL, old.URL)
+	sub.CoverURL = cmp.Or(sub.CoverURL, old.CoverURL)
 	if sub.Score == 0 {
 		sub.Score, sub.Votes = old.Score, old.Votes
 	}
@@ -81,8 +87,12 @@ func (d *desk) loadListed(r route, view *ui.Signal[*detail], art *ui.Signal[*dom
 	// Who follows it has asked for it, with the calendar or without.
 	_, followed := d.follows.list.Peek().byID[e.ID]
 	ui.Watch(func() int {
-		if !d.prefs.Get().Schedule && !followed {
+		prefs := d.prefs.Get()
+		if !prefs.Schedule && !followed && !r.fromLibrary {
 			return 0
+		}
+		if r.fromLibrary && !followed && !prefs.Schedule && !prefs.Metadata {
+			return -1
 		}
 		return again.Get()
 	}, func(n, _ int) {
@@ -151,6 +161,9 @@ func (d *desk) loadListed(r route, view *ui.Signal[*detail], art *ui.Signal[*dom
 						d.describe(v, seen.Subject)
 					})
 				})
+			}
+			if n < 0 {
+				return func() { update(func(v *detail) { v.waiting = false }) }
 			}
 			sub, err := d.App.SubjectInfo(ctx, e.ID)
 			if err != nil {

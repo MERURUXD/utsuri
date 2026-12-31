@@ -21,18 +21,17 @@ type collected struct {
 	text   string
 }
 
-func (v *collected) in(f domain.SeriesFilter) []app.Title {
+func (v *collected) in(f domain.SeriesFilter, showHidden bool) []app.Title {
 	if v == nil {
 		return nil
 	}
-	return slices.DeleteFunc(slices.Clone(v.titles), func(t app.Title) bool { return !t.In(f) })
+	return slices.DeleteFunc(slices.Clone(v.titles), func(t app.Title) bool { return !t.In(f) || !showHidden && v.text == "" && hiddenTitle(t) })
 }
 
 func (d *desk) library() {
 	dlg := d.newEditDialog()
 	list := d.collection
 	d.collect(list)
-	d.wallCovers(list)
 	d.metadataStrip(pageTop + choicesH)
 	// The filter stays as the page leaves for another.
 	filter := ui.NewSignal(d.at.Peek().filter)
@@ -52,7 +51,7 @@ func (d *desk) library() {
 		if l == nil || v == nil {
 			return state{}
 		}
-		if len(l.in(f)) > 0 {
+		if len(l.in(f, d.showHidden.Get())) > 0 {
 			return state{loaded: true, shown: true}
 		}
 		return state{true, false, len(l.titles) > 0, len(v.roots) > 0, f, l.text}
@@ -116,12 +115,14 @@ func (d *desk) collect(list *ui.Signal[*collected]) {
 func (d *desk) unfilled(filter domain.SeriesFilter) blank {
 	browse := func() { accentButton("查看全部", iconGrid, func() { d.open(route{page: pageLibrary}) }) }
 	switch filter {
+	case domain.FilterAll:
+		return blank{duo(duoFilm, 48), "番剧已隐藏", "", func() { plainButton("显示搁置和抛弃", nil, func() { d.showHidden.Set(true) }) }}
 	case domain.FilterWatching:
 		return blank{duo(duoFilm, 48), "没有在看的番剧", "", browse}
 	case domain.FilterWatched:
 		return blank{duo(duoCheck, 48), "没有看完的番剧", "", browse}
 	case domain.FilterFavorite:
-		return blank{duo(duoHeart, 48), "没有收藏", "在番剧页点心形收藏", browse}
+		return blank{duo(duoHeart, 48), "没有喜欢", "在番剧页点心形，仅保存在本机", browse}
 	}
 	return blank{duo(duoCheck, 48), "全部看过", "", nil}
 }
@@ -151,12 +152,17 @@ func (d *desk) titleMenu(t app.Title, dlg *editDialog) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
 		m.Item("打开番剧页").OnClick(func() { d.openTitle(t, "") })
 		if owned {
-			label := "收藏"
+			label := "喜欢（仅本机）"
 			if c.Series.Favorite {
-				label = "取消收藏"
+				label = "取消喜欢（仅本机）"
 			}
 			m.Item(label).OnClick(func() { d.favorite(c.Series) })
 		}
+		sub := t.Subject()
+		if owned && sub.ID == 0 {
+			sub = d.seriesSubject(c.Series.ID)
+		}
+		d.collectionMenu(m, sub)
 		if t.Follow != nil {
 			d.followItems(m, *t.Follow)
 		}

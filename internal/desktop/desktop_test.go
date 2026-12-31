@@ -149,7 +149,7 @@ func TestPagesSayWhyTheyAreEmpty(t *testing.T) {
 	r := newRig(t, "海雾与口琴")
 	r.see("最近添加")
 	for _, v := range [][2]string{
-		{"追番", "全部"}, {"在看", "没有在看的番剧"}, {"看完", "没有看完的番剧"}, {"收藏", "没有收藏"},
+		{"追番", "全部"}, {"在看", "没有在看的番剧"}, {"看完", "没有看完的番剧"}, {"喜欢", "没有喜欢"},
 		{"观看历史", "没有观看记录"}, {"放送日历", "放送日历未开启"}, {"探索", "探索未开启"}, {"下载", "暂不支持下载"},
 	} {
 		r.press(v[0])
@@ -162,8 +162,8 @@ func TestSearchWithoutMatches(t *testing.T) {
 	r.see("最近添加")
 	r.press("追番")
 	r.see("全部")
-	r.press("收藏")
-	r.see("没有收藏")
+	r.press("喜欢")
+	r.see("没有喜欢")
 	r.press("搜索")
 	r.Type("灯塔")
 	r.see("没有找到“灯塔”")
@@ -174,7 +174,7 @@ func TestSearchWithoutMatches(t *testing.T) {
 		t.Error("nothing is found elsewhere either")
 	}
 	r.press("清除搜索")
-	r.see("没有收藏")
+	r.see("没有喜欢")
 	r.press("搜索")
 	r.Type("海雾")
 	r.see("仅搜索了当前分类")
@@ -274,15 +274,15 @@ func TestSegmentsFollowADrag(t *testing.T) {
 	r := newRig(t, "海雾与口琴")
 	r.see("最近添加")
 	r.press("追番")
-	r.until("the filters", func() bool { _, ok := r.AccessNamed("收藏 0"); return ok })
+	r.until("the filters", func() bool { _, ok := r.AccessNamed("喜欢 0"); return ok })
 	r.rest()
-	from, to := r.middle("全部 1"), r.middle("收藏 0")
+	from, to := r.middle("全部 1"), r.middle("喜欢 0")
 	r.Drag(from, to)
 	for range 12 {
 		r.Advance(16 * time.Millisecond)
 		r.Image() // the thumb on its way
 	}
-	r.see("没有收藏")
+	r.see("没有喜欢")
 	// And back, the way a click goes.
 	r.press("全部 1")
 	r.until("the wall", func() bool { _, ok := r.AccessNamed("海雾与口琴，未看"); return ok })
@@ -338,9 +338,9 @@ func TestReduceMotionHoldsStill(t *testing.T) {
 	r.SetPreferences(ui.Preferences{ReduceMotion: true})
 	r.see("最近添加")
 	r.press("追番")
-	r.until("the filters", func() bool { _, ok := r.AccessNamed("收藏 0"); return ok })
-	r.press("收藏 0")
-	r.see("没有收藏")
+	r.until("the filters", func() bool { _, ok := r.AccessNamed("喜欢 0"); return ok })
+	r.press("喜欢 0")
+	r.see("没有喜欢")
 	r.Image()
 }
 
@@ -349,7 +349,7 @@ func TestSmallestWindowHoldsTheTools(t *testing.T) {
 	r.see("最近添加")
 	r.Resize(900, 600)
 	r.press("追番")
-	r.until("the filters", func() bool { _, ok := r.AccessNamed("收藏 0"); return ok })
+	r.until("the filters", func() bool { _, ok := r.AccessNamed("喜欢 0"); return ok })
 	r.rest()
 	v, ok := r.AccessNamed("搜索")
 	if !ok || v.Bounds.X+v.Bounds.W > 900-16 {

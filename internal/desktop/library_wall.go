@@ -42,7 +42,7 @@ func (d *desk) wall(list *ui.Signal[*collected], filter *ui.Signal[domain.Series
 	p := &wallPage{desk: d, scroll: scroll, dlg: dlg, cells: map[domain.SeriesID]ui.Element{}, goal: ui.NewSignal[*yearGoal](nil)}
 	p.layout = ui.NewMemoFunc(func() wallLayout {
 		look := wallLookOf(d.room(), d.prefs.Get().PosterWidth)
-		return layWall(list.Get().in(filter.Get()), d.captionOf, look, quarterAt(time.Now()), filter.Get())
+		return layWall(list.Get().in(filter.Get(), d.showHidden.Get()), d.captionOf, look, quarterAt(time.Now()), filter.Get())
 	}, func(_, _ wallLayout) bool { return false })
 	away := func() bool { v := d.shelf.Get(); return v != nil && len(v.offline()) > 0 }
 	top := func() float32 {
@@ -180,6 +180,9 @@ func (p *wallPage) cell(it *ui.Store[wallItem]) {
 }
 
 func (p *wallPage) picture(it *ui.Store[wallItem], key coverKey, missing func() bool) {
+	if key.series < 0 {
+		p.wallCover(it)
+	}
 	type look struct {
 		file string
 		side float32
@@ -189,7 +192,7 @@ func (p *wallPage) picture(it *ui.Store[wallItem], key coverKey, missing func() 
 		v := it.Get()
 		file := v.title.Card.Series.CoverPath
 		if v.id < 0 {
-			file = p.calendarCover(v.title.Follow.Subject.CoverURL).Get().file
+			file = p.calendarCover(v.title.Subject().CoverURL).Get().file
 		}
 		// In steps, so that a window being resized does not read them anew all
 		// the time.
@@ -321,66 +324,57 @@ func (p *wallPage) jump(year int) {
 
 // openTitle leads to the page of a title, taking the cover along.
 func (d *desk) openTitle(t app.Title, shelf string) {
-	if t.Card.Series.ID != 0 || t.Follow == nil {
+	if t.Card.Series.ID != 0 {
 		d.openSeries(t.Card.Series.ID, shelf)
 		return
 	}
-	sub := t.Follow.Subject
-	e := schedule.Entry{ID: sub.ID, Title: sub.Title, Original: sub.Original, URL: sub.URL, Cover: sub.CoverURL, Score: sub.Score, Votes: sub.Votes}
+	sub := t.Subject()
+	if sub.ID <= 0 {
+		return
+	}
+	e := schedule.Entry{ID: sub.ID, Weekday: noWeekday, Title: sub.Title, Original: sub.Original, URL: sub.URL, Cover: sub.CoverURL, Score: sub.Score, Votes: sub.Votes}
 	if at, err := time.Parse(time.DateOnly, sub.AirDate); err == nil {
 		e.AirDate = at
 	}
-	d.open(route{page: pageSeries, series: listed(sub.ID), entry: e, shelf: shelf})
+	d.open(route{page: pageSeries, series: listed(sub.ID), entry: e, shelf: shelf, fromLibrary: true})
 }
 
-// wallCovers finds the covers of what has no file yet: those fetched before,
-// and the others if the user lets the app ask Bangumi.
-func (d *desk) wallCovers(list *ui.Signal[*collected]) {
+// Each mounted cell owns its request. Scrolling away cancels even a request
+// still waiting for the core's cover limit.
+func (p *wallPage) wallCover(it *ui.Store[wallItem]) {
 	type need struct {
-		addresses []string
-		online    bool
+		address string
+		online  bool
 	}
-	ctx, cancel := context.WithCancel(d.ctx)
-	ui.OnCleanup(func() { cancel() })
-	ui.WatchFunc(func() need {
-		p := d.prefs.Get()
-		n := need{online: p.Schedule || p.Metadata}
-		if v := list.Get(); v != nil {
-			for _, t := range v.titles {
-				if t.Card.Series.ID == 0 && t.Follow != nil && t.Follow.Subject.CoverURL != "" {
-					n.addresses = append(n.addresses, t.Follow.Subject.CoverURL)
-				}
-			}
-		}
-		return n
+	ui.Watch(func() need {
+		v := p.prefs.Get()
+		return need{it.Get().title.Subject().CoverURL, v.Schedule || v.Metadata}
 	}, func(n, _ need) {
-		cancel()
-		ctx, cancel = context.WithCancel(d.ctx)
-		mine := ctx
-		wanted := slices.DeleteFunc(slices.Clone(n.addresses), func(a string) bool { return d.calendarCover(a).Peek().file != "" })
-		if len(wanted) == 0 {
+		if n.address == "" {
 			return
 		}
-		d.run(func(context.Context) func() {
-			found := map[string]string{}
-			for _, a := range wanted {
-				found[a] = d.App.CachedCover(a)
+		cover := p.calendarCover(n.address)
+		if cover.Peek().file != "" {
+			return
+		}
+		ctx, cancel := context.WithCancel(p.ctx)
+		ui.OnCleanup(cancel)
+		p.run(func(context.Context) func() {
+			file := p.App.CachedCover(n.address)
+			if file == "" && n.online && ctx.Err() == nil {
+				var err error
+				file, err = p.App.SubjectCover(ctx, domain.Subject{CoverURL: n.address})
+				if err != nil && ctx.Err() == nil {
+					p.Logger.Warn("library cover", "code", domain.CodeOf(err))
+				}
 			}
 			return func() {
-				var rest []string
-				for _, a := range wanted {
-					if file := found[a]; file != "" {
-						d.calendarCover(a).Set(calendarCover{file: file})
-					} else {
-						rest = append(rest, a)
-					}
-				}
-				if n.online && mine.Err() == nil {
-					d.fetchCovers(mine, rest)
+				if ctx.Err() == nil && file != "" {
+					cover.Set(calendarCover{file: file})
 				}
 			}
 		})
-	}, func(a, b need) bool { return a.online == b.online && slices.Equal(a.addresses, b.addresses) })
+	})
 }
 
 // wallTools holds what sets the page up, which is seldom needed.
@@ -388,6 +382,7 @@ func (d *desk) wallTools() {
 	open := ui.NewSignal(false)
 	b := roundButton("海报大小、排序、媒体库文件夹", iconMore, barHeight, dressing{dress: glassy, open: open.Get}, func() { open.Set(!open.Peek()) }).HasPopup(ui.PopupMenu)
 	floating(b, open, ui.Placement{Align: s.End}, 240, func() {
+		line("显示搁置和抛弃", "", func() { toggle(d.showHidden, "显示搁置和抛弃") })()
 		heading("海报大小")
 		size := ui.NewSignal(float64(d.prefs.Peek().PosterWidth))
 		ui.Row().Style(s.Height(36), s.NoShrink(true), s.Padding(0, 10), s.Gap(10)).Children(func() {

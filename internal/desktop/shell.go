@@ -163,7 +163,7 @@ func filterName(f domain.SeriesFilter) string {
 	case domain.FilterWatched:
 		return "看完"
 	case domain.FilterFavorite:
-		return "收藏"
+		return "喜欢"
 	}
 	return "全部"
 }
@@ -392,7 +392,7 @@ func (d *desk) hasChoices(k pageKind) bool {
 	switch k {
 	case pageLibrary:
 		v := d.shelf.Get()
-		return v != nil && len(v.roots) > 0
+		return v != nil && (len(v.roots) > 0 || len(v.titles) > 0)
 	}
 	return false
 }
@@ -416,7 +416,7 @@ func (d *desk) filterChoice() {
 	for _, f := range filters {
 		items = append(items, segment{filterName(f), func() string {
 			if v := d.collection.Get(); v != nil {
-				return strconv.Itoa(len(v.in(f)))
+				return strconv.Itoa(len(v.in(f, d.showHidden.Get())))
 			}
 			return ""
 		}})

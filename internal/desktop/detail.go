@@ -48,6 +48,7 @@ type detailCalls struct {
 	seasons          func([]domain.EpisodeView, domain.Metadata) []app.Season
 	rating           func(context.Context, int) (domain.Rating, error)
 	rate             func(context.Context, int, int) error
+	setCollection    func(context.Context, domain.Subject, domain.CollectionType) error
 	syncRatings      func(context.Context) error
 	pullRating       func(context.Context, int) (bool, error)
 	fetchListedStill func(context.Context, domain.Metadata, int) (domain.Still, error)
@@ -56,7 +57,7 @@ type detailCalls struct {
 }
 
 func callsOf(a *app.App) detailCalls {
-	return detailCalls{a.ArtworkAvailable, a.Artwork, a.FetchArtwork, a.FetchStill, a.Seasons, a.Rating, a.Rate, a.SyncRatings, a.PullRating, a.FetchListedStill, a.SubjectArtwork, a.FetchSubjectArtwork}
+	return detailCalls{a.ArtworkAvailable, a.Artwork, a.FetchArtwork, a.FetchStill, a.Seasons, a.Rating, a.Rate, a.SetCollection, a.SyncRatings, a.PullRating, a.FetchListedStill, a.SubjectArtwork, a.FetchSubjectArtwork}
 }
 
 const folded = 24 // episodes of a long season shown at first
@@ -240,22 +241,8 @@ func (d *desk) seriesPage(r route) {
 		d.resolveLogo(art.Peek().Logos, k.darkHero, k.wash, k.hue, k.hasHue, k.scale, logoSig, alive)
 	})
 
-	if r.series < 0 {
-		d.loadListed(r, view, art, alive)
-	}
-	// Load series, episodes, metadata, seasons and local artwork on open and library changes.
-	ui.Watch(func() int {
-		if r.series < 0 {
-			return 0
-		}
-		if v := d.shelf.Get(); v != nil {
-			return v.revision + 1
-		}
-		return 0
-	}, func(_, _ int) {
-		if r.series < 0 {
-			return
-		}
+	// Load series, episodes, metadata, seasons and local artwork on library changes.
+	loadSeries := func(_, _ *shelf) {
 		turn++
 		mine := turn
 		d.run(func(ctx context.Context) func() {
@@ -347,7 +334,12 @@ func (d *desk) seriesPage(r route) {
 				view.Set(det)
 			}
 		})
-	})
+	}
+	if r.series < 0 {
+		d.loadListed(r, view, art, alive)
+	} else {
+		ui.Watch(d.shelf.Get, loadSeries)
+	}
 
 	// Track active season number across reloads.
 	ui.Watch(tab.Get, func(i, _ int) {
@@ -477,7 +469,7 @@ func (d *desk) seriesPage(r route) {
 							ui.Box().Style(s.Height(func() s.Length { return s.Px(d.heroMetrics().textBottom) }))
 							return
 						}
-						d.seriesHeroText(k.v, k.stateA, k.hasBackdrop, k.darkHero, k.windowDark, k.logo, expanded, clamped, dlg, choose)
+						d.seriesHeroText(k.v, k.stateA, k.hasBackdrop, k.darkHero, k.windowDark, k.logo, expanded, clamped, tab, dlg, choose)
 					})
 
 					// Episodes and Ratings+Facts sections.
@@ -498,9 +490,9 @@ func seriesScroll(id domain.SeriesID) string { return "series/" + strconv.Format
 
 // heart answers a press by swelling for a moment.
 func (d *desk) heart(v domain.Series) {
-	tip := "收藏"
+	tip := "喜欢"
 	if v.Favorite {
-		tip = "取消收藏"
+		tip = "取消喜欢"
 	}
 	iconButton(tip, func() *mark {
 		if v.Favorite {

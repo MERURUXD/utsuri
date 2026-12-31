@@ -481,13 +481,13 @@ func TestLibraryOfflineNoteAndFavorite(t *testing.T) {
 	if err := r.RightClick("海雾与口琴，未看"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.ChooseMenuItem("收藏"); err != nil {
+	if err := r.ChooseMenuItem("喜欢（仅本机）"); err != nil {
 		t.Fatal(err)
 	}
 	r.until("favorite saved in store", func() bool {
 		return seriesByTitle(t, r.app, "海雾与口琴").Series.Favorite
 	})
-	r.until("favorite count updated", func() bool { _, ok := r.AccessNamed("收藏 1"); return ok })
+	r.until("favorite count updated", func() bool { _, ok := r.AccessNamed("喜欢 1"); return ok })
 	// Wait for the library grid query to finish remaking the poster cell with
 	// Favorite == true before opening its context menu again.
 	r.desk.jobs.Wait()
@@ -498,23 +498,23 @@ func TestLibraryOfflineNoteAndFavorite(t *testing.T) {
 	if err := r.RightClick("海雾与口琴，未看"); err != nil {
 		t.Fatal(err)
 	}
-	r.see("取消收藏")
-	r.press("取消收藏")
+	r.see("取消喜欢（仅本机）")
+	r.press("取消喜欢（仅本机）")
 	r.until("unfavorited in store", func() bool {
 		return !seriesByTitle(t, r.app, "海雾与口琴").Series.Favorite
 	})
-	r.until("favorite count back to 0", func() bool { _, ok := r.AccessNamed("收藏 0"); return ok })
+	r.until("favorite count back to 0", func() bool { _, ok := r.AccessNamed("喜欢 0"); return ok })
 
 	// Favorite from the series detail page heart button.
 	r.rest()
 	r.press("海雾与口琴，未看")
 	r.see("播放第 1 集")
 	r.rest()
-	r.press("收藏")
+	r.press("喜欢")
 	r.until("heart favorited in store", func() bool {
 		return seriesByTitle(t, r.app, "海雾与口琴").Series.Favorite
 	})
-	r.until("heart label flipped", func() bool { _, ok := r.AccessNamed("取消收藏"); return ok })
+	r.until("heart label flipped", func() bool { _, ok := r.AccessNamed("取消喜欢"); return ok })
 }
 
 func TestDeskMenuCommandsAndDragDrop(t *testing.T) {

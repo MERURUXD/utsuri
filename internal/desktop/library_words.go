@@ -48,6 +48,11 @@ func (d *desk) captionOf(t app.Title) caption {
 
 func (d *desk) captionText(t app.Title) caption {
 	c := t.Card
+	if hiddenTitle(t) || c.Series.ID == 0 && t.Follow == nil {
+		if label := collectionName(titleKind(t)); label != "" {
+			return caption{text: label, rank: rankRest}
+		}
+	}
 	if n := len(t.Ready); n > 0 && (t.Upcoming != nil || t.Follow != nil && !t.Follow.Paused && t.Stage == domain.FilterWatching) {
 		text := fmt.Sprintf("%d 集可以看", n)
 		if n == 1 {

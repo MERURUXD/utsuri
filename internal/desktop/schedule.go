@@ -462,7 +462,7 @@ func (d *calendar) article(v *ui.Store[show], day int, in s.Attr) {
 		ui.Show(func() bool { return text() != "" }, func() { ui.Text(text).Style(style...).Style(cut) })
 	}
 	ui.Box().Style(s.Height(d.coverH), s.MinWidth(0), settle).Children(func() {
-		ui.ButtonBase().Label(func() string { return v.Get().entry.Title }).OnClick(func() { d.openShow(v.Peek()) }).Style(
+		ui.ButtonBase().Label(func() string { return v.Get().entry.Title }).OnClick(func() { d.openShow(v.Peek()) }).ContextMenu(d.showMenu(v)).Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(d.coverW), s.Height(d.coverH), s.Radius(12), raise, s.Hover(s.Y(-3)), s.Pressed(s.Y(-1)),
 		).Children(func() { d.picture(v.Get, d.coverW, d.coverH, 12, nil, s.Insets(0)) })
 		ui.Column().Style(s.PaddingLeft(d.text), s.Height(s.Fill), s.Justify(s.Center), s.Align(s.Start), in).Children(func() {
@@ -518,7 +518,7 @@ func (d *calendar) standing(v *ui.Store[show], day int, w weekly) {
 
 func (d *calendar) tile(v *ui.Store[show], in s.Attr) {
 	ui.Box().Style(s.MinWidth(0), settle).Children(func() {
-		ui.ButtonBase().Group().Label(func() string { return v.Get().entry.Title }).OnClick(func() { d.openShow(v.Peek()) }).Style(
+		ui.ButtonBase().Group().Label(func() string { return v.Get().entry.Title }).OnClick(func() { d.openShow(v.Peek()) }).ContextMenu(d.showMenu(v)).Style(
 			s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(s.Fill), s.Radius(10), in,
 		).Children(func() {
 			ui.Box().Style(s.Width(s.Fill), s.AspectRatio(2.0/3), s.NoShrink(true), raise, s.GroupHover(s.Y(-3))).Children(func() {
@@ -535,7 +535,7 @@ func (d *calendar) tile(v *ui.Store[show], in s.Attr) {
 func (d *calendar) card(v *ui.Store[show], in s.Attr) {
 	ui.Box().Style(s.MinWidth(0), settle).Children(func() {
 		ui.Box().Style(in).Children(func() {
-			ui.ButtonBase().Label(func() string { return v.Get().entry.Title }).OnClick(func() { d.openShow(v.Peek()) }).Style(
+			ui.ButtonBase().Label(func() string { return v.Get().entry.Title }).OnClick(func() { d.openShow(v.Peek()) }).ContextMenu(d.showMenu(v)).Style(
 				s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Center), s.Width(s.Fill), s.Height(76), s.Padding(0, 16), s.Gap(2), s.Radius(14),
 				s.Background(surface), s.Shadow(rest), raise, s.Hover(s.Shadow(lift), s.Y(-2)), s.Pressed(s.Y(0)),
 			).Children(func() {

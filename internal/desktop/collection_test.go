@@ -1,0 +1,168 @@
+package desktop
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"utsuri/internal/app"
+	"utsuri/internal/domain"
+	"utsuri/internal/schedule"
+	"utsuri/internal/settings"
+)
+
+func collectedTitle(id int, kind domain.CollectionType) app.Title {
+	name := fmt.Sprintf("星海 %d", id)
+	sub := domain.Subject{ID: id, Title: name, CoverURL: fmt.Sprintf("https://lain.bgm.tv/c/%d", id)}
+	return app.Title{Card: domain.SeriesCard{Series: domain.Series{Title: name}}, Collections: []domain.Collection{{Subject: sub, Type: kind}}, Stage: domain.FilterUnwatched}
+}
+
+func TestCollectionWall(t *testing.T) {
+	r := metadataRig(t, func(req *http.Request) (int, string) {
+		t.Errorf("unexpected network request %s", req.URL.Path)
+		return 404, ""
+	})
+	r.press("追番")
+	r.rest()
+	r.desk.jobs.Wait()
+	r.rest()
+	list := &collected{titles: []app.Title{collectedTitle(7, domain.Wish), collectedTitle(8, domain.OnHold), collectedTitle(9, domain.Dropped)}}
+	shelf := *r.desk.shelf.Peek()
+	shelf.titles = list.titles
+	r.desk.shelf.Set(&shelf)
+	r.desk.collection.Set(list)
+	r.rest()
+	if !r.shows("全部 1") || !r.shows("星海 7，想看") || r.shows("星海 8，搁置") {
+		t.Fatal(r.Texts())
+	}
+	r.press("海报大小、排序、媒体库文件夹")
+	r.rest()
+	r.press("显示搁置和抛弃")
+	r.rest()
+	if !r.shows("全部 3") || !r.shows("星海 8，搁置") || !r.shows("星海 9，抛弃") {
+		t.Fatal(r.Texts())
+	}
+	r.Key(0, ui.KeyEscape)
+	r.rest()
+	r.press("星海 7，想看")
+	r.see("在 Bangumi 查看")
+	r.desk.jobs.Wait()
+	r.rest()
+	if at := r.desk.at.Peek(); at.series != listed(7) || at.entry.Weekday != noWeekday || !r.HasText("星海 7") {
+		t.Fatal(at)
+	}
+	if len(r.Untracked()) != 0 || len(r.StaticEffects()) != 0 {
+		t.Fatal(r.Untracked(), r.StaticEffects())
+	}
+}
+
+func TestCollectionWallRequestsOnlyNearbyCovers(t *testing.T) {
+	var calls atomic.Int32
+	r := metadataRig(t, func(*http.Request) (int, string) { calls.Add(1); return 404, "" })
+	r.press("追番")
+	r.rest()
+	r.desk.jobs.Wait()
+	r.rest()
+	r.desk.set(func(v *settings.Settings) { v.Schedule = true })
+	list := &collected{}
+	for id := 1; id <= 300; id++ {
+		list.titles = append(list.titles, collectedTitle(id, domain.Wish))
+	}
+	r.desk.collection.Set(list)
+	r.rest()
+	r.desk.jobs.Wait()
+	r.rest()
+	if n := calls.Load(); n == 0 || n >= 150 {
+		t.Fatalf("%d requests for the first screen", n)
+	}
+	if r.desk.covers[list.titles[299].Subject().CoverURL] != nil {
+		t.Fatal("last cover requested at the top")
+	}
+	r.desk.scroll("library").ScrollTo(0, 1e6)
+	r.rest()
+	r.until("last cover", func() bool { return r.desk.covers[list.titles[299].Subject().CoverURL] != nil })
+}
+
+func TestCollectionHiddenOnHome(t *testing.T) {
+	a, b := collectedTitle(1, domain.OnHold), collectedTitle(2, domain.Doing)
+	a.Card.Series.ID, b.Card.Series.ID = 7, 8
+	b.Collections = append(b.Collections, a.Collections...)
+	v := shelf{titles: []app.Title{a, b}, added: []domain.SeriesCard{a.Card, b.Card}, next: []domain.ContinueItem{{Series: &a.Card.Series}, {Series: &b.Card.Series}}}
+	v.hideInactive()
+	if !v.hidden[7] || v.hidden[8] || len(v.added) != 1 || v.added[0].Series.ID != 8 || len(v.next) != 1 || v.next[0].Series.ID != 8 {
+		t.Fatal("wrong season hidden")
+	}
+	if got := (&collected{titles: v.titles, text: "星海"}).in(domain.FilterAll, false); len(got) != 2 {
+		t.Fatal("search did not recover hidden title")
+	}
+}
+
+func TestCollectionExploreAndListedDetail(t *testing.T) {
+	r := newExploreRig(t, func(searched) (int, []searchHit, int) { return 0, nil, 200 })
+	var week schedule.Week
+	week.Days[time.Monday] = []schedule.Entry{{ID: 82, Title: "蓝色山谷", Cover: "https://lain.bgm.tv/test.jpg", AirDate: time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)}}
+	r.open(week)
+	r.wait("蓝色山谷")
+	saved := make(chan domain.Collection, 2)
+	r.desk.calls.setCollection = func(ctx context.Context, sub domain.Subject, kind domain.CollectionType) error {
+		saved <- domain.Collection{Subject: sub, Type: kind}
+		return nil
+	}
+	if err := r.RightClick("蓝色山谷"); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"想看", "在看", "看过", "搁置", "抛弃"} {
+		if !slices.Contains(r.Menu(), label) {
+			t.Fatal(r.Menu())
+		}
+	}
+	if err := r.ChooseMenuItem("想看"); err != nil {
+		t.Fatal(err)
+	}
+	r.until("wish saved", func() bool { return len(saved) == 1 && !r.desk.savingCollection[82] })
+	if got := <-saved; got.Subject.ID != 82 || got.Type != domain.Wish || got.Subject.AirDate != "2025-01-02" || got.Subject.CoverURL != week.Days[time.Monday][0].Cover {
+		t.Fatal(got)
+	}
+	r.press("蓝色山谷")
+	r.see("在 Bangumi 查看")
+	r.see("重试")
+	r.rest()
+	if r.named("喜欢") {
+		t.Fatal("local favorite without a series")
+	}
+	r.press("更多")
+	r.rest()
+	r.press("在看")
+	r.until("doing saved", func() bool { return len(saved) == 1 })
+	if got := <-saved; got.Subject.ID != 82 || got.Type != domain.Doing {
+		t.Fatal(got)
+	}
+}
+
+func TestCollectionMenuAndLocalFavorite(t *testing.T) {
+	r := wallRig(t, []wallShow{{name: "云海", ago: 1}})
+	saved := make(chan domain.Collection, 2)
+	r.desk.calls.setCollection = func(ctx context.Context, sub domain.Subject, kind domain.CollectionType) error {
+		saved <- domain.Collection{Subject: sub, Type: kind}
+		return nil
+	}
+	if err := r.RightClick("云海，未看"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(r.Menu(), "喜欢（仅本机）") {
+		t.Fatal(r.Menu())
+	}
+	if err := r.ChooseMenuItem("收藏状态", "抛弃"); err != nil {
+		t.Fatal(err)
+	}
+	r.until("drop saved", func() bool { return len(saved) == 1 })
+	if got := <-saved; got.Subject.ID != 100 || got.Type != domain.Dropped || r.desk.shelf.Peek().cards[0].Series.Favorite {
+		t.Fatal(got)
+	}
+}
