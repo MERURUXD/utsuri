@@ -147,6 +147,12 @@ func TestLibraryScan(t *testing.T) {
 
 func checkTracks(t *testing.T, path string) {
 	t.Helper()
+	// This series is also played at 3x in the watch history journey.
+	rate, err := exec.CommandContext(t.Context(), "ffprobe", "-v", "error", "-select_streams", "v:0",
+		"-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0", path).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(rate)) != "24/1" {
+		t.Fatalf("expected a 24 fps playback fixture, got %q (%v)", rate, err)
+	}
 	// The scanner stores only the first audio codec, not the selectable streams.
 	out, err := exec.CommandContext(t.Context(), "ffprobe", "-v", "error", "-show_entries", "stream=codec_type:stream_tags=language", "-of", "csv=p=0", path).CombinedOutput()
 	if err != nil {

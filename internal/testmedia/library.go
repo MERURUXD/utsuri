@@ -118,8 +118,14 @@ func encodeAll(ctx context.Context, clips []clipSpec) error {
 
 func (c clipSpec) encode(ctx context.Context) error {
 	sine := fmt.Sprintf("sine=frequency=%d:sample_rate=16000", c.tone)
+	// The multi-track episodes exercise 3x playback. At 5 fps a normal
+	// 630 ms step can round up to 800 ms and look like a seek to the tracker.
+	fps := 5
+	if c.tracks {
+		fps = 24
+	}
 	args := []string{"-nostdin", "-v", "error", "-n", "-filter_threads", "1",
-		"-f", "lavfi", "-i", "testsrc2=size=160x90:rate=5",
+		"-f", "lavfi", "-i", fmt.Sprintf("testsrc2=size=160x90:rate=%d", fps),
 		"-f", "lavfi", "-i", sine}
 	if c.tracks {
 		if err := writeNew(strings.TrimSuffix(c.path, ".mkv")+".ass", externalASS); err != nil {
@@ -133,7 +139,7 @@ func (c clipSpec) encode(ctx context.Context) error {
 	if c.height != 0 {
 		filter += fmt.Sprintf(",scale=-2:%d:flags=neighbor", c.height)
 	}
-	args = append(args, "-vf", filter, "-t", "32", "-c:v", "mpeg4", "-threads:v", "1", "-g", "10", "-q:v", "6", "-c:a", "pcm_s16le", c.path)
+	args = append(args, "-vf", filter, "-t", "32", "-c:v", "mpeg4", "-threads:v", "1", "-g", fmt.Sprint(2*fps), "-q:v", "6", "-c:a", "pcm_s16le", c.path)
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	if c.tracks {
 		cmd.Stdin = strings.NewReader("1\n00:00:00,000 --> 00:00:32,000\nLetter from the lighthouse\n\n")
