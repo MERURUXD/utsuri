@@ -173,9 +173,6 @@ func (p *player) begin() {
 			return
 		}
 		p.c.Post(func() { p.attach(pb) })
-		for u := range pb.Updates {
-			p.c.Post(func() { p.apply(u) })
-		}
 	})
 }
 
@@ -199,8 +196,19 @@ func (p *player) attach(pb *app.Playback) {
 	if p.prefs.Peek().AutoFullscreen && !p.full() {
 		p.entered = true
 		p.ToggleFullScreen()
+		if p.leaving || p.ctx.Err() != nil {
+			return
+		}
 	}
 	p.wake()
+	// Entering fullscreen can pump a nested window loop. Start posting
+	// only after it returns so a new state cannot overtake the opening
+	// snapshot in the outer loop's batch.
+	p.jobs.Go(func() {
+		for u := range pb.Updates {
+			p.c.Post(func() { p.apply(u) })
+		}
+	})
 }
 
 func (p *player) full() bool { return p.c.TitleBar().Peek().ControlsLeft == 0 }

@@ -3,11 +3,14 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"utsuri/internal/app"
 	"utsuri/internal/domain"
 	"utsuri/internal/playback"
 	"utsuri/internal/settings"
@@ -410,4 +413,38 @@ func TestPlayerAfterMissingNext(t *testing.T) {
 
 	r.press("返回番剧")
 	r.until("left player", func() bool { return r.desk.player.Peek() == nil && m.State().Closed })
+}
+
+// A fullscreen transition can run a nested window loop just as a fast
+// backend finishes opening. The opening snapshot must not win on return.
+func TestPlayerLoadsWhileEnteringFullscreen(t *testing.T) {
+	// Keep MyGo's shared raster workers outside this test's lifetime.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	synctest.Test(t, func(t *testing.T) {
+		m := playback.NewMock()
+		m.HoldOpen = true
+		r := newRigWith(t, func(deps *app.Deps, _ string) {
+			deps.Engine = func() (playback.Backend, error) { return m, nil }
+		}, "星海")
+		r.see("开始播放")
+		r.SetTitleBar(ui.TitleBar{Height: 52, ControlsLeft: 14})
+		r.desk.set(func(v *settings.Settings) { v.AutoFullscreen = true })
+		entered := false
+		r.desk.ToggleFullScreen = func() {
+			entered = true
+			emitPlayerEvent(t, m, playback.EventLoaded, playback.OutcomeNone)
+			synctest.Wait()
+			r.SetTitleBar(ui.TitleBar{})
+		}
+		id := r.desk.shelf.Peek().cards[0].Series.ID
+		r.desk.play(app.PlayRequest{SeriesID: id}, nil)
+		synctest.Wait() // The opening update is ready when the window attaches.
+		r.Frame()
+		synctest.Wait() // Drain the updates delivered during the transition.
+		r.Frame()
+		p := r.desk.player.Peek()
+		if !entered || !p.playing() {
+			t.Fatalf("fullscreen=%v state=%v", entered, p.snap.Peek().State)
+		}
+	})
 }
