@@ -5,6 +5,7 @@
   "out": "../../dist",
   "urlSchemes": ["utsuri"],
   "macos": {
+    "icon": "AppIcon.icon",
     "minimumSystemVersion": "14.0",
     "infoPlist": { "LSApplicationCategoryType": "public.app-category.video", "CFBundleDevelopmentRegion": "zh-Hans" }
   }
