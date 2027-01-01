@@ -186,7 +186,7 @@ func New(h Host) *Desk {
 		account: ui.NewSignal(accountView{}), backdrops: ui.NewSignal(0), artCache: newArtAnalysisCache(), calls: callsOf(h.App), darkHero: ui.NewSignal(domain.SeriesID(0)),
 		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
-		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), day: ui.NewSignal(0), covers: map[string]*ui.Signal[calendarCover]{}, pictures: map[domain.SeriesID]*ui.Signal[*domain.Artwork]{}, player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: fade, front: newFront(),
+		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), day: ui.NewSignal(0), covers: map[string]*ui.Signal[calendarCover]{}, pictures: map[domain.SeriesID]*ui.Signal[*domain.Artwork]{}, player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: pageIn, front: newFront(),
 		scrolls: map[string]*ui.ScrollState{}, showHidden: ui.NewSignal(false), collection: ui.NewSignal[*collected](nil), details: map[domain.SeriesID]*detail{},
 	}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
@@ -425,7 +425,7 @@ func (d *desk) open(r route) {
 	}
 	switch now := d.at.Peek(); {
 	case r.page == pageSeries:
-		d.turn = fade // its cover brings it in
+		d.turn = pageIn // its cover brings it in
 		if now.page == pageHome && d.front.at.Peek().series == r.series {
 			d.turn = s.Of() // its picture is there already
 		}
@@ -452,7 +452,7 @@ func (d *desk) open(r route) {
 		_, today := weekOf(time.Now())
 		d.day.Set(today)
 		if !d.unfolded {
-			d.turn = fade // the days bring it in
+			d.turn = pageIn // the days bring it in
 		}
 	}
 	if r.page.nested() {
@@ -550,7 +550,7 @@ func (d *desk) goBack() {
 		d.back.Set(n - 1)
 		d.turn = from(-16, 0)
 		if d.at.Peek().page == pageSeries {
-			d.turn = fade // the cover flies back
+			d.turn = pageIn // the cover flies back
 			if r.page == pageHome {
 				d.front.back = true
 				if d.front.at.Peek().series == d.at.Peek().series {

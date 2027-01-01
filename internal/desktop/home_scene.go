@@ -159,7 +159,8 @@ func (d *desk) sceneBackdrop(v lead, coming bool, sizes *ui.Memo[sceneSizes]) {
 		}),
 		s.Height(func() s.Length { return s.Px(d.heroMetrics().heroH) }), crossfade,
 	).Children(func() {
-		ui.Box().Style(cover, s.Overflow(s.Clip), carry(v.origin(), false)).Children(func() {
+		ui.Box().Style(cover, s.Overflow(s.Clip)).Children(func() {
+			playerTarget(v.origin(), 0)
 			ui.Box().Style(cover, s.Background(func() s.Color { return wash(c.Theme().Dark) }), blend)
 			ui.DynamicOn(wide, func(file string) {
 				if file == "" {

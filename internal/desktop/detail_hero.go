@@ -613,7 +613,8 @@ func (d *desk) seriesHeroBackdrop(r route, art *ui.Signal[*domain.Artwork], late
 				return s.Of(s.Left(0), s.Height(m.coverTop+m.coverH+76))
 			}
 			return s.Of(s.Left(0), s.Height(m.heroH))
-		}), s.Overflow(s.Clip), carry(heroKey{r.series}, false)).Children(func() {
+		}), s.Overflow(s.Clip)).Children(func() {
+		playerTarget(heroKey{r.series}, 0)
 		ui.DynamicOn(func() string { return art.Get().Backdrop }, func(backdrop string) {
 			if backdrop != "" {
 				// At minimum width the last characters of the left column

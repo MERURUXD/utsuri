@@ -651,10 +651,10 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 				})
 			}
 			picBox := ui.Box().Style(cover, s.Radius(12), s.Overflow(s.Clip), s.Background(raised), s.When(!ep.Aired, s.Opacity(0.64)))
-			if a != nil {
-				picBox.Style(carry(key, false))
-			}
 			picBox.Children(func() {
+				if a != nil {
+					playerTarget(key, 12)
+				}
 				id := stillIDOf(ep)
 				ui.DynamicOn(func() domain.Still { return id.of(art.Get()) }, func(st domain.Still) {
 					if st.File == "" {
@@ -840,10 +840,10 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 		left := ui.Box().AccessHidden(true).Style(s.MinWidth(40), s.Height(40), s.NoShrink(true),
 			s.Radius(20), s.TextColor(muted), s.When(playMark, s.Background(wash)),
 			s.When(isCurrent, s.Background(accent), s.TextColor(onAccent)))
-		if a != nil {
-			left.Style(carry(key, false))
-		}
 		left.Children(func() {
+			if a != nil {
+				playerTarget(key, 20)
+			}
 			ui.Row().PassThrough(true).Style(center, s.Height(s.Fill), s.When(a != nil, fadeOpacity, s.GroupHover(s.Opacity(0)))).Children(func() {
 				switch {
 				case playMark && a != nil:

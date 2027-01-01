@@ -44,13 +44,15 @@ func (p *player) view() {
 	})
 	// Only the container is transparent. The theme background is also
 	// the default text color on inverse surfaces such as tooltips.
+	// Let the stage's Match carry the picture back on its own. An Exit
+	// here would also keep the controls over the restored page.
 	root := ui.Themed(func() *ui.Theme { return themeOf(true, p.shades.Get()) })
 	root.Style(cover, s.Background(s.Transparent), s.TextColor(ink), s.Cursor(func() s.CursorShape {
 		if p.bar.Get() {
 			return s.CursorDefault
 		}
 		return s.CursorNone
-	}), ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: enterTime}, ExitDuration: openTime}), s.Exit(s.Opacity(0.999)))
+	}))
 	root.OnPointerMove(func(_, _ float32) {
 		// A press can arrive with a move before the next frame. Let the
 		// picture take it while the controls are still out of sight.
@@ -63,6 +65,7 @@ func (p *player) view() {
 	root.Children(func() {
 		secondPress := ui.NewSignal(false)
 		p.stage(root, secondPress)
+		p.loading()
 		ui.Show(func() bool { return p.end.Get() != endNone }, p.after)
 		ui.Show(func() bool { return p.err.Get() != nil }, p.trouble)
 		p.chrome(secondPress.Get)
@@ -184,29 +187,32 @@ func (p *player) stage(root ui.Element, secondPress *ui.Signal[bool]) {
 			}
 			p.togglePlayback(e.Clicks)
 		})
-		wait := func() bool {
-			v := p.snap.Get()
-			return p.err.Get() == nil && p.end.Get() == endNone && (!p.started.Get() || v.State == playback.StateOpening || v.Buffering)
-		}
-		ui.Show(wait, func() {
-			// Short waits need no word.
-			late := ui.NewSignal(false)
-			stop := p.c.After(400*time.Millisecond, func() { late.Set(true) })
-			ui.OnCleanup(stop)
-			ui.Show(late.Get, func() {
-				ui.Row().IgnoreInput(true).Style(cover, center, fade).Children(func() {
-					ui.Row().Material(glassFor(glass.Panel, false)).Style(s.Height(48), s.Padding(0, 20), s.Gap(12), s.Radius(24)).Children(func() {
-						ui.Spinner().Style(s.Size(s.Px(20)), s.TextColor(white))
-						ui.Text(func() string {
-							if p.started.Get() && p.snap.Get().State != playback.StateOpening {
-								return "正在缓冲"
-							}
-							if at := p.snap.Get().Item.Start; at > 0 {
-								return "从 " + clock(at) + " 继续播放"
-							}
-							return "正在打开"
-						}).Style(s.FontSize(14), s.FontWeight(s.Medium), s.FontFeatures("tnum"), s.TextColor(white))
-					})
+	})
+}
+
+func (p *player) loading() {
+	wait := func() bool {
+		v := p.snap.Get()
+		return p.err.Get() == nil && p.end.Get() == endNone && (!p.started.Get() || v.State == playback.StateOpening || v.Buffering)
+	}
+	ui.Show(wait, func() {
+		// Short waits need no word.
+		late := ui.NewSignal(false)
+		stop := p.c.After(400*time.Millisecond, func() { late.Set(true) })
+		ui.OnCleanup(stop)
+		ui.Show(late.Get, func() {
+			ui.Row().IgnoreInput(true).Style(cover, center, fade).Children(func() {
+				ui.Row().Material(glassFor(glass.Panel, false)).Style(s.Height(48), s.Padding(0, 20), s.Gap(12), s.Radius(24)).Children(func() {
+					ui.Spinner().Style(s.Size(s.Px(20)), s.TextColor(white))
+					ui.Text(func() string {
+						if p.started.Get() && p.snap.Get().State != playback.StateOpening {
+							return "正在缓冲"
+						}
+						if at := p.snap.Get().Item.Start; at > 0 {
+							return "从 " + clock(at) + " 继续播放"
+						}
+						return "正在打开"
+					}).Style(s.FontSize(14), s.FontWeight(s.Medium), s.FontFeatures("tnum"), s.TextColor(white))
 				})
 			})
 		})

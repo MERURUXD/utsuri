@@ -34,7 +34,6 @@ var (
 	arrive = ui.CubicBezier(0.22, 1, 0.36, 1)
 
 	hoverTime = 120 * time.Millisecond
-	leaveTime = 60 * time.Millisecond
 	exitTime  = 120 * time.Millisecond
 	menuTime  = 160 * time.Millisecond
 	enterTime = 240 * time.Millisecond
@@ -60,6 +59,7 @@ var (
 		ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: 160 * time.Millisecond}, ExitDuration: exitTime, ExitEase: ui.EaseIn}),
 		s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)),
 	)
+	pageIn = from(0, 0)
 	appear = from(0, 8)
 	// blend turns the color behind a page into another.
 	blend = ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: enterTime, Ease: ui.Linear}})
@@ -92,12 +92,12 @@ var (
 	digit = ui.ContentTransition{Numeric: true, Animation: ui.Animation{Duration: 380 * time.Millisecond, Ease: arrive}}
 )
 
-// from brings a page in from x, y, the way the user goes. The page before it
-// leaves at once, so that the two are never read together.
+// Only the destination moves. An Exit would keep the old text and controls
+// behind it. Start partly opaque so a fast turn doesn't flash the background.
 func from(x, y float32) s.Attr {
 	return s.Of(
-		ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: enterTime, Ease: arrive}, ExitDuration: leaveTime}),
-		s.Enter(s.Opacity(0), s.X(x), s.Y(y)), s.Exit(s.Opacity(0)),
+		ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: enterTime, Ease: arrive}}),
+		s.Enter(s.Opacity(0.6), s.X(x), s.Y(y)),
 	)
 }
 
@@ -152,4 +152,10 @@ type (
 // content keeps its layout and grows with it.
 func carry(key any, scale bool) s.Attr {
 	return ui.Animate(&ui.Transition{Opacity: true, Radius: true, Match: key, Fly: true, ScaleContent: scale, Animation: ui.Animation{Duration: openTime, Ease: glide}})
+}
+
+// Only the picture should fly back. Matching the backdrop or an episode
+// button itself would lift it above the rest of the restored page.
+func playerTarget(key any, radius float32) {
+	ui.Box().PassThrough(true).AccessHidden(true).Style(cover, s.Radius(radius), carry(key, false))
 }

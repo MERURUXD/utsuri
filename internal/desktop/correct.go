@@ -480,7 +480,7 @@ func (d *desk) afterMerge(from, into domain.SeriesID) {
 			d.trail = d.trail[:n-1]
 		}
 		d.back.Set(len(d.trail))
-		d.turn = fade
+		d.turn = pageIn
 		d.at.Set(route{page: pageSeries, series: into})
 	} else {
 		d.back.Set(len(d.trail))

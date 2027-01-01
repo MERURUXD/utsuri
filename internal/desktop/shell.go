@@ -402,7 +402,7 @@ func (d *desk) bar() {
 				iconButton("返回", iconChevronLeft, barHeight, d.goBack)
 			})
 		})
-		ui.Text(func() string { return d.title(d.at.Get()) }).ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: enterTime}}).Style(h3, s.FontSize(19), s.LetterSpacing(-.3), s.NoShrink(true))
+		ui.Text(func() string { return d.title(d.at.Get()) }).Style(h3, s.FontSize(19), s.LetterSpacing(-.3), s.NoShrink(true))
 		ui.Spacer()
 		ui.DynamicOn(d.place, d.tools)
 		ui.DynamicOn(func() bool { return d.at.Get().page == pageExplore && d.exploring() }, func(on bool) {
@@ -476,7 +476,7 @@ func (d *desk) hasChoices(k pageKind) bool {
 // that it stays while the parts change places.
 func (d *desk) choices(k pageKind) {
 	ui.Show(func() bool { return d.hasChoices(k) }, func() {
-		ui.Row().PassThrough(true).Style(s.Position(s.Absolute), s.Top(pageTop-2), s.Right(edge), s.Left(func() s.Length { return s.Px(d.edge()) }), s.Gap(10), fade).Children(func() {
+		ui.Row().PassThrough(true).Style(s.Position(s.Absolute), s.Top(pageTop-2), s.Right(edge), s.Left(func() s.Length { return s.Px(d.edge()) }), s.Gap(10), pageIn).Children(func() {
 			switch k {
 			case pageLibrary:
 				d.filterChoice()

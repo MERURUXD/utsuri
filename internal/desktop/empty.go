@@ -11,12 +11,6 @@ import (
 // there use it, so that the real accent stays with the buttons.
 var quiet = s.LightDark(s.Hex("#7A869D"), s.Hex("#969696"))
 
-// rise brings an empty state in and lets what replaces it take over quickly.
-var rise = s.Of(
-	ui.Animate(&ui.Transition{Opacity: true, Pose: true, Animation: ui.Animation{Duration: 300 * time.Millisecond, Ease: arrive}, ExitDuration: 180 * time.Millisecond, ExitEase: ui.EaseIn}),
-	s.Enter(s.Opacity(0), s.Y(6)), s.Exit(s.Opacity(0)),
-)
-
 // blank is the one way a page says that it has nothing to show. Titles name
 // the state, the text says how it changes, and a page where nothing is left to
 // do has no buttons.
@@ -35,7 +29,7 @@ func (d *desk) blankPage(v blank) {
 			return d.top() + d.stripSpace()
 		}
 		return pageTop
-	}), rise).Children(func() {
+	}), from(0, 6)).Children(func() {
 		ui.Box().Style(s.Grow(2), s.Basis(0))
 		if v.picture != nil {
 			ui.Box().AccessHidden(true).Style(s.MarginBottom(20), s.NoShrink(true)).Children(v.picture)
