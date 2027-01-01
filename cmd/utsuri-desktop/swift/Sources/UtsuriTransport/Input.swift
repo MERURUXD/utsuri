@@ -63,6 +63,12 @@ final class BarButton: NSButton {
     override func keyUp(with event: NSEvent) { host?.surface?.keyUp(with: event) }
 
     override func mouseDown(with event: NSEvent) {
+        // A transient popover may close just before AppKit sends this
+        // same press to the button. The press has already toggled it.
+        if let (action, time) = host?.closingPress, action == item && time == event.timestamp {
+            host?.closingPress = nil
+            return
+        }
         host?.track(self) { super.mouseDown(with: event) }
     }
 }
@@ -86,27 +92,9 @@ final class BarSlider: NSSlider {
         }
     }
 
-    var knob: NSRect {
-        (cell as? NSSliderCell)?.knobRect(flipped: isFlipped) ?? .zero
-    }
-
-    var travel: NSRect {
-        bounds.insetBy(dx: knob.width / 2, dy: 0)
-    }
-
-    func fraction(at x: CGFloat) -> Double {
-        let track = travel
-        return min(1, max(0, (x - track.minX) / max(track.width, 1)))
-    }
-
-    // When drag events coalesce, AppKit can send the previous drag value
-    // on mouse-up. Respect where on the thumb the user grabbed it.
     func finishDrag(from start: NSPoint, thumb: NSRect, to end: NSPoint) {
-        guard abs(end.x - start.x) > 1 else { return }
-        let offset = thumb.contains(start) ? start.x - thumb.midX : 0
-        let target = fraction(at: end.x - offset)
-        guard abs(target - doubleValue / maxValue) * travel.width > 0.5 else { return }
-        doubleValue = target * maxValue
+        guard let value = releaseValue(from: start, thumb: thumb, to: end) else { return }
+        doubleValue = value
         host?.pressed(self)
     }
 
@@ -124,6 +112,32 @@ final class BarSlider: NSSlider {
         }
         host?.pressed(self)
         return true
+    }
+}
+
+extension NSSlider {
+    var knob: NSRect {
+        (cell as? NSSliderCell)?.knobRect(flipped: isFlipped) ?? .zero
+    }
+
+    var travel: NSRect {
+        bounds.insetBy(dx: knob.width / 2, dy: 0)
+    }
+
+    func fraction(at x: CGFloat) -> Double {
+        let track = travel
+        return min(1, max(0, (x - track.minX) / max(track.width, 1)))
+    }
+
+    // When drag events coalesce, AppKit can send the previous drag value
+    // on mouse-up. Respect where on the thumb the user grabbed it.
+    func releaseValue(from start: NSPoint, thumb: NSRect, to end: NSPoint) -> Double? {
+        let range = maxValue - minValue
+        guard range > 0, abs(end.x - start.x) > 1 else { return nil }
+        let offset = thumb.contains(start) ? start.x - thumb.midX : 0
+        let target = fraction(at: end.x - offset)
+        guard abs(target - (doubleValue - minValue) / range) * travel.width > 0.5 else { return nil }
+        return minValue + target * range
     }
 }
 
@@ -163,7 +177,7 @@ extension Transport {
         if mods.isEmpty {
             if let slider = sender as? BarSlider, slider.step(key) { return }
             if let button = sender as? BarButton {
-                let choice = [.speed, .upscale, .tracks].contains(button.item)
+                let choice = [.speed, .upscale, .tracks, .danmaku, .episodes].contains(button.item)
                 if key == 36 || key == 76 || key == 49 || choice && (key == 125 || key == 126) {
                     button.performClick(nil)
                     return

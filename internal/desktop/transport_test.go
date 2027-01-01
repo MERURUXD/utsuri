@@ -16,9 +16,20 @@ type testBar struct {
 	position, duration, actual time.Duration
 	focused                    BarAction
 	closed                     bool
+	panel                      BarPopover
+	shown                      int
+	reject                     bool
 }
 
 func (b *testBar) Display(v BarState) { b.state = v }
+func (b *testBar) Popover(v BarPopover) bool {
+	b.panel = v
+	b.shown++
+	return !b.reject
+}
+func (b *testBar) selectRow(action BarAction, value int64) {
+	b.send(BarEvent{Action: action, Value: value, Generation: b.panel.Generation, Popover: b.panel.ID})
+}
 func (b *testBar) SetTime(pos, duration, actual time.Duration) {
 	b.position, b.duration, b.actual = pos, duration, actual
 }
@@ -36,11 +47,7 @@ func barPlayer(t *testing.T) (*rig, *player, *playback.Mock, *testBar) {
 	r := newRigWith(t, func(d *app.Deps, _ string) {
 		d.Engine = func() (playback.Backend, error) { return m, nil }
 	}, "星海")
-	b := &testBar{}
-	r.desk.NewTransport = func(send func(BarEvent)) Transport {
-		b.send = send
-		return b
-	}
+	b := attachTestBar(r)
 	r.SetTitleBar(ui.TitleBar{Height: 52, Left: 74, ControlsLeft: 14, Bottom: 33})
 	r.see("开始播放")
 	r.press("开始播放")
@@ -180,34 +187,43 @@ func TestNativeTransportPanels(t *testing.T) {
 	r, p, m, b := barPlayer(t)
 	r.Resize(900, 600)
 	b.press(BarDanmaku, 0)
-	r.see("字号")
-	r.Advance(menuTime)
-	r.press("75%")
+	r.until("native danmaku", func() bool { return b.panel.Danmaku != nil })
+	if b.panel.ID == 0 || !b.panel.Danmaku.Show || r.shows("字号") {
+		t.Fatal("system and window popovers must not overlap")
+	}
+	b.selectRow(BarDanmakuArea, 75)
+	r.Frame()
 	if p.prefs.Peek().DanmakuArea != 75 || b.state.Active != BarDanmaku || p.hold.Peek() != 1 {
 		t.Fatal("danmaku panel failed")
 	}
+	first := b.panel
 	b.press(BarEpisodes, 0)
-	r.until("episodes", func() bool { return b.state.Active == BarEpisodes && r.Focused("第 1 集") })
-	r.Advance(menuTime)
-	if p.hold.Peek() != 1 || r.shows("字号") {
+	r.until("episodes", func() bool { return b.state.Active == BarEpisodes && b.panel.Episodes != nil })
+	b.send(BarEvent{Action: BarDismiss, Generation: first.Generation, Popover: first.ID})
+	r.Advance(12 * time.Second)
+	if p.hold.Peek() != 1 || !b.state.Visible || b.panel.Danmaku != nil {
 		t.Fatal("switching panels left danmaku open")
 	}
-	r.Key(0, ui.KeyDown)
-	if !r.Focused("第 2 集") {
-		t.Fatal("navigation did not stay in the list")
+	rows := b.panel.Episodes.Rows
+	if len(rows) < 2 || !rows[0].Current || rows[1].Current || rows[1].Name != "第 2 集" || r.shows("第 2 集") {
+		t.Fatalf("native episode choices = %+v", rows)
 	}
+	// During first responder handoff the anchor still shields the player.
+	r.Key(0, ui.KeyDown)
 	r.Key(0, ui.KeyEscape)
-	r.Advance(menuTime)
+	r.Frame()
 	if p.hold.Peek() != 0 || b.state.Active != BarNone || b.focused != BarEpisodes || p.leaving {
 		t.Fatalf("focus after Escape = %d, active = %d, held = %d", b.focused, b.state.Active, p.hold.Peek())
 	}
 	b.press(BarEpisodes, 0)
-	r.until("reopened list", func() bool { return r.Focused("第 1 集") })
-	r.Key(0, ui.KeyDown)
-	r.Key(0, ui.KeyEnter)
+	r.until("reopened list", func() bool { return b.state.Active == BarEpisodes })
+	b.selectRow(BarEpisode, int64(rows[1].ID))
 	r.until("next", func() bool { return b.state.Previous && p.snap.Peek().Index == 1 && b.state.Playing })
 	if p.hold.Peek() != 0 || len(m.State().Seeks) != 0 || m.State().Volume != 100 {
 		t.Fatal("navigation leaked into playback")
+	}
+	if len(r.Untracked())+len(r.StaticEffects()) != 0 {
+		t.Fatal(r.Untracked(), r.StaticEffects())
 	}
 }
 

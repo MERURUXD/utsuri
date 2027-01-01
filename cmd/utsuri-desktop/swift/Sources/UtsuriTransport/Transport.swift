@@ -4,7 +4,7 @@ import AppKit
 final class Transport: NSObject {
     weak var parent: NSView?
     weak var surface: NSResponder?
-    let send: (Int32, UInt64, Int64, Int32, Int32, Int32, Int32) -> Void
+    let send: (Int32, UInt64, Int64, Int32, Int32, Int32, Int32, UInt64) -> Void
     let bar = BarView(frame: NSRect(x: 0, y: 0, width: 864, height: 112))
     let body = NSView()
     let elapsed = NSTextField(labelWithString: "")
@@ -14,6 +14,9 @@ final class Transport: NSObject {
     let hint = Hint()
     var controls: [NSControl] = []
     var state: BarState?
+    var popover: NSPopover?
+    var dismissed: UInt64?
+    var closingPress: (Action, TimeInterval)?
     private(set) var tracking: Action = .none
     private var cancelled = false
     private var position: Double = 0
@@ -25,7 +28,7 @@ final class Transport: NSObject {
     private var bottom: NSLayoutConstraint?
     private var background: NSView?
 
-    init(parent: NSView, send: @escaping (Int32, UInt64, Int64, Int32, Int32, Int32, Int32) -> Void) {
+    init(parent: NSView, send: @escaping (Int32, UInt64, Int64, Int32, Int32, Int32, Int32, UInt64) -> Void) {
         self.parent = parent
         surface = parent.window?.firstResponder
         self.send = send
@@ -142,6 +145,9 @@ final class Transport: NSObject {
         guard let parent else { return }
         let old = state
         state = new
+        if !new.visible || !new.available || old?.active != new.active || new.generation != old?.generation {
+            closePopover()
+        }
         if new.generation != old?.generation || !new.available {
             cancelTracking()
             focus(.none)
@@ -235,10 +241,10 @@ final class Transport: NSObject {
         if remaining.stringValue != left { remaining.stringValue = left }
     }
 
-    func emit(_ action: Action, _ value: Int64 = 0, frame: NSRect = .zero) {
+    func emit(_ action: Action, _ value: Int64 = 0, frame: NSRect = .zero, popover: UInt64 = 0) {
         guard let state, state.available else { return }
         send(action.rawValue, state.generation, value, Int32(frame.minX), Int32(body.bounds.height - frame.maxY),
-             Int32(frame.width), Int32(frame.height))
+             Int32(frame.width), Int32(frame.height), popover)
     }
 
     // AppKit's tracking loop can outlive the file, even the whole player.
@@ -288,6 +294,9 @@ final class Transport: NSObject {
     }
 
     func detach() {
+        closePopover()
+        dismissed = nil
+        closingPress = nil
         focus(.none)
         clearHint()
         bar.removeFromSuperview()

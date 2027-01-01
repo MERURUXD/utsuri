@@ -17,7 +17,7 @@ struct TransportTests {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
                               styleMask: .borderless, backing: .buffered, defer: false)
         let parent = window.contentView!
-        let player = Transport(parent: parent) { _, _, _, _, _, _, _ in }
+        let player = Transport(parent: parent) { _, _, _, _, _, _, _, _ in }
         player.display(state())
         parent.layoutSubtreeIfNeeded()
         defer { player.detach() }
@@ -94,7 +94,7 @@ struct TransportTests {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 640))
         var actions: [Int32] = []
         var positions: [Int64] = []
-        let player = Transport(parent: view) { action, generation, value, _, _, _, _ in
+        let player = Transport(parent: view) { action, generation, value, _, _, _, _, _ in
             #expect(generation == 7)
             actions.append(action)
             if action == Action.seek.rawValue { positions.append(value) }

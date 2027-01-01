@@ -7,6 +7,9 @@ enum Action: Int32, Decodable {
     case seek, mute, volume, speed, previous, rewind, play, forward, next
     case danmaku, upscale, tracks, episodes, fullscreen
     case activity, tracking, backFocus, blur
+    case dismiss, episode, version
+    case showDanmaku, danmakuArea, danmakuScale, danmakuOpacity, danmakuFixed, danmakuMerge
+    case danmakuCandidate, danmakuSearch, danmakuRefresh, danmakuRestore, danmakuSettings
 }
 
 struct BarState: Decodable {
@@ -20,10 +23,10 @@ struct BarState: Decodable {
     let active: Action
 }
 
-public typealias Send = @convention(c) (Int32, UInt64, Int64, Int32, Int32, Int32, Int32) -> Void
+public typealias Send = @convention(c) (Int32, UInt64, Int64, Int32, Int32, Int32, Int32, UInt64) -> Void
 
 @MainActor
-@_cdecl("utsuri_bar_create")
+@_cdecl("utsuri_bar_create_v2")
 public func create(_ rawWindow: UnsafeMutableRawPointer, _ send: @escaping Send) -> UnsafeMutableRawPointer? {
     let window = Unmanaged<NSWindow>.fromOpaque(rawWindow).takeUnretainedValue()
     guard let parent = window.contentView else { return nil }
@@ -42,6 +45,14 @@ public func display(_ handle: UnsafeMutableRawPointer, _ json: UnsafePointer<CCh
     guard let state = try? JSONDecoder().decode(BarState.self, from: data) else { return false }
     transport(handle).display(state)
     return true
+}
+
+@MainActor
+@_cdecl("utsuri_bar_popover")
+public func popover(_ handle: UnsafeMutableRawPointer, _ json: UnsafePointer<CChar>) -> Bool {
+    let data = Data(bytes: json, count: strlen(json))
+    guard let state = try? JSONDecoder().decode(PopoverState.self, from: data) else { return false }
+    return transport(handle).present(state)
 }
 
 @MainActor

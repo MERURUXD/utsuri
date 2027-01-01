@@ -290,6 +290,20 @@ func (p *player) identify(s playback.Snapshot) {
 		b.ep, b.series, err = pb.Identify(p.ctx, s.Item)
 		if err == nil && b.series != nil {
 			b.eps, err = p.App.Episodes(p.ctx, b.series.ID)
+			// Use the same unambiguous titles as the detail page without
+			// changing local names or fetching metadata during playback.
+			if meta, e := p.App.Metadata(p.ctx, b.series.ID); e == nil {
+				titles := app.EpisodeTitles(b.eps, meta)
+				for i := range b.eps {
+					ep := &b.eps[i].Episode
+					if ep.Title == "" {
+						ep.Title = titles[ep.ID].Title
+					}
+				}
+				if b.ep.Episode.Title == "" {
+					b.ep.Episode.Title = titles[b.ep.Episode.ID].Title
+				}
+			}
 			for _, a := range b.ep.Assets {
 				if a.Path == b.key {
 					prefs, _ = p.App.Prefs(p.ctx, a.Asset.ID)

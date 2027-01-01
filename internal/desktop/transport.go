@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/playback"
@@ -16,6 +15,7 @@ type TransportFactory func(func(BarEvent)) Transport
 
 type Transport interface {
 	Display(BarState)
+	Popover(BarPopover) bool
 	SetTime(position, duration, actual time.Duration)
 	Focus(BarAction)
 	Close()
@@ -63,12 +63,27 @@ const (
 	BarTracking
 	BarBackFocus
 	BarBlur
+	BarDismiss
+	BarEpisode
+	BarVersion
+	BarShowDanmaku
+	BarDanmakuArea
+	BarDanmakuScale
+	BarDanmakuOpacity
+	BarDanmakuFixed
+	BarDanmakuMerge
+	BarDanmakuCandidate
+	BarDanmakuSearch
+	BarDanmakuRefresh
+	BarDanmakuRestore
+	BarDanmakuSettings
 )
 
 type BarEvent struct {
 	Action     BarAction
 	Generation playback.Generation
-	Value      int64   // nanoseconds, volume percent or tracking flag
+	Popover    uint64  // zero for controls on the bar itself
+	Value      int64   // nanoseconds, percent, flag or row identifier
 	Frame      ui.Rect // button in points from the top left of the bar
 }
 
@@ -76,7 +91,7 @@ func (p *player) barAvailable() bool {
 	return p.grown.Get() && !p.transportUnavailable() && !p.danmaku.picker.Get()
 }
 
-func (p *player) barState(active BarAction) BarState {
+func (p *player) barState(active BarAction, next bool) BarState {
 	v := p.snap.Get()
 	volume := v.Volume
 	if v.Muted {
@@ -85,7 +100,7 @@ func (p *player) barState(active BarAction) BarState {
 	available := p.barAvailable()
 	return BarState{
 		Generation: v.Generation, Available: available, Visible: available && p.bar.Get(),
-		Playing: p.playing(), Previous: v.Index > 0, Next: p.follows(),
+		Playing: p.playing(), Previous: v.Index > 0, Next: next,
 		Volume: volume, Speed: p.speedLabel(), Tier: p.tierLabel(), Shaders: p.hasShaders(),
 		Fullscreen: p.c.TitleBar().Get().ControlsLeft == 0, SeekStep: p.prefs.Get().SeekStep,
 		Bottom: playerBottom(p.c.Size().Get().Height), Active: active,
@@ -107,15 +122,7 @@ func (p *player) nativeTransport(back ui.Element) bool {
 	})
 	b.menus()
 	b.keyboard()
-	ui.Watch(func() BarState { return p.barState(b.active()) }, func(v, prev BarState) {
-		if !v.Available || v.Generation != prev.Generation {
-			b.request++
-			b.setTracking(false)
-			b.comments.Set(false)
-			b.episodes.Set(false)
-		}
-		b.view.Display(v)
-	})
+	b.watch()
 	ui.Watch(func() [3]time.Duration {
 		v := p.snap.Get()
 		return [3]time.Duration{p.now(), v.Duration, v.Position}
@@ -123,36 +130,89 @@ func (p *player) nativeTransport(back ui.Element) bool {
 	return true
 }
 
+func (b *barBinding) watch() {
+	p := b.p
+	// Playlist makes a copy. Its contents change with the item, never
+	// with a position tick. The two popovers have their own inputs too.
+	type itemKey struct {
+		generation playback.Generation
+		index      int
+	}
+	item := ui.NewMemo(func() itemKey {
+		v := p.snap.Get()
+		return itemKey{v.Generation, v.Index}
+	})
+	next := ui.NewMemo(func() bool {
+		pb, i := p.open.Get(), item.Get().index
+		return pb != nil && i >= 0 && i+1 < len(pb.Playlist())
+	})
+	content := ui.NewMemo(b.popoverContent)
+	type update struct {
+		BarState
+		panel *BarPopover
+	}
+	ui.Watch(func() update {
+		v := update{BarState: p.barState(b.active(), next.Get())}
+		if opened := b.panel.Get(); opened.action != BarNone {
+			if v.Visible && v.Generation == opened.generation {
+				v.panel = content.Get()
+			} else {
+				v.Active = BarNone
+			}
+		}
+		return v
+	}, func(v, prev update) {
+		if !v.Available || v.Generation != prev.Generation {
+			b.request++
+			b.setTracking(false)
+		}
+		if v.panel == nil {
+			b.setPanel(BarNone)
+		}
+		// Display attaches the anchor and dismisses any previous popover
+		// before its replacement can ask AppKit to show.
+		if v.BarState != prev.BarState {
+			b.view.Display(v.BarState)
+		}
+		if v.panel != nil && v.panel != prev.panel {
+			b.showPopover(*v.panel)
+		}
+		if b.picker != 0 && !p.danmaku.picker.Peek() {
+			if v.Visible && v.Generation == b.picker && v.Active == BarNone {
+				b.view.Focus(BarDanmaku)
+			}
+			b.picker = 0
+		}
+	})
+}
+
 // The player owns playback and the idle timer. The binding lives for one
 // view and coordinates focus between native controls and window overlays.
 type barBinding struct {
-	p                        *player
-	view                     Transport
-	back, anchor, menu       ui.Element
-	frame                    *ui.Signal[ui.Rect]
-	comments, episodes, open *ui.Signal[bool]
-	trigger                  BarAction
-	press                    func()
-	request                  uint64
-	tracking                 bool
+	p                  *player
+	view               Transport
+	back, anchor, menu ui.Element
+	frame              *ui.Signal[ui.Rect]
+	open               *ui.Signal[bool]
+	panel              *ui.Signal[barPanel]
+	picker             playback.Generation
+	choice             int64
+	candidates         []barCandidate
+	trigger            BarAction
+	press              func()
+	request            uint64
+	tracking           bool
 }
 
 func (b *barBinding) active() BarAction {
-	switch {
-	case b.comments.Get():
-		return BarDanmaku
-	case b.episodes.Get():
-		return BarEpisodes
-	case b.open.Get():
+	if b.open.Get() {
 		return b.trigger
 	}
-	return BarNone
+	return b.panel.Get().action
 }
 
 func (b *barBinding) menus() {
 	p := b.p
-	// Keep the two interactive popovers in the same layer as their
-	// dialogs and text inputs. Their anchor follows the bar on resize.
 	b.frame = ui.NewSignal(ui.Rect{})
 	bounds := func() ui.Rect {
 		r, size := b.frame.Get(), p.c.Size().Get()
@@ -163,15 +223,8 @@ func (b *barBinding) menus() {
 	target := func() ui.Element {
 		return ui.Box().PassThrough(true).TabStop(false).FocusRing(false).AccessHidden(true)
 	}
-	b.anchor = target().Style(
-		s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(bounds().X) }),
-		s.Top(func() s.Length { return s.Px(bounds().Y) }),
-		s.Width(func() s.Length { return s.Px(b.frame.Get().W) }),
-		s.Height(func() s.Length { return s.Px(b.frame.Get().H) }))
-	b.comments, b.episodes = ui.NewSignal(false), ui.NewSignal(false)
-	p.playbackPanel(b.anchor, b.comments, danmakuWidth, p.danmakuPanel)
-	p.playbackPanel(b.anchor, b.episodes, episodesWidth, p.listPanel)
-
+	b.panel = ui.NewSignal(barPanel{})
+	b.anchor = target()
 	b.menu = target().IgnoreInput(func() bool { return !p.barAvailable() || !p.bar.Get() })
 	b.open, b.press = p.popupAt(b.menu, bounds, func(show presentMenu) {
 		switch b.trigger {
@@ -218,22 +271,25 @@ func (b *barBinding) keyboard() {
 	ui.Show(func() bool { return p.barAvailable() && b.active() == BarNone }, func() {
 		ui.Shortcut(ui.Shift, ui.KeyTab, func() { focus(true) })
 	})
-	ui.Watch(b.active, func(a, prev BarAction) {
-		if a == BarNone && prev != BarNone && !p.leaving && p.barAvailable() && b.anchor.Focused() {
-			b.view.Focus(prev)
+	// A key can reach the picture while AppKit transfers first responder
+	// to the popover. Never seek, pause or exit full screen for that key.
+	b.anchor.OnKey(func(k ui.KeyEvent) bool {
+		target := b.panel.Peek().action
+		if target == BarNone || k.Mods&^ui.Shift != 0 {
+			return false
 		}
-	})
-	b.anchor.OnFocusLeave(func() {
-		if p.c.KeyDown(ui.KeyTab) && (b.comments.Peek() || b.episodes.Peek()) {
-			target := b.active()
-			b.comments.Set(false)
-			b.episodes.Set(false)
-			if p.c.Modifiers()&ui.Shift == 0 {
+		switch k.Key {
+		case ui.KeyTab, ui.KeyEscape:
+			if k.Key == ui.KeyTab && k.Mods == 0 {
 				target++
 			}
-			p.c.Blur()
+			b.setPanel(BarNone)
 			b.view.Focus(target)
+			return true
+		case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeySpace, ui.KeyEnter:
+			return true
 		}
+		return false
 	})
 }
 
@@ -256,6 +312,10 @@ func (b *barBinding) post(e BarEvent) {
 
 func (b *barBinding) receive(e BarEvent) {
 	p := b.p
+	if e.Popover != 0 || e.Action >= BarDismiss {
+		b.receivePopover(e)
+		return
+	}
 	p.wake()
 	if e.Action == BarTracking {
 		b.setTracking(e.Value != 0)
@@ -264,8 +324,9 @@ func (b *barBinding) receive(e BarEvent) {
 		return
 	}
 	b.request++
-	b.comments.Set(e.Action == BarDanmaku && !b.comments.Peek())
-	b.episodes.Set(e.Action == BarEpisodes && !b.episodes.Peek())
+	if e.Action != BarEpisodes && e.Action != BarDanmaku {
+		b.setPanel(BarNone)
+	}
 	if b.menu.Focused() || b.back.Focused() {
 		p.c.Blur()
 	}
@@ -291,10 +352,10 @@ func (b *barBinding) receive(e BarEvent) {
 	case BarFullscreen:
 		p.ToggleFullScreen()
 	case BarDanmaku, BarEpisodes:
-		if b.comments.Peek() || b.episodes.Peek() {
-			b.frame.Set(e.Frame)
-			b.view.Focus(BarNone)
-			b.anchor.Focus(ui.FocusOptions{PreventScroll: true})
+		if b.panel.Peek().action == e.Action {
+			b.setPanel(BarNone)
+		} else {
+			b.setPanel(e.Action)
 		}
 	case BarSpeed, BarUpscale, BarTracks:
 		if e.Action != BarUpscale || p.hasShaders() {
