@@ -183,8 +183,21 @@ if [ "$quick" -eq 0 ]; then
 	collect_step "go test -race ./..." "$race_pid" "$race_log" 0
 
 	# Wave 4: real libmpv suites run after the race pass.
+	# Hosted Apple silicon VMs may lack an accelerated OpenGL renderer.
+	# Probe it separately so a broken libmpv or app binding still fails CI.
+	set --
+	if [ "$(uname -s)" = Darwin ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+		xcrun clang -framework OpenGL scripts/check-opengl.c -o "$tmp_dir/check-opengl"
+		opengl=$("$tmp_dir/check-opengl")
+		if [ "$opengl" = unavailable ]; then
+			gpu='TestSurface|TestSurfaceResizeWhileTaking|TestSurfaceLifecycle|TestSurfaceUpscales|TestJourneyResize'
+			set -- -skip "^($gpu)$"
+			printf '::warning::No accelerated OpenGL 3.2 on this runner. Skipping hardware tests %s\n' "$gpu"
+			printf 'No accelerated OpenGL 3.2 on this runner. Run `scripts/check.sh` on a Mac with a GPU for `%s`.\n' "$gpu" >> "$GITHUB_STEP_SUMMARY"
+		fi
+	fi
 	mpv_log="$tmp_dir/mpv.log"
-	CGO_ENABLED=0 go test -tags mpv ./internal/playback/mpv ./internal/testmedia ./cmd/... >"$mpv_log" 2>&1 &
+	CGO_ENABLED=0 go test -tags mpv "$@" ./internal/playback/mpv ./internal/testmedia ./cmd/... >"$mpv_log" 2>&1 &
 	mpv_pid=$!
 	child_pids="$child_pids $mpv_pid"
 	collect_step "go test -tags mpv ./internal/playback/mpv ./internal/testmedia ./cmd/..." "$mpv_pid" "$mpv_log" 0
