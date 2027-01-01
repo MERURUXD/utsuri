@@ -411,12 +411,14 @@ func (d *desk) danmakuSettings() {
 
 func (p *player) danmakuMenu() {
 	b := p.iconButtonText("弹幕", func() string { return "弹幕" })
-	p.menuPanel(b, 376, func(shut func()) {
-		playerMenuGroup().Children(func() { p.danmakuSourceSection(shut) })
-		p.showDanmaku()()
-		p.whenDanmaku(line("显示区域", "", p.danmakuAreaControl))()
-		for _, row := range p.danmakuSliders(168) {
-			row()
-		}
-	})
+	p.menuPanel(b, danmakuWidth, p.danmakuPanel)
+}
+
+func (p *player) danmakuPanel(shut func()) {
+	playerMenuGroup().Children(func() { p.danmakuSourceSection(shut) })
+	p.showDanmaku()()
+	p.whenDanmaku(line("显示区域", "", p.danmakuAreaControl))()
+	for _, row := range p.danmakuSliders(168) {
+		row()
+	}
 }

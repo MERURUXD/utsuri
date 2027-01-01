@@ -128,10 +128,11 @@ func run() (err error) {
 	w := &windows{log: log}
 	w.desk = desktop.New(desktop.Host{
 		App: app.New(deps), Settings: prefs, Logger: log,
-		OpenBrowser: mygo.Shell.OpenExternal,
-		Schedule:    schedule.New(*data, &http.Client{Timeout: 20 * time.Second}),
-		PopupMenu:   w.popupMenu,
-		Screen:      screens.get, PickFolder: w.pickFolder, PickSubtitle: w.pickSubtitle,
+		OpenBrowser:  mygo.Shell.OpenExternal,
+		Schedule:     schedule.New(*data, &http.Client{Timeout: 20 * time.Second}),
+		PopupMenu:    w.popupMenu,
+		NewTransport: newTransport(w),
+		Screen:       screens.get, PickFolder: w.pickFolder, PickSubtitle: w.pickSubtitle,
 		Reveal: mygo.Shell.ShowItemInFolder, ToggleFullScreen: func() { w.main.ToggleFullScreen() }, OpenSettings: w.settings, ShowMain: func() { w.main.Focus() },
 		KeepAwake:  func() func() { return mygo.Power.KeepAwake("Utsuri 正在播放视频", true) },
 		NowPlaying: mygo.NowPlaying.Set, ClearPlaying: mygo.NowPlaying.Clear, OnMediaCommand: mygo.NowPlaying.OnCommand,

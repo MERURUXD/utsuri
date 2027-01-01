@@ -196,28 +196,36 @@ func lowered(v playback.Snapshot) string {
 	return "超分已降至" + tierName(string(v.UpscaleActive))
 }
 
+func (p *player) tierLabel() string {
+	if v := p.snap.Get().Upscale; v.Valid() && v != playback.UpscaleOff {
+		return tierName(string(v))
+	}
+	return "超分"
+}
+
+func (p *player) hasShaders() bool {
+	pb := p.open.Get()
+	return pb != nil && pb.Capabilities().Shaders
+}
+
 func (p *player) upscaleMenu() {
-	b := p.iconButtonText("超分", func() string {
-		if v := p.snap.Get().Upscale; v.Valid() && v != playback.UpscaleOff {
-			return tierName(string(v))
+	b := p.iconButtonText("超分", p.tierLabel).Disabled(func() bool { return !p.hasShaders() })
+	p.choiceMenu(b, p.upscaleChoices)
+}
+
+func (p *player) upscaleChoices(show presentMenu) {
+	snap := p.snap.Peek()
+	var items []*mygo.MenuItem
+	for _, name := range tiers() {
+		v := playback.Upscale(name)
+		item := p.radioItem(tierName(name), snap.Upscale == v, func() {
+			p.playTier = v
+			p.do(func(ctx context.Context, pb *app.Playback) error { return pb.SetUpscale(ctx, v) })
+		})
+		if item.Checked {
+			item.Subtitle = lowered(snap)
 		}
-		return "超分"
-	})
-	b.Disabled(func() bool { pb := p.open.Get(); return pb == nil || !pb.Capabilities().Shaders })
-	p.choiceMenu(b, func(show presentMenu) {
-		snap := p.snap.Peek()
-		var items []*mygo.MenuItem
-		for _, name := range tiers() {
-			v := playback.Upscale(name)
-			item := p.radioItem(tierName(name), snap.Upscale == v, func() {
-				p.playTier = v
-				p.do(func(ctx context.Context, pb *app.Playback) error { return pb.SetUpscale(ctx, v) })
-			})
-			if item.Checked {
-				item.Subtitle = lowered(snap)
-			}
-			items = append(items, item)
-		}
-		show(items)
-	})
+		items = append(items, item)
+	}
+	show(items)
 }

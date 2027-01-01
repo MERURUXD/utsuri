@@ -155,6 +155,14 @@ collect_step "gofmt -l ." "$gofmt_pid" "$gofmt_log" 1
 collect_step "go vet ./..." "$vet_pid" "$vet_log" 0
 collect_step "go vet -tags mpv ./..." "$vet_mpv_pid" "$vet_mpv_log" 0
 
+if [ "$(uname -s)" = Darwin ]; then
+	swift_log="$tmp_dir/swift.log"
+	swift test --package-path cmd/utsuri-desktop/swift --scratch-path "$tmp_dir/swift" >"$swift_log" 2>&1 &
+	swift_pid=$!
+	child_pids="$child_pids $swift_pid"
+	collect_step "swift test (playback bar)" "$swift_pid" "$swift_log" 0
+fi
+
 # Wave 2: standard test suite (already parallelizes across packages).
 test_log="$tmp_dir/test.log"
 CGO_ENABLED=0 go test ./... >"$test_log" 2>&1 &

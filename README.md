@@ -57,17 +57,22 @@ CGO_ENABLED=0 go build -o bin/utsuri ./cmd/utsuri
 
 ## 桌面端
 
+构建 macOS 播放栏需要 Xcode 26 或更新版本。MyGo 打包时会一起编译 AppKit 控件和系统玻璃。
+
 ```bash
 go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.17 build -skip-dmg -skip-notarize
 ```
 
 在 `cmd/utsuri-desktop` 里运行，应用生成在 `dist/darwin-arm64/Utsuri.app`。它使用 Homebrew 安装的 libmpv 和 ffprobe。
 
-开发时可以直接运行，`-data` 换一个资料目录，不影响平时用的媒体库：
+在仓库根目录开发时，首次运行或修改 Swift 代码后先执行第一行。`-data` 指定独立资料目录，不影响平时用的媒体库。
 
 ```bash
+go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.17 native build -target host ./cmd/utsuri-desktop
 go run ./cmd/utsuri-desktop -data /tmp/utsuri-dev
 ```
+
+macOS 26 及以上使用系统液态玻璃，早期版本使用系统磨砂材质。未编译原生库时，直接 `go run` 仍可使用 MyGo 播放栏。
 
 没有合适的视频时，可以生成一套测试媒体（需要 ffmpeg），它会显示启动命令：
 

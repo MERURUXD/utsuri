@@ -13,6 +13,13 @@ type presentMenu func([]*mygo.MenuItem)
 // Element.Menu covers ordinary commands. Versions need the native second
 // line, and playback needs to know when even a cancelled menu closes.
 func (d *desk) popupButton(b ui.Element, prepare func(presentMenu)) *ui.Signal[bool] {
+	open, _ := d.popupAt(b, b.Bounds, prepare)
+	return open
+}
+
+// For an AppKit button its frame comes from the native event. A focus
+// target in the window still owns the key that dismissed the menu.
+func (d *desk) popupAt(b ui.Element, bounds func() ui.Rect, prepare func(presentMenu)) (*ui.Signal[bool], func()) {
 	open := ui.NewSignal(false)
 	var dismissed time.Time
 	show := func(items []*mygo.MenuItem) {
@@ -20,7 +27,7 @@ func (d *desk) popupButton(b ui.Element, prepare func(presentMenu)) *ui.Signal[b
 			return
 		}
 		open.Set(true)
-		r := b.Bounds()
+		r := bounds()
 		d.PopupMenu(items, ui.Point{X: r.X, Y: r.Y + r.H}, func() {
 			dismissed = d.c.Now()
 			open.Set(false)
@@ -50,7 +57,7 @@ func (d *desk) popupButton(b ui.Element, prepare func(presentMenu)) *ui.Signal[b
 		press()
 		return true
 	})
-	return open
+	return open, press
 }
 
 func (d *desk) menuItem(label string, action func()) *mygo.MenuItem {
@@ -66,6 +73,10 @@ func (d *desk) radioItem(label string, on bool, action func()) *mygo.MenuItem {
 func (p *player) choiceMenu(b ui.Element, prepare func(presentMenu)) {
 	open := p.popupButton(b, prepare)
 	b.TooltipPlacement(aboveTimeline).Style(s.When(open.Get, s.Background(picked)))
+	p.keepWhileOpen(open)
+}
+
+func (p *player) keepWhileOpen(open *ui.Signal[bool]) {
 	ui.Watch(open.Get, func(on, was bool) {
 		if on != was && !p.leaving {
 			p.keep(on)

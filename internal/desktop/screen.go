@@ -19,11 +19,13 @@ import (
 )
 
 const (
-	timelineH   = 24
-	controlsGap = 12
-	panelPad    = 12
-	panelW      = 864                                       // room for the longest speed and upscaling labels
-	panelH      = 2*panelPad + timelineH + controlsGap + 52 // also reserved by toasts
+	episodesWidth = 400
+	danmakuWidth  = 376
+	timelineH     = 24
+	controlsGap   = 12
+	panelPad      = 12
+	panelW        = 864                                       // room for the longest speed and upscaling labels
+	panelH        = 2*panelPad + timelineH + controlsGap + 52 // also reserved by toasts
 )
 
 // Measure from the button row past the timeline and the top rim of the glass.
@@ -280,6 +282,7 @@ func (p *player) transport(label string, icon any, side float32, style dress, do
 
 func (p *player) chrome(secondPress func() bool) {
 	frame := p.c.TitleBar()
+	var back ui.Element
 	// Wake for keyboard navigation without taking Tab from focus traversal.
 	ui.Watch(func() bool { return p.c.KeyDown(ui.KeyTab) }, func(down, _ bool) {
 		if down && !p.leaving {
@@ -302,7 +305,7 @@ func (p *player) chrome(secondPress func() bool) {
 					{Color: white.Alpha(0.08), At: 0.80},
 					{Color: s.Transparent, At: 0.92},
 				}}})
-			roundButton("返回", iconChevronLeft, 40, dressing{dress: glassy}, p.back)
+			back = roundButton("返回", iconChevronLeft, 40, dressing{dress: glassy}, p.back)
 			ui.Column().Style(s.MinWidth(0), s.Gap(4)).Children(func() {
 				ui.Text(func() string { t, _ := p.names(); return t }).Role(ui.RoleHeading).TruncateMiddle().TooltipTruncated().
 					Style(s.FontSize(18), s.FontWeight(s.Semibold), s.FixedLineHeight(24), s.TextColor(white), cut)
@@ -315,6 +318,9 @@ func (p *player) chrome(secondPress func() bool) {
 		})
 	})
 
+	if p.nativeTransport(back) {
+		return
+	}
 	side := func() s.Length { return s.Px(max(16, (p.c.Size().Get().Width-panelW)/2)) }
 	// Idle controls remain available to screen readers. Before playback,
 	// only Back is actionable and the timeline has no meaningful range.
@@ -466,11 +472,12 @@ func (p *player) menuPanel(b ui.Element, width float32, fn func(shut func())) {
 			shut()
 		}
 	})
-	ui.Watch(open.Get, func(on, was bool) {
-		if on != was {
-			p.keep(on)
-		}
-	})
+	p.playbackPanel(b, open, width, fn)
+}
+
+func (p *player) playbackPanel(b ui.Element, open *ui.Signal[bool], width float32, fn func(shut func())) {
+	shut := func() { open.Set(false) }
+	p.keepWhileOpen(open)
 	floating(b, open, aboveTimeline, width, func() {
 		g := p.snap.Peek().Generation
 		ui.Watch(func() bool { return p.statusVisible() || p.snap.Get().Generation != g }, func(close, _ bool) {
@@ -488,16 +495,21 @@ func (p *player) menuPanel(b ui.Element, width float32, fn func(shut func())) {
 	})
 }
 
+func (p *player) speedLabel() string {
+	return number(math.Round(p.snap.Get().Speed*100)/100) + "×"
+}
+
 func (p *player) speedMenu() {
-	b := p.iconButtonText("倍速", func() string { return number(math.Round(p.snap.Get().Speed*100)/100) + "×" })
-	p.choiceMenu(b, func(show presentMenu) {
-		speed := p.snap.Peek().Speed
-		var items []*mygo.MenuItem
-		for _, v := range speeds {
-			items = append(items, p.radioItem(number(v)+"×", math.Abs(speed-v) < 0.001, func() { p.speed(v) }))
-		}
-		show(items)
-	})
+	p.choiceMenu(p.iconButtonText("倍速", p.speedLabel), p.speedChoices)
+}
+
+func (p *player) speedChoices(show presentMenu) {
+	speed := p.snap.Peek().Speed
+	var items []*mygo.MenuItem
+	for _, v := range speeds {
+		items = append(items, p.radioItem(number(v)+"×", math.Abs(speed-v) < 0.001, func() { p.speed(v) }))
+	}
+	show(items)
 }
 
 func (p *player) iconButtonText(label string, text func() string) ui.Element {
@@ -534,17 +546,18 @@ func playerDivider() {
 }
 
 func (p *player) trackMenu() {
-	b := p.menuIcon("字幕和音轨", iconSubtitles)
-	p.choiceMenu(b, func(show presentMenu) {
-		// A native menu is a snapshot. Include sidecars added since the
-		// last playback event, without scanning the folder on the UI thread.
-		p.wake()
-		g := p.snap.Peek().Generation
-		p.listTracks(g, func() {
-			if p.showTransport() && p.hold.Peek() == 0 {
-				show(p.trackItems(g))
-			}
-		})
+	p.choiceMenu(p.menuIcon("字幕和音轨", iconSubtitles), p.trackChoices)
+}
+
+func (p *player) trackChoices(show presentMenu) {
+	// A native menu is a snapshot. Include sidecars added since the
+	// last playback event, without scanning the folder on the UI thread.
+	p.wake()
+	g := p.snap.Peek().Generation
+	p.listTracks(g, func() {
+		if p.showTransport() && p.hold.Peek() == 0 {
+			show(p.trackItems(g))
+		}
 	})
 }
 
@@ -643,65 +656,67 @@ func playerChoices(label string, rows func()) {
 }
 
 func (p *player) listMenu() {
-	p.menuPanel(p.menuIcon("选集", iconList), 400, func(shut func()) {
-		g := p.snap.Peek().Generation
-		ui.DynamicOn(p.bill.Get, func(b *billing) {
-			if b == nil || b.series == nil {
-				heading("文件待确认")
-				return
-			}
-			if len(b.ep.Assets) > 1 {
-				heading("版本")
-				playerChoices("版本", func() {
-					for _, a := range b.ep.Assets {
-						p.version(a, func() bool { return a.Path != "" && a.Path == p.snap.Get().Item.Path }, func() {
-							shut()
-							p.doFor(g, func(ctx context.Context, pb *app.Playback) error { return pb.SwitchVersion(ctx, a.Asset.ID) })
-						})
+	p.menuPanel(p.menuIcon("选集", iconList), episodesWidth, p.listPanel)
+}
+
+func (p *player) listPanel(shut func()) {
+	g := p.snap.Peek().Generation
+	ui.DynamicOn(p.bill.Get, func(b *billing) {
+		if b == nil || b.series == nil {
+			heading("文件待确认")
+			return
+		}
+		if len(b.ep.Assets) > 1 {
+			heading("版本")
+			playerChoices("版本", func() {
+				for _, a := range b.ep.Assets {
+					p.version(a, func() bool { return a.Path != "" && a.Path == p.snap.Get().Item.Path }, func() {
+						shut()
+						p.doFor(g, func(ctx context.Context, pb *app.Playback) error { return pb.SwitchVersion(ctx, a.Asset.ID) })
+					})
+				}
+			})
+			playerDivider()
+		}
+		heading("选集")
+		playerChoices("剧集", func() {
+			var entry ui.Element
+			for _, e := range b.eps {
+				current := e.Episode.ID == b.ep.Episode.ID
+				index, title := episodeName(e.Episode), e.Episode.Title
+				name := index
+				if title != "" {
+					name += "　" + title
+				}
+				available := local(e) != nil
+				row := playerRow(name, func() {
+					shut()
+					if !current {
+						p.jump(e)
+					}
+				}).Role(ui.RoleRadio).Checked(current).Disabled(!available)
+				row.Children(func() {
+					color := muted
+					if title == "" {
+						color = ink
+					}
+					if current {
+						color = accent
+					}
+					ui.Text(index).Style(s.MinWidth(60), s.NoShrink(true), s.FontFeatures("tnum"), s.FontWeight(s.Semibold), s.TextColor(color))
+					ui.Text(title).Style(body, cut, s.Grow(1), s.MinWidth(0), s.TextAlign(s.Start))
+					if current {
+						glyph(iconPlay, 16).Style(s.TextColor(accent))
+					}
+					if e.Watch.Watched {
+						glyph(iconChecked, 16).Style(s.TextColor(muted))
 					}
 				})
-				playerDivider()
-			}
-			heading("选集")
-			playerChoices("剧集", func() {
-				var entry ui.Element
-				for _, e := range b.eps {
-					current := e.Episode.ID == b.ep.Episode.ID
-					index, title := episodeName(e.Episode), e.Episode.Title
-					name := index
-					if title != "" {
-						name += "　" + title
-					}
-					available := local(e) != nil
-					row := playerRow(name, func() {
-						shut()
-						if !current {
-							p.jump(e)
-						}
-					}).Role(ui.RoleRadio).Checked(current).Disabled(!available)
-					row.Children(func() {
-						color := muted
-						if title == "" {
-							color = ink
-						}
-						if current {
-							color = accent
-						}
-						ui.Text(index).Style(s.MinWidth(60), s.NoShrink(true), s.FontFeatures("tnum"), s.FontWeight(s.Semibold), s.TextColor(color))
-						ui.Text(title).Style(body, cut, s.Grow(1), s.MinWidth(0), s.TextAlign(s.Start))
-						if current {
-							glyph(iconPlay, 16).Style(s.TextColor(accent))
-						}
-						if e.Watch.Watched {
-							glyph(iconChecked, 16).Style(s.TextColor(muted))
-						}
-					})
-					if available && (current || !entry.Valid()) {
-						entry = row
-					}
+				if available && (current || !entry.Valid()) {
+					entry = row
 				}
-				entry.AutoFocus()
-			})
+			}
+			entry.AutoFocus()
 		})
 	})
 }

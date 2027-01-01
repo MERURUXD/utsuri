@@ -1,6 +1,9 @@
 .DS_Store
 /bin/
 /dist/
+/.mygo/
+/cmd/utsuri-desktop/swift/.build/
+/cmd/utsuri-desktop/swift/.swiftpm/
 *.db
 *.db-wal
 *.db-shm
