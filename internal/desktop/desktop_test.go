@@ -57,6 +57,8 @@ func TestRescanReplacesOldProbeFailure(t *testing.T) {
 		deps.Scanner.Store = rejectedFile{deps.Scanner.Store}
 	}, "海雾")
 	r.see("最近添加")
+	// Home can appear during the launch scan, when rescan ignores requests.
+	drainDownloads(r)
 	media := filepath.Join(r.dir, "media")
 	for _, name := range []string{"broken.mkv", "rejected.mkv"} {
 		if err := os.WriteFile(filepath.Join(media, name), []byte(name), 0o644); err != nil {
