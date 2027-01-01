@@ -1,6 +1,8 @@
 .DS_Store
 /bin/
 /dist/
+mygo-update*.key
+mygo-update*.pub
 /.mygo/
 /cmd/utsuri-desktop/swift/.build/
 /cmd/utsuri-desktop/swift/.swiftpm/
