@@ -28,13 +28,15 @@ type Screen interface {
 }
 
 // Host is what the interface needs from the program around it. Its functions
-// run on the main thread, except Screen, which runs where a player was opened.
+// run on the main thread, except Screen, which runs where a player was opened,
+// and Dandanplay.ReadKeychain, which runs on a worker.
 type Host struct {
-	App      *app.App
-	Settings *settings.Store
-	Schedule *schedule.Client
-	Logger   *slog.Logger
-	Updates  *SoftwareUpdates // nil for builds that cannot replace themselves
+	App        *app.App // online comments here must be Bilibili only
+	Dandanplay Dandanplay
+	Settings   *settings.Store
+	Schedule   *schedule.Client
+	Logger     *slog.Logger
+	Updates    *SoftwareUpdates // nil for builds that cannot replace themselves
 
 	Screen           func() Screen // of the engine opened last
 	NewTransport     TransportFactory
@@ -138,6 +140,12 @@ type desk struct {
 	darkHero         *ui.Signal[domain.SeriesID] // whose page has a dark picture under the bar
 	artCache         *artAnalysisCache
 	backdrops        *ui.Signal[int] // bumped when a cached series backdrop changes
+
+	settingsTab    ui.Signal[int]
+	keychain       ui.Signal[danmakuKeychain]
+	stopKeychain   context.CancelFunc
+	keychainSlot   chan struct{}
+	unsavedConsent ui.Signal[bool]
 
 	prefs        *ui.Signal[settings.Settings]
 	shades       *ui.Signal[shades] // the accent on show
@@ -401,24 +409,45 @@ func (d *desk) read(ctx context.Context, sort domain.SeriesSort) (*shelf, error)
 
 func (d *desk) set(change func(*settings.Settings)) {
 	before := d.prefs.Peek()
-	if err := d.Settings.Update(func(v *settings.Settings) {
+	var online bool
+	var source string
+	err := d.Settings.Update(func(v *settings.Settings) {
+		// An earlier revocation can be stricter than what is on disk.
+		if d.unsavedConsent.Peek() {
+			v.DanmakuOnline, v.Dandanplay = before.DanmakuOnline, before.Dandanplay
+		}
 		change(v)
+		online, source = v.DanmakuOnline, v.Dandanplay
 		if v.Metadata != before.Metadata {
 			v.MetadataAsked = true
 		}
 		if v.Artwork != before.Artwork {
 			v.ArtworkAsked = true
 		}
-	}); err != nil {
+	})
+	v := d.Settings.Get()
+	if err != nil {
 		d.Logger.Error("save settings", "error", err)
 		d.fail("设置未保存，请检查磁盘空间")
+		// A failed write must neither grant permission nor undo a revoke.
+		saved := v
+		v.DanmakuOnline = before.DanmakuOnline && online
+		v.Dandanplay = before.Dandanplay
+		if !v.DanmakuOnline || source != before.Dandanplay {
+			v.Dandanplay = ""
+		}
+		d.unsavedConsent.Set(v.DanmakuOnline != saved.DanmakuOnline || v.Dandanplay != saved.Dandanplay)
+	} else {
+		d.unsavedConsent.Set(false)
 	}
-	v := d.Settings.Get()
 	// First, for the pages that see the new settings ask for its context.
 	if (before.Metadata && before.Artwork) != (v.Metadata && v.Artwork) {
 		d.artworkConsent(v.Metadata && v.Artwork)
 	}
 	d.prefs.Set(v)
+	if (before.DanmakuOnline && !v.DanmakuOnline) || (before.Dandanplay == settings.DandanplayKeychain && v.Dandanplay != before.Dandanplay) {
+		d.clearDanmakuKeychain()
+	}
 	if before.Metadata != v.Metadata {
 		d.metadataConsent(v.Metadata, true)
 	}

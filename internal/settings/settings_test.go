@@ -322,6 +322,8 @@ func TestUpdateWritesAtomicallyAndSkipsNoOp(t *testing.T) {
 		"danmaku_fixed",
 		"danmaku_merge",
 		"danmaku_online",
+		"dandanplay",
+		"danmaku_keywords",
 		"metadata",
 		"metadata_asked",
 		"download_folder",
@@ -360,6 +362,44 @@ func TestUpdateWritesAtomicallyAndSkipsNoOp(t *testing.T) {
 		s.Appearance = "dark"
 	}); err != nil {
 		t.Errorf("no-op Update() on read-only dir error = %v, want nil", err)
+	}
+}
+
+func TestDanmakuConsentAndKeywords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"danmaku_online":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Get(); !got.DanmakuOnline || got.Dandanplay != "" {
+		t.Fatal("legacy consent must cover only Bilibili")
+	}
+	for _, mode := range []string{DandanplaySupplied, DandanplayKeychain, "unexpected", ""} {
+		if err := store.Update(func(s *Settings) {
+			s.Dandanplay = mode
+			s.DanmakuKeywords = " ,  剧透，Spoiler Alert;剧透、spoiler alert\n 广告，\n"
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := mode
+		if mode == "unexpected" {
+			want = ""
+		}
+		got := reopened.Get()
+		if !got.DanmakuOnline || got.Dandanplay != want || got.DanmakuKeywords != "剧透, Spoiler Alert, 广告" || got.Normalized() != got {
+			t.Errorf("mode %q became %q, keywords %q", mode, got.Dandanplay, got.DanmakuKeywords)
+		}
+		got.DanmakuOnline = false
+		if got.Normalized().Dandanplay != "" {
+			t.Fatal("turning off online access must revoke Dandanplay access too")
+		}
 	}
 }
 

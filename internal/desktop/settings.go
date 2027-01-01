@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	tabW, tabGap   = 112, 4
+	tabW, tabGap   = 82, 4
+	danmakuTab     = 2
 	settingsWidth  = 640
 	settingsEdge   = 24
 	settingsRadius = 16
@@ -22,22 +23,40 @@ const (
 	groupGap   = 24
 )
 
+func (d *desk) openDanmakuSettings() {
+	d.settingsTab.Set(danmakuTab)
+	d.OpenSettings()
+}
+
 // SettingsView is the window of settings.
 func (d *Desk) SettingsView() {
 	c := ui.Current()
 	d.themes(c)
-	tab := ui.NewSignal(0)
+	tab := &d.settingsTab
+	ui.OnCleanup(func() { tab.Set(0) })
 	tabs := []struct {
-		name string
-		icon *mark
-		page func(*ui.Context)
-	}{{"通用", iconGear, d.general}, {"播放", iconFilm, d.watching}, {"字幕和音轨", iconSubtitles, d.languages}}
+		name  string
+		icon  *mark
+		page  func(*ui.Context)
+		width float32
+	}{
+		{"通用", iconGear, d.general, tabW},
+		{"播放", iconFilm, d.watching, tabW},
+		{"弹幕", iconList, d.danmakuSettings, tabW},
+		{"字幕和音轨", iconSubtitles, d.languages, 112},
+	}
+	var width float32
+	left := make([]float32, len(tabs))
+	for i, t := range tabs {
+		left[i] = width
+		width += t.width + tabGap
+	}
+	width -= tabGap
 	// Keep the tabs beside the traffic lights. Where window controls reach
 	// into the centered strip, put the strip just below them.
 	frame, size := c.TitleBar(), c.Size()
 	top := func() float32 {
 		b := frame.Get()
-		width := float32(len(tabs)*(tabW+tabGap) - tabGap)
 		if (size.Get().Width-width)/2 < max(b.Left, b.Right)+contentStep {
 			return b.Bottom + 4
 		}
@@ -47,15 +66,16 @@ func (d *Desk) SettingsView() {
 		ui.Column().DragWindow().Style(s.NoShrink(true), s.Align(s.Center), s.Background(surface), s.PaddingTop(top), s.PaddingBottom(4)).Children(func() {
 			bar := ui.TabsBase(tab)
 			bar.List.Label("设置").Style(s.Gap(tabGap)).Children(func() {
-				spot := ui.AnimateTo(func() float32 { return float32(tab.Get()) * (tabW + tabGap) }, slide)
-				live(ui.Box().PassThrough(true).AccessHidden(true).Style(cover), func() { spot.Get() }, func(p *ui.Painter, r ui.Rect) {
-					p.Fill(ui.Rect{X: r.X + spot.Peek(), Y: r.Y, W: tabW, H: r.H}, picked, 12)
+				spot := ui.AnimateTo(func() float32 { return left[tab.Get()] }, slide)
+				span := ui.AnimateTo(func() float32 { return tabs[tab.Get()].width }, slide)
+				live(ui.Box().PassThrough(true).AccessHidden(true).Style(cover), func() { spot.Get(); span.Get() }, func(p *ui.Painter, r ui.Rect) {
+					p.Fill(ui.Rect{X: r.X + spot.Peek(), Y: r.Y, W: span.Peek(), H: r.H}, picked, 12)
 				})
 				for i, t := range tabs {
 					on := func() bool { return tab.Get() == i }
 					b := bar.Tab().Label(t.name)
 					over := hovering(b)
-					b.Style(s.Width(tabW), s.Height(barHeight), s.Radius(12), center, s.Gap(contentStep),
+					b.Style(s.Width(t.width), s.Height(barHeight), s.Radius(12), center, s.Gap(contentStep),
 						s.FontWeight(s.Semibold), s.TextColor(muted), fadeColors, s.Checked(s.TextColor(accent))).Children(func() {
 						underlay(over, on, 12)
 						glyph(t.icon, 16, over, on)
@@ -413,5 +433,4 @@ func (d *desk) languages(*ui.Context) {
 		}
 		return language(v)
 	}, func(p *settings.Settings, v string) { p.AudioLanguage = v }))
-	d.danmakuSettings()
 }

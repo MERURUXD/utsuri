@@ -34,6 +34,8 @@ type comment struct {
 
 type comments struct {
 	all, merged, scroll []comment
+	raw                 app.Danmaku // comments only, so changing keywords never fetches again
+	keywords            string
 }
 
 func commentStyle() s.Attr {
@@ -41,7 +43,16 @@ func commentStyle() s.Attr {
 }
 
 // Hide before merging: a hidden top comment must not swallow a scrolling one.
-func prepareComments(ctx context.Context, data app.Danmaku) *comments {
+func prepareComments(ctx context.Context, data app.Danmaku, keywords string) *comments {
+	if ctx.Err() != nil {
+		return nil
+	}
+	out := &comments{raw: app.Danmaku{Comments: data.Comments}, keywords: keywords}
+	if keywords != "" {
+		filter := app.DanmakuOptions{}.Filter
+		filter.Block = strings.Split(keywords, ",")
+		data.Comments = filter.Apply(data.Comments)
+	}
 	style := commentStyle()
 	measure := func(v app.Danmaku) []comment {
 		list := make([]comment, 0, len(v.Comments))
@@ -62,7 +73,7 @@ func prepareComments(ctx context.Context, data app.Danmaku) *comments {
 		return list
 	}
 	all := measure(data)
-	out := &comments{all: all, merged: all, scroll: all}
+	out.all, out.merged, out.scroll = all, all, all
 	if len(all) == 0 {
 		return out
 	}
@@ -82,6 +93,32 @@ func prepareComments(ctx context.Context, data app.Danmaku) *comments {
 		}
 	}
 	return out
+}
+
+// Reapply from the original comments, including when an edit raced a load.
+// Filter changes do not cancel an in-flight manual source selection.
+func (p *player) watchDanmakuKeywords() {
+	type input struct {
+		list     *comments
+		keywords string
+	}
+	ui.Watch(func() input {
+		return input{p.danmaku.list.Get(), p.prefs.Get().DanmakuKeywords}
+	}, func(v, _ input) {
+		if v.list == nil || v.list.keywords == v.keywords {
+			return
+		}
+		ctx, cancel := context.WithCancel(p.ctx)
+		ui.OnCleanup(cancel)
+		p.jobs.Go(func() {
+			next := prepareComments(ctx, v.list.raw, v.keywords)
+			p.c.Post(func() {
+				if ctx.Err() == nil && !p.leaving && p.danmaku.list.Peek() == v.list && p.prefs.Peek().DanmakuKeywords == v.keywords {
+					p.danmaku.list.Set(next)
+				}
+			})
+		})
+	})
 }
 
 type danmakuStatus uint8
@@ -108,7 +145,6 @@ type danmakuState struct {
 
 	seq    uint64
 	path   string
-	manual bool
 	cancel context.CancelFunc
 	clock  commentClock
 }
@@ -144,13 +180,12 @@ func (p *player) updateDanmaku(u playback.Update) {
 	}
 	d.close()
 	d.path = s.Item.Path
-	d.manual = false
 	d.reset()
 	if s.Item.Path == "" {
 		d.status.Set(danmakuIdle)
 		return
 	}
-	p.loadDanmaku(false, false)
+	p.loadDanmaku(false, nil)
 }
 
 type commentClock struct {
@@ -302,7 +337,7 @@ func (p *player) drawDanmaku() {
 			source, plan = nil, nil
 			clear(layouts)
 		}
-		if data == nil || !set.Danmaku || !p.started.Peek() || p.leaving || p.end.Peek() != endNone || p.err.Peek() != nil || box.H <= 0 {
+		if data == nil || data.keywords != set.DanmakuKeywords || !set.Danmaku || !p.started.Peek() || p.leaving || p.end.Peek() != endNone || p.err.Peek() != nil || box.H <= 0 {
 			return
 		}
 		scale := box.H / 1080 * float32(set.DanmakuScale) / 100
@@ -397,18 +432,6 @@ func (d *desk) danmakuAreaControl() {
 	})
 }
 
-func (d *desk) danmakuSettings() {
-	rows := []func(){d.showDanmaku(), d.whenDanmaku(line("显示区域", "", d.danmakuAreaControl))}
-	rows = append(rows, d.danmakuSliders(170)...)
-	rows = append(rows,
-		d.whenDanmaku(d.flag("显示固定弹幕", "", func(v *settings.Settings) *bool { return &v.DanmakuFixed })),
-		d.whenDanmaku(d.flag("合并重复弹幕", "", func(v *settings.Settings) *bool { return &v.DanmakuMerge })))
-	if d.App.DanmakuAvailable() {
-		rows = append(rows, d.flag("在线匹配弹幕", danmakuDisclosure(d.App.DanmakuServices()), func(v *settings.Settings) *bool { return &v.DanmakuOnline }))
-	}
-	group("弹幕", rows...)
-}
-
 func (p *player) danmakuMenu() {
 	b := p.iconButtonText("弹幕", func() string { return "弹幕" })
 	p.menuPanel(b, danmakuWidth, p.danmakuPanel)
@@ -420,5 +443,11 @@ func (p *player) danmakuPanel(shut func()) {
 	p.whenDanmaku(line("显示区域", "", p.danmakuAreaControl))()
 	for _, row := range p.danmakuSliders(168) {
 		row()
+	}
+	if p.OpenSettings != nil {
+		menuAction("弹幕设置…", iconGear, func() {
+			shut()
+			p.openDanmakuSettings()
+		})
 	}
 }

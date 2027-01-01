@@ -304,16 +304,14 @@ func TestDanmakuSettings(t *testing.T) {
 	r := newRig(t)
 	w := ui.NewTester(r.desk.SettingsView, 560, 620)
 	defer w.Close()
-	if err := w.Click("字幕和音轨"); err != nil {
+	if err := w.Click("弹幕"); err != nil {
 		t.Fatal(err)
 	}
-	w.Advance(time.Second)
-	w.Scroll(ui.Point{X: 300, Y: 440}, 0, 600)
 	w.Advance(time.Second)
 	if err := w.Click("显示弹幕"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"25%", "字号", "不透明度", "显示固定弹幕", "合并重复弹幕"} {
+	for _, name := range []string{"25%", "字号", "不透明度", "显示固定弹幕", "合并重复弹幕", "屏蔽关键词"} {
 		if a, ok := w.AccessNamed(name); !ok || !a.Disabled {
 			t.Errorf("%q not disabled: %+v", name, a)
 		}

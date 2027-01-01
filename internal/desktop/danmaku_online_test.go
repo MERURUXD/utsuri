@@ -86,14 +86,19 @@ func newDanmakuRig(t *testing.T, client *danmaku.Client, bilibili *danmaku.Bilib
 		t.Fatal(err)
 	}
 	if online {
-		if err := prefs.Update(func(s *settings.Settings) { s.DanmakuOnline = true }); err != nil {
+		if err := prefs.Update(func(s *settings.Settings) {
+			s.DanmakuOnline = true
+			if client != nil {
+				s.Dandanplay = settings.DandanplaySupplied
+			}
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	r := &rig{T: t, mocks: make(chan *playback.Mock, 4), prefs: prefs, dir: dir}
-	r.app = app.New(app.Deps{
-		Catalog: db, Store: db, Prober: fakeProber{}, Logger: log, Danmaku: client, Bilibili: bilibili,
+	deps := app.Deps{
+		Catalog: db, Store: db, Prober: fakeProber{}, Logger: log, Bilibili: bilibili,
 		Scanner: &library.Scanner{Store: db, Parse: parser.ParseFolder, Prober: fakeProber{}},
 		Engine: func() (playback.Backend, error) {
 			m := playback.NewMock()
@@ -101,7 +106,13 @@ func newDanmakuRig(t *testing.T, client *danmaku.Client, bilibili *danmaku.Bilib
 			r.mocks <- m
 			return m, nil
 		},
-	})
+	}
+	r.app = app.New(deps)
+	var services Dandanplay
+	if client != nil {
+		deps.Danmaku = client
+		services.Supplied = app.New(deps)
+	}
 	if len(names) > 0 {
 		root, err := r.app.AddRoot(ctx, media)
 		if err != nil {
@@ -112,7 +123,7 @@ func newDanmakuRig(t *testing.T, client *danmaku.Client, bilibili *danmaku.Bilib
 		}
 	}
 	r.desk = New(Host{
-		App: r.app, Settings: prefs, Logger: log, Schedule: schedule.New(dir, &http.Client{Transport: testRoundTripper(func(req *http.Request) (*http.Response, error) {
+		App: r.app, Settings: prefs, Logger: log, Dandanplay: services, Schedule: schedule.New(dir, &http.Client{Transport: testRoundTripper(func(req *http.Request) (*http.Response, error) {
 			return nil, errors.New("unexpected schedule request")
 		})}),
 		Screen: func() Screen { return nil }, PickFolder: func() string { return "" }, PickSubtitle: func() string { return "" },
@@ -170,11 +181,9 @@ func openDanmakuSettings(t *testing.T, d *Desk) *ui.Tester {
 	t.Helper()
 	w := ui.NewTester(d.SettingsView, 560, 620)
 	t.Cleanup(w.Close)
-	if err := w.Click("字幕和音轨"); err != nil {
+	if err := w.Click("弹幕"); err != nil {
 		t.Fatal(err)
 	}
-	w.Advance(time.Second)
-	w.Scroll(ui.Point{X: 300, Y: 440}, 0, 800)
 	w.Advance(time.Second)
 	return w
 }
@@ -215,7 +224,7 @@ func TestDanmakuOnlineConsentAndHiddenWithoutKeys(t *testing.T) {
 		}
 
 		w := openDanmakuSettings(t, r.desk)
-		if !w.HasText("在线匹配弹幕") || !w.HasText("向弹弹play 发送文件名、大小、时长和前 16 MiB 哈希") {
+		if !w.HasText("在线匹配弹幕") || !w.HasText("优先发送 Bangumi 条目 ID，未匹配时发送文件名、大小、时长和前 16 MiB 的哈希值。搜索会发送番名和可用的集数。") {
 			t.Fatalf("missing online toggle or disclosure: %q", w.Texts())
 		}
 
@@ -602,6 +611,9 @@ func TestDanmakuOnlineSwitchDuringPlayback(t *testing.T) {
 	if err := w.Click("在线匹配弹幕"); err != nil {
 		t.Fatal(err)
 	}
+	if err := w.Click("启用"); err != nil {
+		t.Fatal(err)
+	}
 	waitReady(r, func() bool {
 		return p.danmaku.status.Peek() == danmakuReady && p.danmaku.source.Peek() == app.DanmakuOnline
 	})
@@ -759,7 +771,7 @@ func TestDanmakuFromBilibili(t *testing.T) {
 	})}}
 	r := newDanmakuRig(t, nil, b, true, "星海")
 	w := openDanmakuSettings(t, r.desk)
-	if !w.HasText("在线匹配弹幕") || !w.HasText("向 B 站请求所看番剧的分集和弹幕，不发送文件信息") {
+	if !w.HasText("在线匹配弹幕") || !w.HasText("请求所看番剧的分集和弹幕，不发送文件信息") {
 		t.Fatalf("missing disclosure: %q", w.Texts())
 	}
 

@@ -35,18 +35,20 @@ type Settings struct {
 	Volume           float64 `json:"volume"`
 	Upscale          string  `json:"upscale"` // a playback.Upscale
 	Danmaku          bool    `json:"danmaku"`
-	DanmakuScale     int     `json:"danmaku_scale"`   // percent of the usual text size
-	DanmakuOpacity   int     `json:"danmaku_opacity"` // percent
-	DanmakuArea      int     `json:"danmaku_area"`    // percent of the height, from the top
-	DanmakuFixed     bool    `json:"danmaku_fixed"`   // also those that stand still
-	DanmakuMerge     bool    `json:"danmaku_merge"`   // repeated ones show once
-	DanmakuOnline    bool    `json:"danmaku_online"`  // asks danmaku services about the video being watched
-	Metadata         bool    `json:"metadata"`        // sends the titles of the library to Bangumi
-	MetadataAsked    bool    `json:"metadata_asked"`  // the user was offered Metadata once
-	DownloadFolder   string  `json:"download_folder"` // "" until the user chose one
-	DownloadUpload   int     `json:"download_upload"` // KiB per second, 0 for no limit
-	DownloadSeed     bool    `json:"download_seed"`   // go on uploading what is done
-	Artwork          bool    `json:"artwork"`         // backdrops, logos and stills, from TMDB
+	DanmakuScale     int     `json:"danmaku_scale"`    // percent of the usual text size
+	DanmakuOpacity   int     `json:"danmaku_opacity"`  // percent
+	DanmakuArea      int     `json:"danmaku_area"`     // percent of the height, from the top
+	DanmakuFixed     bool    `json:"danmaku_fixed"`    // also those that stand still
+	DanmakuMerge     bool    `json:"danmaku_merge"`    // repeated ones show once
+	DanmakuOnline    bool    `json:"danmaku_online"`   // alone consents to Bilibili, never file matching
+	Dandanplay       string  `json:"dandanplay"`       // separate consent, including where credentials may come from
+	DanmakuKeywords  string  `json:"danmaku_keywords"` // comma-separated phrases, stored locally
+	Metadata         bool    `json:"metadata"`         // sends the titles of the library to Bangumi
+	MetadataAsked    bool    `json:"metadata_asked"`   // the user was offered Metadata once
+	DownloadFolder   string  `json:"download_folder"`  // "" until the user chose one
+	DownloadUpload   int     `json:"download_upload"`  // KiB per second, 0 for no limit
+	DownloadSeed     bool    `json:"download_seed"`    // go on uploading what is done
+	Artwork          bool    `json:"artwork"`          // backdrops, logos and stills, from TMDB
 	ArtworkAsked     bool    `json:"artwork_asked"`
 	BlurStills       bool    `json:"blur_stills"` // of episodes not seen yet
 	PosterWidth      int     `json:"poster_width"`
@@ -55,6 +57,13 @@ type Settings struct {
 
 // AccentDefault is the accent of the app itself.
 const AccentDefault = "default"
+
+// An old online preference may have been granted for Bilibili alone.
+// A supplied credential never grants permission to read the login keychain.
+const (
+	DandanplaySupplied = "supplied"
+	DandanplayKeychain = "keychain"
+)
 
 // IsColor says whether v is a color as #rrggbb, in lower case.
 func IsColor(v string) bool {
@@ -173,6 +182,11 @@ func (s Settings) Normalized() Settings {
 		s.DanmakuArea = def.DanmakuArea
 	}
 
+	if !s.DanmakuOnline || (s.Dandanplay != DandanplaySupplied && s.Dandanplay != DandanplayKeychain) {
+		s.Dandanplay = ""
+	}
+	s.DanmakuKeywords = normalizeKeywords(s.DanmakuKeywords)
+
 	switch s.DownloadUpload {
 	case 0, 128, 512, 1024, 5120:
 	default:
@@ -184,6 +198,26 @@ func (s Settings) Normalized() Settings {
 	}
 
 	return s
+}
+
+// Keep spaces inside a phrase. Empty entries must never hide all comments.
+func normalizeKeywords(text string) string {
+	if text == "" {
+		return ""
+	}
+	var words []string
+	seen := make(map[string]bool)
+	for _, word := range strings.FieldsFunc(text, func(r rune) bool {
+		return strings.ContainsRune(",，、\r\n;；", r)
+	}) {
+		word = strings.TrimSpace(word)
+		key := strings.ToLower(word)
+		if word != "" && !seen[key] {
+			seen[key] = true
+			words = append(words, word)
+		}
+	}
+	return strings.Join(words, ", ")
 }
 
 // Store manages synchronized reads and atomic updates of a settings file.

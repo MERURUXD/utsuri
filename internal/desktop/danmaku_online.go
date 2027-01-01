@@ -1,10 +1,10 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -27,26 +27,28 @@ func (d *danmakuState) applyLoaded(data app.Danmaku, list *comments) {
 	d.service.Set(data.Link.Service)
 	d.unlisted.Set(data.Unlisted)
 	d.status.Set(danmakuReady)
-	if data.Source == app.DanmakuOnline && data.Link.Origin == domain.OriginManual {
-		d.manual = true
-	}
 }
 
 func (p *player) danmakuOnline() bool {
-	return p.App.DanmakuAvailable() && p.prefs.Get().DanmakuOnline
+	return p.danmakuCore() != nil
 }
 
 func (p *player) danmakuOnlinePeek() bool {
-	return p.App.DanmakuAvailable() && p.prefs.Peek().DanmakuOnline
+	return ui.Untrack(p.danmakuOnline)
 }
 
-func (p *player) loadDanmaku(refresh, isManual bool) {
+// An edit changes the saved link before we read it back. Only a failed
+// refresh of the same source may keep its comments on screen. A failed
+// download can still carry a manual link the user needs to undo.
+func (p *player) loadDanmaku(refresh bool, edit func(context.Context, string) error) {
 	d := &p.danmaku
 	path := d.path
 	if path == "" {
 		return
 	}
-	online := p.danmakuOnlinePeek()
+	core := ui.Untrack(p.danmakuCore)
+	// A newer request always supersedes the previous one, including any
+	// automatic match still in flight when a user chooses another source.
 	d.seq++
 	seq := d.seq
 	if d.cancel != nil {
@@ -54,166 +56,84 @@ func (p *player) loadDanmaku(refresh, isManual bool) {
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	d.cancel = cancel
-	if isManual {
-		d.manual = true
-	}
 	d.status.Set(danmakuLoading)
 	d.err.Set(nil)
 	p.jobs.Go(func() {
-		data, err := p.App.Danmaku(ctx, path, app.DanmakuOptions{
-			Refresh: refresh,
-			Offline: !online,
-		})
+		var editErr error
+		if edit != nil {
+			editErr = edit(ctx, path)
+		}
+		var data app.Danmaku
 		var list *comments
+		err := editErr
 		if err == nil {
-			list = prepareComments(ctx, data)
+			data, err = cmp.Or(core, p.App).Danmaku(ctx, path, app.DanmakuOptions{
+				Refresh: refresh,
+				Offline: core == nil,
+			})
+			if err == nil {
+				list = prepareComments(ctx, data, p.Settings.Get().DanmakuKeywords)
+			}
 		}
 		p.c.Post(func() {
-			if ctx.Err() != nil || p.leaving || d.seq != seq || d.path != path {
-				return
-			}
-			// A late automatic result never replaces a manual choice.
-			if !isManual && d.manual && online {
-				return
-			}
-			if online && !p.prefs.Peek().DanmakuOnline {
+			if ctx.Err() != nil || p.leaving || d.seq != seq || d.path != path || core != ui.Untrack(p.danmakuCore) {
 				return
 			}
 			if err != nil {
-				p.Logger.Warn("load danmaku", "error", err)
+				p.Logger.Warn("load danmaku", "code", domain.CodeOf(err))
+				if !refresh && editErr == nil {
+					d.reset()
+					d.title.Set(data.Link.Title)
+					d.origin.Set(data.Link.Origin)
+					d.service.Set(data.Link.Service)
+				}
 				d.err.Set(err)
 				d.status.Set(danmakuFailed)
-				if !refresh {
-					d.list.Set(nil)
-					d.source.Set(app.DanmakuNone)
-					d.title.Set("")
-					d.origin.Set("")
-					d.total.Set(0)
-					d.candidates.Set(nil)
-				}
 				return
 			}
 			d.applyLoaded(data, list)
-			if online && data.CanUpgrade {
-				p.jobs.Go(func() { _ = p.App.UpgradeDanmaku(ctx, path, data.Link) })
+			if core != nil && data.CanUpgrade {
+				p.jobs.Go(func() { _ = core.UpgradeDanmaku(ctx, path, data.Link) })
 			}
 		})
 	})
 }
 
 func (p *player) chooseDanmaku(ep app.DanmakuEpisode) {
-	if !p.danmakuOnlinePeek() {
+	core := ui.Untrack(p.danmakuCore)
+	if ep.ID <= 0 || core == nil || !slices.Contains(core.DanmakuServices(), cmp.Or(ep.Service, domain.Dandanplay)) {
 		return
 	}
-	d := &p.danmaku
-	path := d.path
-	if path == "" || ep.ID <= 0 {
-		return
-	}
-	d.close()
-	d.manual = true
-	seq := d.seq
-	ctx, cancel := context.WithCancel(p.ctx)
-	d.cancel = cancel
-	d.status.Set(danmakuLoading)
-	d.err.Set(nil)
-	p.jobs.Go(func() {
-		err := p.App.LinkDanmaku(ctx, path, ep)
-		var data app.Danmaku
-		var list *comments
-		if err == nil {
-			data, err = p.App.Danmaku(ctx, path, app.DanmakuOptions{Offline: false})
-			if err == nil {
-				list = prepareComments(ctx, data)
-			}
-		}
-		p.c.Post(func() {
-			if ctx.Err() != nil || p.leaving || d.seq != seq || d.path != path || !p.prefs.Peek().DanmakuOnline {
-				return
-			}
-			if err != nil {
-				p.Logger.Warn("choose danmaku", "error", err)
-				d.err.Set(err)
-				d.status.Set(danmakuFailed)
-				d.origin.Set(domain.OriginManual)
-				d.title.Set(candidateLabel(ep))
-				return
-			}
-			d.applyLoaded(data, list)
-		})
+	p.danmaku.picker.Set(false)
+	p.loadDanmaku(false, func(ctx context.Context, path string) error {
+		return core.LinkDanmaku(ctx, path, ep)
 	})
 }
 
 func (p *player) unlinkDanmaku() {
-	d := &p.danmaku
-	path := d.path
-	if path == "" {
-		return
-	}
-	online := p.danmakuOnlinePeek()
-	d.close()
-	d.manual = false
-	seq := d.seq
-	ctx, cancel := context.WithCancel(p.ctx)
-	d.cancel = cancel
-	d.status.Set(danmakuLoading)
-	d.err.Set(nil)
-	p.jobs.Go(func() {
-		err := p.App.UnlinkDanmaku(ctx, path)
-		var data app.Danmaku
-		var list *comments
-		if err == nil {
-			data, err = p.App.Danmaku(ctx, path, app.DanmakuOptions{Offline: !online})
-			if err == nil {
-				list = prepareComments(ctx, data)
-			}
-		}
-		p.c.Post(func() {
-			if ctx.Err() != nil || p.leaving || d.seq != seq || d.path != path {
-				return
-			}
-			if online && !p.prefs.Peek().DanmakuOnline {
-				return
-			}
-			if err != nil {
-				p.Logger.Warn("unlink danmaku", "error", err)
-				d.err.Set(err)
-				d.status.Set(danmakuFailed)
-				d.origin.Set("")
-				return
-			}
-			d.applyLoaded(data, list)
-		})
-	})
+	p.danmaku.picker.Set(false)
+	p.loadDanmaku(false, p.App.UnlinkDanmaku)
 }
 
 func (p *player) refreshDanmaku() {
-	if !p.danmakuOnlinePeek() {
-		return
+	if p.danmakuOnlinePeek() {
+		p.loadDanmaku(true, nil)
 	}
-	p.loadDanmaku(true, p.danmaku.manual)
 }
 
-func (p *player) onDanmakuOnlineChanged(on bool) {
+func (p *player) onDanmakuServiceChanged() {
 	if p.leaving || p.ctx.Err() != nil {
 		return
 	}
 	d := &p.danmaku
-	if !on {
-		d.close()
-		d.manual = false
-		d.candidates.Set(nil)
-		d.err.Set(nil)
-		if d.source.Peek() == app.DanmakuOnline {
-			d.reset()
-		}
-		if d.path != "" {
-			p.loadDanmaku(false, false)
-		}
-		return
+	d.close()
+	d.candidates.Set(nil)
+	d.err.Set(nil)
+	if d.source.Peek() != app.DanmakuFile {
+		d.reset()
 	}
-	if p.App.DanmakuAvailable() && d.path != "" {
-		p.loadDanmaku(false, false)
+	if d.path != "" {
+		p.loadDanmaku(false, nil)
 	}
 }
 
@@ -225,15 +145,17 @@ func (p *player) openDanmakuPicker() {
 }
 
 func (p *player) danmakuOnlineView() {
-	was := p.prefs.Peek().DanmakuOnline
-	ui.Watch(func() bool { return p.prefs.Get().DanmakuOnline }, func(on, _ bool) {
-		if on == was {
+	p.watchDanmakuGrant()
+	p.watchDanmakuKeywords()
+	was := ui.Untrack(p.danmakuCore)
+	ui.Watch(p.danmakuCore, func(core, _ *app.App) {
+		if core == was {
 			return
 		}
-		was = on
-		p.onDanmakuOnlineChanged(on)
+		was = core
+		p.onDanmakuServiceChanged()
 	})
-	if p.App.DanmakuAvailable() {
+	if p.App.DanmakuAvailable() || p.Dandanplay.Supplied != nil || p.Dandanplay.ReadKeychain != nil {
 		p.danmakuDialog()
 	}
 }
@@ -243,19 +165,6 @@ func serviceName(v domain.DanmakuService) string {
 		return "B 站"
 	}
 	return "弹弹play"
-}
-
-// danmakuDisclosure says what matching sends, and to whom.
-func danmakuDisclosure(services []domain.DanmakuService) string {
-	var out []string
-	for _, v := range services {
-		if v == domain.Bilibili {
-			out = append(out, "向 B 站请求所看番剧的分集和弹幕，不发送文件信息")
-		} else {
-			out = append(out, "向弹弹play 发送文件名、大小、时长和前 16 MiB 哈希")
-		}
-	}
-	return strings.Join(out, "；")
 }
 
 func danmakuFailure(err error) string {
@@ -478,12 +387,10 @@ func (p *player) danmakuDialog() {
 }
 
 func (p *player) danmakuDialogBody() {
+	// A missing title must not turn a search into a file-name upload.
 	initial := ""
 	if b := p.bill.Peek(); b != nil && b.series != nil && b.series.Title != "" {
 		initial = b.series.Title
-	} else if p.danmaku.path != "" {
-		name := filepath.Base(p.danmaku.path)
-		initial = strings.TrimSuffix(name, filepath.Ext(name))
 	}
 
 	query := ui.NewSignal(initial)
@@ -507,7 +414,8 @@ func (p *player) danmakuDialogBody() {
 	ui.OnCleanup(stopSearch)
 
 	runSearch := func() {
-		if !p.danmaku.picker.Peek() || !p.danmakuOnlinePeek() {
+		core := ui.Untrack(p.danmakuCore)
+		if !p.danmaku.picker.Peek() || core == nil {
 			return
 		}
 		q := strings.TrimSpace(query.Peek())
@@ -529,15 +437,15 @@ func (p *player) danmakuDialogBody() {
 		rows.Set(nil)
 		chosen.Set(0)
 		p.jobs.Go(func() {
-			eps, err := p.App.SearchDanmaku(ctx, q, "")
+			eps, err := core.SearchDanmaku(ctx, q, "")
 			grouped := groupDanmakuEpisodes(eps)
 			p.c.Post(func() {
-				if ctx.Err() != nil || p.leaving || !p.danmaku.picker.Peek() || searchSeq != mySeq || !p.prefs.Peek().DanmakuOnline {
+				if ctx.Err() != nil || p.leaving || !p.danmaku.picker.Peek() || searchSeq != mySeq || core != ui.Untrack(p.danmakuCore) {
 					return
 				}
 				searching.Set(false)
 				if err != nil {
-					p.Logger.Warn("search danmaku", "error", err)
+					p.Logger.Warn("search danmaku", "code", domain.CodeOf(err))
 					searchErr.Set(err)
 					rows.Set(nil)
 					return

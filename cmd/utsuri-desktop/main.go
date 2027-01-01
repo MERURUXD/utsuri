@@ -128,9 +128,7 @@ func run() (err error) {
 	deps.CoverDir = filepath.Join(*data, "covers")
 	deps.BrowseDir = filepath.Join(*data, "explore")
 	deps.Bilibili = &danmaku.Bilibili{Dir: filepath.Join(*data, "danmaku")}
-	if id, secret := dandanplayKeys(); id != "" && secret != "" {
-		deps.Danmaku = &danmaku.Client{AppID: id, Secret: secret, Dir: filepath.Join(*data, "danmaku")}
-	}
+	did, dsecret := dandanplayKeys()
 	downloads, err := download.New(download.Options{Store: db, Dir: filepath.Join(*data, "downloads"), Logger: log})
 	if err != nil {
 		return err
@@ -143,6 +141,7 @@ func run() (err error) {
 	w := &windows{log: log}
 	w.desk = desktop.New(desktop.Host{
 		App: app.New(deps), Settings: prefs, Logger: log,
+		Dandanplay:   configureDandanplay(deps, did, dsecret, devKeychain(releaseChannel)),
 		Updates:      configureUpdates(log),
 		OpenBrowser:  mygo.Shell.OpenExternal,
 		Schedule:     schedule.New(*data, &http.Client{Timeout: 20 * time.Second}),
