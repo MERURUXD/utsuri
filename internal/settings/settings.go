@@ -299,7 +299,7 @@ func decodeSettings(data []byte) (Settings, bool) {
 	return cfg.Normalized(), true
 }
 
-func writeAtomic(path string, cfg Settings) error {
+func writeAtomic(path string, cfg any) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create settings dir: %w", err)

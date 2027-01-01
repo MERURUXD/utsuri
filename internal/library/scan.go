@@ -101,7 +101,6 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 	var jobs []job
 	covers := map[string]string{}
 	season := regexp.MustCompile(`(?i)^(s(eason)?[ ._-]*[0-9]+|第[0-9一二三四五六七八九十]+季)(\b|$|[ ._-])`)
-	videos := regexp.MustCompile(`(?i)\.(mkv|mp4|m4v|avi|mov|webm|ts|m2ts|flv|wmv|rmvb|ogm)$`)
 	cover := regexp.MustCompile(`(?i)^(poster|cover|folder)\.(jpg|jpeg|png|webp)$`)
 	// Nothing is known about files below a path that could not be read.
 	var unreadable []string
@@ -146,7 +145,7 @@ func (s *Scanner) Scan(ctx context.Context, id domain.RootID, progress func(Prog
 			}
 			return nil
 		}
-		if !videos.MatchString(name) {
+		if !domain.VideoFile(name) {
 			return nil
 		}
 		rel, err := filepath.Rel(root.Path, path)

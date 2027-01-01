@@ -702,6 +702,7 @@ func (d *desk) stillCard(ep app.SeasonEpisode, v *detail, art *ui.Signal[*domain
 		// Text row below picture.
 		ui.Row().Style(s.Gap(8), s.Align(s.Start), s.Width(s.Fill)).Children(func() {
 			episodeCaption(action, line1, sub, resume.at > 0 || isCurrent, ep.Aired, 0)
+			d.episodeDownloadButton(v, ep, a)
 			if ep.Local != nil && len(ep.Local.Assets) > 1 {
 				d.versions(*ep.Local, key, nil)
 			}
@@ -863,6 +864,7 @@ func (d *desk) numberCard(ep app.SeasonEpisode, v *detail, dlg *editDialog) {
 			}
 		})
 		episodeCaption(action, line1, sub, resume.at > 0 || isCurrent, ep.Aired, k)
+		d.episodeDownloadButton(v, ep, a)
 		if ep.Local != nil && len(ep.Local.Assets) > 1 {
 			d.versions(*ep.Local, key, compact)
 		}

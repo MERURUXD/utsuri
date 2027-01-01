@@ -2,7 +2,10 @@ package download
 
 import (
 	"bytes"
+	"cmp"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -13,6 +16,68 @@ import (
 )
 
 func invalid() error { return domain.E(domain.CodeInvalidArgument, "download metadata", nil) }
+
+// SxxExx and 2x07 fix both numbers within a season. Numbered extras have
+// no regular season/episode pair.
+var episodeTag = regexp.MustCompile(`(?i)\b(?:s0*(\d{1,2})e0*(\d{1,4})|(?:sp|special|ova|oad|ncop|nced)[ .-]*\d{1,3})(?:v\d+)?\b`)
+var seasonPair = regexp.MustCompile(`(?i)\b(\d{1,2})x(\d{2,3})\b`)
+
+// Without a season marker only compare a single clear episode label, and
+// only when all three numbering conventions are known. Ignore years, codec
+// tags, resolutions and unmarked numbers in the series name.
+var episodeLabel = regexp.MustCompile(`(?i)^(\d{1,3})(?:v\d+)?$|(?:\s+-\s+|[\[【]|\bep?)(\d{1,3})(?:v\d+)?(?:$|[\s\]】])`)
+
+func matchesTarget(target domain.DownloadTarget, video string) bool {
+	video = seasonPair.ReplaceAllString(video, "S${1}E${2}")
+	tags := episodeTag.FindAllStringSubmatch(video, -1)
+	for _, tag := range tags {
+		season, _ := strconv.Atoi(tag[1])
+		episode, _ := strconv.Atoi(tag[2])
+		if season != target.Season || float64(episode) != target.Episode {
+			return false
+		}
+	}
+	if len(tags) > 0 || target.Whole <= 0 {
+		return true
+	}
+	labels := episodeLabel.FindAllStringSubmatch(strings.TrimSuffix(video, filepath.Ext(video)), 2)
+	if len(labels) != 1 {
+		return true
+	}
+	n, _ := strconv.ParseFloat(cmp.Or(labels[0][1], labels[0][2]), 64)
+	return n == target.Number || n == target.Episode || n == target.Whole
+}
+
+func (t *task) acceptsFiles(names []string) bool {
+	if t.EpisodeID <= 0 && t.Target.Season == 0 {
+		return true
+	}
+	var video string
+	for _, name := range names {
+		if domain.VideoFile(name) {
+			if video != "" {
+				return false
+			}
+			video = filepath.Base(name)
+		}
+	}
+	if video == "" {
+		return false
+	}
+	video = strings.ReplaceAll(video, "_", " ")
+	if t.Target.Season > 0 && t.Target.Episode > 0 {
+		return matchesTarget(t.Target, video)
+	}
+	if t.AutoTitle {
+		return true
+	}
+	want := episodeTag.FindAllStringSubmatch(strings.ReplaceAll(t.Title, "_", " "), 2)
+	got := episodeTag.FindAllStringSubmatch(video, 2)
+	if len(want) != 1 || want[0][1] == "" || len(got) != 1 {
+		return true // No unambiguous comparison.
+	}
+	return want[0][1] == got[0][1] && want[0][2] == got[0][2]
+}
 
 func parse(data []byte, magnet string) (*torrent.TorrentSpec, error) {
 	var s *torrent.TorrentSpec

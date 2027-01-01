@@ -15,10 +15,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 
 	"utsuri/internal/domain"
 )
@@ -91,7 +94,7 @@ func (c *Client) Find(ctx context.Context, subject int, names []string) ([]domai
 	}
 	list, answered, err := c.findMikan(ctx, subject, names)
 	if err == nil && len(list) > 0 {
-		return finalize(list), nil
+		return newestFirst(list), nil // joinMikan already checked the raw duplicates
 	}
 	if ctx.Err() != nil {
 		return nil, classifyErr("release find", ctx.Err())
@@ -391,6 +394,21 @@ func (c *Client) saveSubject(subject int, mikanID string) {
 		clear(c.subjects)
 	}
 	c.subjects[subject] = mikanID
+	c.writeSubjectsLocked()
+}
+
+func (c *Client) forgetSubject(subject int, mikanID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.loadSubjectsLocked()
+	// Another lookup may have replaced the mapping while we fetched the page.
+	if c.subjects[subject] == mikanID {
+		delete(c.subjects, subject)
+		c.writeSubjectsLocked()
+	}
+}
+
+func (c *Client) writeSubjectsLocked() {
 	if c.Dir == "" {
 		return
 	}
@@ -520,25 +538,92 @@ func resolveURL(base, ref string) string {
 	return bu.ResolveReference(ru).String()
 }
 
+// Leave at least one digit in the capture: an explicit 00 differs from no label.
+const labelNumber = `0*(\d{1,4}(?:\.\d{1,2})?)(?:v\d+)?`
+
+var (
+	reLabelYear    = regexp.MustCompile(`\b(?:19|20)\d\d\b`)
+	reEpisodeLabel = regexp.MustCompile(`(?i)(?:\b(?:s0*(\d{1,2}))?e(?:p(?:isode)?)?[ ._-]*|[#第【「\[–—-]\s*)` + labelNumber + `(?:$|[\s._\[【\]】」话話集回])`)
+	reEpisodeTail  = regexp.MustCompile(`(?i)(?:^|[\s._])` + labelNumber + `(?:\s*$|\s*[\[【「]|[话話集回]|\.(?:mkv|mp4)$)`)
+)
+
+type episodeLabel struct{ season, number string }
+
+// Compare labels only. Resolving them against a subject belongs to follow.
+// Prefer explicit markers over bare numbers that may be part of the name.
+func readLabel(title string) (l episodeLabel) {
+	s := strings.ReplaceAll(norm.NFKC.String(title), "_", " ")
+	s = reLabelYear.ReplaceAllString(s, " ")
+	if m := reEpisodeLabel.FindStringSubmatch(s); m != nil {
+		l.season, l.number = m[1], m[2]
+	} else if m := reEpisodeTail.FindStringSubmatch(s); m != nil {
+		l.number = m[1]
+	}
+	if strings.Contains(l.number, ".") {
+		l.number = strings.TrimSuffix(strings.TrimRight(l.number, "0"), ".")
+	}
+	return l
+}
+
+func (l episodeLabel) conflicts(other episodeLabel) bool {
+	return l.number != "" && other.number != "" && l.number != other.number ||
+		l.season != "" && other.season != "" && l.season != other.season
+}
+
+// Keep the first row, but check every label before throwing duplicates away.
+func uniqueReleases(lists ...[]domain.TorrentRelease) []domain.TorrentRelease {
+	type entry struct {
+		index   int
+		label   episodeLabel
+		checked bool
+	}
+	n := 0
+	for _, list := range lists {
+		n += len(list)
+	}
+	seen := make(map[string]entry, n)
+	out := make([]domain.TorrentRelease, 0, n)
+	for _, list := range lists {
+		for _, r := range list {
+			h, ok := normalizeHash(r.Hash)
+			if !ok {
+				continue
+			}
+			prev, dup := seen[h]
+			if !dup {
+				seen[h] = entry{index: len(out)}
+				r.Hash = h
+				out = append(out, r)
+				continue
+			}
+			kept := &out[prev.index]
+			kept.Ambiguous = kept.Ambiguous || r.Ambiguous
+			if kept.Ambiguous || r.Title == "" || r.Title == kept.Title {
+				continue
+			}
+			if !prev.checked {
+				prev.label = readLabel(kept.Title)
+				prev.checked = true
+			}
+			next := readLabel(r.Title)
+			kept.Ambiguous = prev.label.conflicts(next)
+			prev.label.number = cmp.Or(prev.label.number, next.number)
+			prev.label.season = cmp.Or(prev.label.season, next.season)
+			seen[h] = prev
+		}
+	}
+	return out
+}
+
 // finalize deduplicates releases by hash and sorts newest first.
 func finalize(in []domain.TorrentRelease) []domain.TorrentRelease {
 	if len(in) == 0 {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(in))
-	out := make([]domain.TorrentRelease, 0, len(in))
-	for _, r := range in {
-		h, ok := normalizeHash(r.Hash)
-		if !ok {
-			continue
-		}
-		if _, dup := seen[h]; dup {
-			continue
-		}
-		seen[h] = struct{}{}
-		r.Hash = h
-		out = append(out, r)
-	}
+	return newestFirst(uniqueReleases(in))
+}
+
+func newestFirst(out []domain.TorrentRelease) []domain.TorrentRelease {
 	slices.SortStableFunc(out, func(a, b domain.TorrentRelease) int {
 		return b.Published.Compare(a.Published)
 	})

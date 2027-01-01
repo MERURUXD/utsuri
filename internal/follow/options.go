@@ -14,6 +14,14 @@ import (
 func Options(releases []domain.TorrentRelease, m domain.Metadata, now time.Time) domain.FollowOptions {
 	var f domain.Follow
 	Refresh(&f, m, now)
+	s := Season{Number: m.Season}
+	if s.Number == 0 {
+		s = subjectSeason(m.Subject)
+	}
+	return s.Options(releases, f, now)
+}
+
+func (s Season) Options(releases []domain.TorrentRelease, f domain.Follow, now time.Time) domain.FollowOptions {
 	var out domain.FollowOptions
 	for _, e := range f.Episodes {
 		if Aired(e, now) {
@@ -30,11 +38,11 @@ func Options(releases []domain.TorrentRelease, m domain.Metadata, now time.Time)
 		if key == "" || (r.Hash != "" && seen[r.Hash]) {
 			continue
 		}
-		seen[r.Hash] = true
-		t := readTitle(r.Title)
-		if t.ignore || t.number <= 0 {
+		t := readPublication(r)
+		if !s.accepts(t) || t.number <= 0 {
 			continue
 		}
+		seen[r.Hash] = true
 		g := groups[key]
 		if g == nil {
 			g = &domain.FollowGroup{Name: r.Group}
@@ -50,7 +58,7 @@ func Options(releases []domain.TorrentRelease, m domain.Metadata, now time.Time)
 			}
 		}
 		n := t.number
-		if i := t.index(f.Episodes, r.Published); i >= 0 {
+		if i := t.index(f.Episodes, r.Published, s); i >= 0 {
 			n = f.Episodes[i].Number
 		} else if len(f.Episodes) > 0 {
 			n = 0

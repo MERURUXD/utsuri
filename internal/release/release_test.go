@@ -220,7 +220,7 @@ func TestFindExactSubjectMatchAndGroupJoin(t *testing.T) {
 	}
 
 	// hashB: base32 magnet joined with hex feed item; Group from page, Title/Size/Torrent from feed.
-	if got[3].Group != "喵萌奶茶屋 & LoliHouse" || got[3].Title != "Feed Ep 13" ||
+	if got[3].Ambiguous || got[3].Group != "喵萌奶茶屋 & LoliHouse" || got[3].Title != "Feed Ep 13" ||
 		got[3].Size != 549107776 || !strings.Contains(got[3].Magnet, b32B) {
 		t.Errorf("got[3] = %+v", got[3])
 	}
@@ -769,6 +769,133 @@ func TestSubjectDiskCacheAndMemoryCache(t *testing.T) {
 	c1.mu.Unlock()
 	if n > maxCacheEntries {
 		t.Fatalf("cache grew to %d, want <= %d", n, maxCacheEntries)
+	}
+}
+
+func TestFindRechecksCachedSubject(t *testing.T) {
+	const feed = `<rss><channel><item><title>Show [01]</title><link>/Home/Episode/` + hashA + `</link></item></channel></rss>`
+	for _, tc := range []struct {
+		name, page, query, wantID string
+	}{
+		{"rediscover", `<a href="https://bgm.tv/subject/701">other</a>`, "Show", "88"},
+		{"no replacement", `<a href="https://bgm.tv/subject/701">other</a>`, "Missing", ""},
+		{"no names", `<a href="https://bgm.tv/subject/701">other</a>`, "", ""},
+		{"unmarked page", `<p>Show</p>`, "Show", "77"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestClient(t, func(r *http.Request) (*http.Response, error) {
+				switch r.URL.RequestURI() {
+				case "/Home/Bangumi/77":
+					return httpResp(200, tc.page), nil
+				case "/Home/Search?searchstr=Show":
+					return httpResp(200, `<a href="/Home/Bangumi/88">Show</a>`), nil
+				case "/Home/Search?searchstr=Missing":
+					return httpResp(200, `<ul></ul>`), nil
+				case "/Home/Bangumi/88":
+					return httpResp(200, `<a href="https://bgm.tv/subject/700">Show</a>`), nil
+				case "/RSS/Bangumi?bangumiId=" + tc.wantID:
+					return httpResp(200, feed), nil
+				case "/resources?subject=700&pageSize=100":
+					return httpResp(200, `{"resources":[]}`), nil
+				}
+				t.Errorf("unexpected request: %s", r.URL)
+				return httpResp(404, ""), nil
+			})
+			c.Dir = t.TempDir()
+			c.saveSubject(700, "77")
+			got, err := c.Find(t.Context(), 700, []string{tc.query})
+			if err != nil || (tc.wantID == "" && len(got) != 0) || (tc.wantID != "" && (len(got) != 1 || got[0].Hash != hashA)) {
+				t.Fatalf("Find = %+v, err = %v", got, err)
+			}
+			restarted := &Client{Dir: c.Dir}
+			if mem, disk := c.lookupSubject(700), restarted.lookupSubject(700); mem != tc.wantID || disk != tc.wantID {
+				t.Errorf("mapping in memory = %q, on disk = %q, want %q", mem, disk, tc.wantID)
+			}
+		})
+	}
+}
+
+func TestLateSubjectConflictKeepsNewMapping(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var c *Client
+	c = newTestClient(t, func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/Home/Bangumi/77":
+			// Simulate a second lookup finishing before this page arrives.
+			c.saveSubject(700, "88")
+			return httpResp(200, `<a href="https://bgm.tv/subject/701">other</a>`), nil
+		case "/Home/Search":
+			cancel()
+			return nil, ctx.Err()
+		}
+		t.Errorf("unexpected request: %s", r.URL)
+		return httpResp(404, ""), nil
+	})
+	c.saveSubject(700, "77")
+	if _, err := c.Find(ctx, 700, []string{"Show"}); domain.CodeOf(err) != domain.CodeCanceled {
+		t.Fatalf("Find error = %v, want cancellation", err)
+	}
+	if got := c.lookupSubject(700); got != "88" {
+		t.Fatalf("late response overwrote new mapping: %q", got)
+	}
+}
+
+func TestConflictingEpisodeLabels(t *testing.T) {
+	first := domain.TorrentRelease{Hash: hashB, Title: "[A] 星海 [01][1080p]", Group: "A"}
+	other := domain.TorrentRelease{Hash: b32B, Title: "[A] 星海 [02][1080p]"}
+	same := domain.TorrentRelease{Hash: strings.ToUpper(hashB), Title: "【Ａ】 星海 - １ [1080P]"}
+	unknown := domain.TorrentRelease{Hash: hashB}
+	flagged := first
+	flagged.Ambiguous = true
+	for _, tc := range []struct {
+		name string
+		rows []domain.TorrentRelease
+		want bool
+	}{
+		{"search or garden", finalize([]domain.TorrentRelease{first, other, same}), true},
+		{"page", joinMikan([]domain.TorrentRelease{first, other}, nil), true},
+		{"feed", joinMikan(nil, []domain.TorrentRelease{other, first}), true},
+		{"page and feed", joinMikan([]domain.TorrentRelease{first}, []domain.TorrentRelease{other}), true},
+		{"missing first title", joinMikan([]domain.TorrentRelease{unknown, other}, []domain.TorrentRelease{first}), true},
+		{"missing first feed title", joinMikan(nil, []domain.TorrentRelease{unknown, first, other}), true},
+		{"already flagged", joinMikan([]domain.TorrentRelease{flagged}, []domain.TorrentRelease{same}), true},
+		{"format only", joinMikan([]domain.TorrentRelease{first}, []domain.TorrentRelease{same}), false},
+		{"missing title", finalize([]domain.TorrentRelease{first, unknown}), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.rows
+			if len(got) != 1 || got[0].Hash != hashB || got[0].Ambiguous != tc.want {
+				t.Fatalf("got %+v, want one release with Ambiguous=%t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEpisodeLabelVariants(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"[A] 86 - 01 [1080p]", "[A] 86 - 02 [1080p]", true},
+		{"[2025] 星海 [01][1080p]", "[2025] 星海 [02][1080p]", true},
+		{"Show_S01E01_1080p", "Show_S01E02_1080p", true},
+		{"星海 01", "星海 02", true},
+		{"星海 [00]", "星海 [01]", true},
+		{"星海 S00E01", "星海 S01E01", true},
+		{"星海 第02话", "星海 [02.5]", true},
+		{"星海 S01E01", "星海 S02E01", true},
+		{"[A] 86 - 01 [1080p]", "【Ａ】86 第１話 [1080P]", false},
+		{"[2025] 星海 [01][1080p]", "星海 第1集 [1080p]", false},
+		{"[A] 星海 [01v2][1080p]", "星海 - 1 [WebRip 1080p]", false},
+		{"星海 S02E01", "星海 EP 1", false},
+		{"星海 S02E01.50", "星海 S2E1.5", false},
+		{"星海 [1080p]", "星海 [01][1080p]", false},
+	} {
+		got := finalize([]domain.TorrentRelease{{Hash: hashA, Title: tc.a}, {Hash: hashA, Title: tc.b}})
+		if len(got) != 1 || got[0].Ambiguous != tc.want {
+			t.Errorf("%q and %q: got %+v, want Ambiguous=%t", tc.a, tc.b, got, tc.want)
+		}
 	}
 }
 

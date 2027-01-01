@@ -52,6 +52,7 @@ type task struct {
 	record
 	torrent          *torrent.Torrent
 	disk             *disk
+	retrySave        bool // RetryAt is for the failed record, not the transfer.
 	started, sampled time.Time
 	read, written    int64
 }
@@ -107,10 +108,37 @@ func New(o Options) (*Manager, error) {
 		t.Instance = m.nextID
 		m.tasks = append(m.tasks, t)
 	}
+	m.restoreEpisodes()
 	m.publish(false)
 	m.wg.Go(m.run)
 	m.signal()
 	return m, nil
+}
+
+// An interrupted failure write could leave an older transfer alongside
+// its replacement. Keep pauses and completions, then the newest request.
+// Persist the conflict so removing the winner cannot revive the other.
+func (m *Manager) restoreEpisodes() {
+	pending := func(t *task) bool {
+		return t.DoneAt.IsZero() && (t.State == domain.DownloadQueued || !t.RetryAt.IsZero())
+	}
+	owners := make(map[[2]int]*task)
+	for _, t := range m.tasks {
+		if t.EpisodeID <= 0 || t.FailedTransfer() {
+			continue
+		}
+		key := [2]int{t.Subject, t.EpisodeID}
+		old := owners[key]
+		switch {
+		case old == nil:
+			owners[key] = t
+		case pending(old):
+			owners[key] = t
+			m.fail(old, conflict())
+		case pending(t):
+			m.fail(t, conflict())
+		}
+	}
 }
 
 func (m *Manager) signal() {
@@ -174,7 +202,10 @@ func (m *Manager) save(ctx context.Context, t *task) error {
 	if err != nil {
 		return domain.E(domain.CodeInternal, "save download", err)
 	}
-	return m.opt.Store.SaveDownload(ctx, t.Hash, data)
+	if err = m.opt.Store.SaveDownload(ctx, t.Hash, data); err == nil {
+		t.retrySave = false
+	}
+	return err
 }
 
 func (m *Manager) publish(notify bool) {
@@ -204,11 +235,28 @@ func (t *task) metadata(i *metainfo.Info) error {
 	if err != nil {
 		return err
 	}
+	// A magnet may not reveal a batch until the metadata arrives. Check
+	// before opening storage, including after a restart or a retry.
+	if !t.acceptsFiles(names) {
+		return invalid()
+	}
 	if t.AutoTitle {
 		t.Title = i.BestName()
 	}
 	t.Files, t.Size = names, size
 	return nil
+}
+
+// A follow and the picker can fetch different versions of the same
+// episode before either task is visible. Check under the manager lock,
+// including when reviving an older failed task.
+func (m *Manager) hasOtherVersion(t *task) bool {
+	if t.EpisodeID <= 0 {
+		return false
+	}
+	return slices.ContainsFunc(m.tasks, func(old *task) bool {
+		return old != t && old.Subject == t.Subject && old.EpisodeID == t.EpisodeID && !old.FailedTransfer()
+	})
 }
 
 func (m *Manager) Add(ctx context.Context, r domain.DownloadRequest) (domain.Download, error) {
@@ -220,10 +268,13 @@ func (m *Manager) Add(ctx context.Context, r domain.DownloadRequest) (domain.Dow
 	if err != nil {
 		return zero, err
 	}
+	if r.ExpectedHash != "" && s.InfoHash.HexString() != r.ExpectedHash {
+		return zero, invalid()
+	}
 	t := new(task)
 	t.Download = domain.Download{
 		Hash: s.InfoHash.HexString(), Title: r.Title,
-		Subject: r.Subject, Series: r.Series, Folder: filepath.Clean(r.Folder),
+		Subject: r.Subject, EpisodeID: r.EpisodeID, Target: r.Target, Series: r.Series, Folder: filepath.Clean(r.Folder),
 		State: domain.DownloadQueued, AddedAt: m.opt.Clock(),
 	}
 	t.Owned = make(map[string]fileID)
@@ -246,10 +297,13 @@ func (m *Manager) Add(ctx context.Context, r domain.DownloadRequest) (domain.Dow
 	if m.closed {
 		return zero, closed()
 	}
+	if m.hasOtherVersion(t) {
+		return zero, conflict()
+	}
 	k := m.find(t.Hash)
 	if k >= 0 {
 		old := m.tasks[k]
-		if old.State != domain.DownloadFailed {
+		if old.State != domain.DownloadFailed || t.EpisodeID > 0 && !old.FailedTransfer() {
 			return zero, conflict()
 		}
 		// Replace the record in one write. Never discard partial files or
@@ -257,6 +311,9 @@ func (m *Manager) Add(ctx context.Context, r domain.DownloadRequest) (domain.Dow
 		if old.Folder == t.Folder {
 			t.ownership, t.Done = old.ownership, old.Done
 			if len(t.Torrent) == 0 && len(old.Torrent) != 0 {
+				if !t.acceptsFiles(old.Files) {
+					return zero, invalid()
+				}
 				t.Torrent, t.Magnet = old.Torrent, ""
 				t.Files, t.Size = old.Files, old.Size
 			}
@@ -317,6 +374,9 @@ func active(s domain.DownloadState) bool {
 
 func (m *Manager) Pause(ctx context.Context, hash string) error {
 	return m.change(ctx, hash, func(t *task) error {
+		if t.State == domain.DownloadFailed && m.hasOtherVersion(t) {
+			return conflict()
+		}
 		if t.State != domain.DownloadDone {
 			t.drop()
 			t.State, t.Code = domain.DownloadPaused, ""
@@ -329,6 +389,9 @@ func (m *Manager) Pause(ctx context.Context, hash string) error {
 func (m *Manager) Resume(ctx context.Context, hash string) error {
 	return m.change(ctx, hash, func(t *task) error {
 		if t.State == domain.DownloadPaused || t.State == domain.DownloadFailed {
+			if m.hasOtherVersion(t) {
+				return conflict()
+			}
 			t.State, t.Code = domain.DownloadQueued, ""
 			t.RetryAt, t.Retries = time.Time{}, 0
 		}
@@ -415,6 +478,10 @@ func (m *Manager) Close() error {
 			delete(m.subs, s)
 		}
 		for _, t := range m.tasks {
+			if t.retrySave {
+				m.closeErr = errors.Join(m.closeErr, m.saveFailure(t))
+				continue
+			}
 			if t.torrent == nil {
 				continue
 			}

@@ -128,12 +128,40 @@ func (a *App) WatchDownloads(fn func()) (cancel func()) {
 	return a.d.Downloads.Subscribe(fn)
 }
 
+// A linked subject takes precedence over the name of its download folder.
+// Only an unlinked subject still needs the title-based import below.
+func (a *App) placeDownloadEpisode(ctx context.Context, dl domain.Download) (bool, error) {
+	if dl.Subject <= 0 || dl.EpisodeID <= 0 {
+		return false, nil
+	}
+	// Removal and re-adding the same hash can race a long scan. The
+	// manager checks the instance again when acknowledging the import.
+	if dl.Instance != 0 {
+		current := queuedDownload(a.Downloads(), dl.Hash)
+		if current == nil || current.Instance != dl.Instance || current.State != domain.DownloadDone {
+			return false, domain.E(domain.CodeInvalidState, "import download", nil)
+		}
+	}
+	i := slices.IndexFunc(dl.Files, domain.VideoFile)
+	if i < 0 || !filepath.IsLocal(dl.Files[i]) || slices.ContainsFunc(dl.Files[i+1:], domain.VideoFile) {
+		return false, domain.E(domain.CodeInvalidArgument, "download video", nil)
+	}
+	return a.PlaceDownloadEpisode(ctx, filepath.Join(dl.Folder, dl.Files[i]), dl.Subject, dl.EpisodeID)
+}
+
 // ImportDownload is called once a scan has seen a finished download. It tells
 // the library which subject the files belong to, as the user chose it, but only
 // where nothing else in the library could be meant.
 func (a *App) ImportDownload(ctx context.Context, dl domain.Download) error {
 	if !a.DownloadsAvailable() {
 		return offlineDownloads()
+	}
+	handled, err := a.placeDownloadEpisode(ctx, dl)
+	if err != nil {
+		return err
+	}
+	if handled {
+		return a.d.Downloads.MarkImported(ctx, dl)
 	}
 	if dl.Series != "" {
 		for _, f := range dl.Files {

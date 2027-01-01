@@ -1063,7 +1063,9 @@ func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth
 	ui.Column().Style(s.Gap(12), s.Align(s.Start), s.Width(actionWidth)).Children(func() {
 		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			if d.App.DownloadsAvailable() {
-				heroButton("下载", iconDownload, !compact, func() { d.showReleases(current()) }).Style(s.MarginRight(8))
+				heroButton("下载", iconDownload, !compact, func() {
+					d.showDownloadChoices(view.Peek().downloadPart(current()), 0)
+				}).Style(s.MarginRight(8))
 				if d.App.FollowsAvailable() {
 					ui.Show(func() bool { return canFollow(view.Get().meta.Subject) }, func() { d.heroFollowButton(current, compact) })
 				}
@@ -1095,8 +1097,7 @@ func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int
 			sub.Aliases = c.Series.Aliases
 		}
 	}
-	showDownload := sub.ID > 0 && d.App.DownloadsAvailable()
-	showFollow := showDownload && d.App.FollowsAvailable() && canFollow(sub)
+	showFollow := sub.ID > 0 && d.App.FollowsAvailable() && canFollow(sub)
 
 	playLabel := "播放"
 	switch next := v.playEpisode(); {
@@ -1116,8 +1117,8 @@ func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int
 			d.heroFollowButton(func() domain.Subject { return sub }, compact)
 		}
 		d.heart(c.Series)
-		if showDownload {
-			iconButton("下载", iconDownload, 44, func() { d.showReleases(sub) })
+		if d.App != nil && d.App.DownloadsAvailable() {
+			ui.DynamicOn(tab.Get, func(i int) { d.seasonDownloadButton(v, i) })
 		}
 		all := c.Episodes > 0 && c.Watched >= c.Episodes
 		watchLabel := "全部标记为看过"

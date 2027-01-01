@@ -181,7 +181,14 @@ func (a *App) FollowOptions(ctx context.Context, sub domain.Subject) (domain.Fol
 	if err != nil {
 		return domain.FollowOptions{}, err
 	}
-	return follow.Options(items, m, a.d.Clock()), nil
+	now := a.d.Clock()
+	var f domain.Follow
+	follow.Refresh(&f, m, now)
+	var season follow.Season
+	if err := a.libraryEpisodes(ctx, &f, false, &season, nil); err != nil {
+		return domain.FollowOptions{}, err
+	}
+	return season.Options(items, f, now), nil
 }
 
 func (a *App) followRoot(ctx context.Context, path string, reachable bool) error {
@@ -385,10 +392,14 @@ func withFollowed(m domain.Metadata, eps []domain.EpisodeView, f domain.Follow, 
 // learns from the library how the episodes are numbered from the first season
 // on, where Bangumi does not tell.
 func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domain.Download) error {
+	return a.followOwnership(ctx, f, downloads, &follow.Season{})
+}
+
+func (a *App) followOwnership(ctx context.Context, f *domain.Follow, downloads []domain.Download, season *follow.Season) error {
 	if len(f.Episodes) == 0 {
+		season.Number = seasonNamed(f.Subject)
 		return nil
 	}
-	id := f.Subject.ID
 	// Ownership is a snapshot, unlike an explicit skip or a download receipt.
 	// A removed task or a source confirmed missing by a scan reopens the gap.
 	for i := range f.Episodes {
@@ -398,6 +409,98 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 		}
 	}
 	follow.Limit(f)
+	own := func(n float64) {
+		if e := followEpisode(f, n); e != nil && (e.State == domain.FollowWaiting || e.State == domain.FollowOffered) {
+			e.State, e.Candidates = domain.FollowOwned, nil
+		}
+	}
+	if err := a.libraryEpisodes(ctx, f, f.Rule.Group == "", season, func(n float64, _ domain.FileState) { own(n) }); err != nil {
+		return err
+	}
+	queuedEpisodes(*f, *season, downloads, func(n float64, _ domain.Download) { own(n) })
+	return nil
+}
+
+func linkedFollowPart(id int, m domain.Metadata, main int) (int, []domain.SubjectEpisode) {
+	if m.Subject.ID == id {
+		return main, m.Episodes
+	}
+	for _, part := range m.More {
+		if part.Subject.ID == id {
+			return part.Season, part.Episodes
+		}
+	}
+	return 0, nil
+}
+
+// A subject can belong to several library series. Only use an explicit
+// SxxExx when their season and episode placements agree.
+func mergeSeason(s *follow.Season, f domain.Follow, m domain.Metadata, eps []domain.EpisodeView, places numbering.Map) {
+	n, _ := linkedFollowPart(f.Subject.ID, m, numbering.Season(m, eps))
+	if n > 0 {
+		if s.Number != 0 && s.Number != n {
+			n = -1
+		}
+		s.Number = n
+	}
+	if s.Local == nil {
+		s.Local = make(map[float64]float64, len(f.Episodes))
+	}
+	for _, e := range f.Episodes {
+		local := places.SeasonNumber(f.Subject.ID, e.ID)
+		if e.ID == 0 && len(m.More) == 0 {
+			local = e.Number // old follows without remote IDs, one subject
+		}
+		if prev, ok := s.Local[e.Number]; ok && prev != local {
+			local = 0
+		}
+		s.Local[e.Number] = local
+	}
+}
+
+// Earlier follows saved inferred numbers in Sort. A change in an earlier
+// season can invalidate them even if this subject's own rows did not change.
+// Keep a newer remote listing and only restore exact, unambiguous source rows.
+func restoreFollowSorts(f *domain.Follow, m domain.Metadata, eps []domain.EpisodeView) {
+	if !slices.ContainsFunc(f.Episodes, func(e domain.FollowEpisode) bool {
+		return e.ID > 0 && e.Sort > 0 && e.Sort != e.Number
+	}) {
+		return
+	}
+	main := numbering.Season(m, eps)
+	season, rows := linkedFollowPart(f.Subject.ID, m, main)
+	since := f.RefreshedAt.Truncate(time.Millisecond)
+	updated := main <= season && !m.CheckedAt.Before(since) || slices.ContainsFunc(m.More, func(part domain.SeasonSubject) bool {
+		return part.Season <= season && !part.CheckedAt.Before(since)
+	})
+	if len(rows) == 0 || !updated {
+		return
+	}
+	byID := make(map[int]*domain.SubjectEpisode, len(rows))
+	for i := range rows {
+		row := &rows[i]
+		if _, seen := byID[row.ID]; seen {
+			byID[row.ID] = nil
+		} else if row.ID > 0 && row.Kind == domain.EpisodeRegular {
+			byID[row.ID] = row
+		}
+	}
+	for i := range f.Episodes {
+		e := &f.Episodes[i]
+		if e.Sort == 0 || e.Sort == e.Number {
+			continue
+		}
+		if row := byID[e.ID]; row != nil && row.Number == e.Number && (row.Sort == 0 || row.Sort == row.Number) {
+			e.Sort = row.Sort
+		}
+	}
+}
+
+// libraryEpisodes also fills continuing numbers for the whole listing.
+// The download picker and follows must agree on ownership, including a
+// library on a temporarily disconnected disk.
+func (a *App) libraryEpisodes(ctx context.Context, f *domain.Follow, preview bool, placement *follow.Season, own func(float64, domain.FileState)) error {
+	id := f.Subject.ID
 	// RatingSeries enumerates every series linked to this exact subject,
 	// including split seasons. A title alone must never suppress a release.
 	series, err := a.RatingSeries(ctx, id)
@@ -406,7 +509,7 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 	}
 	// Before a rule is chosen the library can still preview continuing
 	// numbers for an unlinked season. Configured follows require a real link.
-	if f.Rule.Group == "" && len(series) == 0 && seasonNamed(f.Subject) > 1 {
+	if preview && len(series) == 0 && seasonNamed(f.Subject) > 1 {
 		title := numbering.TrimSeason(f.Subject.Title)
 		cards, err := a.Series(ctx, domain.SeriesQuery{Text: title})
 		if err != nil {
@@ -419,7 +522,7 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 		}
 	}
 	offline := make(map[domain.RootID]bool)
-	if len(series) > 0 {
+	if len(series) > 0 && own != nil {
 		roots, err := a.Roots(ctx)
 		if err != nil {
 			return err
@@ -429,14 +532,6 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 		}
 	}
 	season := seasonNamed(f.Subject)
-	own := func(p numbering.Place, ok bool) {
-		if !ok || p.Subject != id || p.Doubt {
-			return
-		}
-		if e := followEpisode(f, p.Number); e != nil && (e.State == domain.FollowWaiting || e.State == domain.FollowOffered) {
-			e.State, e.Candidates = domain.FollowOwned, nil
-		}
-	}
 	whole := map[float64]float64{} // -1 where two series disagree
 	for _, sid := range series {
 		eps, err := a.Episodes(ctx, sid)
@@ -447,11 +542,17 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 		if err != nil {
 			return err
 		}
+		if f.Rule.Group != "" {
+			restoreFollowSorts(f, known, eps)
+		}
 		all, direct, ok := withFollowed(known, eps, *f, season)
-		if !ok || !direct && f.Rule.Group != "" {
+		if !ok || !direct && !preview {
 			continue
 		}
 		places := numbering.New(all, eps)
+		if direct {
+			mergeSeason(placement, *f, all, eps, places)
+		}
 		for _, e := range f.Episodes {
 			if n := places.Whole(id, e.Number); n > 0 {
 				if old := whole[e.Number]; old != 0 && old != n {
@@ -460,44 +561,89 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 				whole[e.Number] = n
 			}
 		}
+		if own == nil {
+			continue
+		}
 		for _, v := range eps {
-			if !slices.ContainsFunc(v.Assets, func(asset domain.AssetView) bool {
-				return asset.Path != "" || slices.ContainsFunc(asset.Sources, func(src domain.MediaSource) bool {
-					return offline[src.RootID]
-				})
-			}) {
+			p, ok := places.FindEpisode(v)
+			if !ok || p.Subject != id || p.Doubt {
 				continue
 			}
-			own(places.FindEpisode(v))
+			state := domain.FileMissing
+			for _, asset := range v.Assets {
+				if asset.Path != "" {
+					state = domain.FileReady
+					break
+				}
+				if slices.ContainsFunc(asset.Sources, func(src domain.MediaSource) bool { return offline[src.RootID] }) {
+					state = domain.FileOffline
+				}
+			}
+			if state != domain.FileMissing {
+				own(p.Number, state)
+			}
 		}
 	}
-	for i := range f.Episodes {
-		if e := &f.Episodes[i]; (e.Sort == 0 || e.Sort == e.Number) && whole[e.Number] > 0 {
-			e.Sort = whole[e.Number]
+	if placement.Number == 0 {
+		placement.Number = season
+	}
+	placement.Whole = whole
+	if preview {
+		for i := range f.Episodes {
+			e := &f.Episodes[i]
+			e.Sort = placement.Sort(*e)
 		}
 	}
-	places := numbering.New(domain.Metadata{Subject: f.Subject, Season: season, Episodes: followedEpisodes(*f)}, nil)
+	return nil
+}
+
+func queuedEpisodes(f domain.Follow, season follow.Season, downloads []domain.Download, own func(float64, domain.Download)) {
+	var places *numbering.Map
 	for _, dl := range downloads {
-		if dl.Subject != id || failedTransfer(dl) {
+		if dl.Subject != f.Subject.ID || dl.FailedTransfer() {
+			continue
+		}
+		if dl.EpisodeID > 0 {
+			for _, ep := range f.Episodes {
+				if ep.ID == dl.EpisodeID {
+					own(ep.Number, dl)
+					break
+				}
+			}
 			continue
 		}
 		read := func(name string, dirs []string) {
 			p := parser.Parse(name, dirs)
-			if p.Kind != domain.EpisodeRegular || p.Confidence < parser.MinConfidence || p.Season != nil && *p.Season != season {
+			if len(p.Episodes) == 1 {
+				if n := season.QueuedNumber(p, f.Episodes); n > 0 {
+					own(n, dl)
+				}
 				return
+			}
+			if len(p.Episodes) < 2 || p.Kind != domain.EpisodeRegular || p.Confidence < parser.MinConfidence || p.Season != nil && *p.Season != season.Number {
+				return
+			}
+			if places == nil {
+				rows := followedEpisodes(f)
+				for i := range rows {
+					rows[i].Sort = season.Sort(f.Episodes[i])
+				}
+				m := numbering.New(domain.Metadata{Subject: f.Subject, Season: season.Number, Episodes: rows}, nil)
+				places = &m
 			}
 			var abs float64
 			if len(p.Absolute) == 1 {
 				abs = p.Absolute[0]
 			}
 			for _, n := range p.Episodes {
-				own(places.Find(season, n, abs))
+				if p, ok := places.Find(season.Number, n, abs); ok && !p.Doubt && p.Subject == f.Subject.ID {
+					own(p.Number, dl)
+				}
 			}
 		}
 		read(dl.Title, nil)
 		for _, path := range dl.Files {
-			switch strings.ToLower(filepath.Ext(path)) {
-			case ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".ts", ".m2ts", ".flv", ".wmv", ".rmvb", ".ogm":
+			if domain.VideoFile(path) {
 				name := filepath.Base(path)
 				dirs := strings.Split(filepath.ToSlash(filepath.Dir(path)), "/")
 				if filepath.Dir(path) == "." {
@@ -510,7 +656,6 @@ func (a *App) markOwned(ctx context.Context, f *domain.Follow, downloads []domai
 			}
 		}
 	}
-	return nil
 }
 
 // Checks share a result. A manual choice must instead wait and validate its
@@ -556,27 +701,26 @@ func (a *App) withFollow(ctx context.Context, id int, check bool, run func(conte
 	return err
 }
 
-// Only a terminal failure leaves a gap. The manager may still retry the
-// transfer, or seeding may have failed after the file was complete.
-func failedTransfer(d domain.Download) bool {
-	return d.State == domain.DownloadFailed && d.DoneAt.IsZero() && d.RetryAt.IsZero()
-}
-
 func missingReceipt(f domain.Follow, e domain.FollowEpisode, downloads []domain.Download) bool {
 	if e.State != domain.FollowTaken {
 		return false
 	}
 	for _, d := range downloads {
 		if d.Hash == e.Hash {
-			return failedTransfer(d)
+			return d.FailedTransfer()
 		}
 	}
 	// Normal follows remember deletions. Collect explicitly requests gaps.
 	return f.Mode() == domain.FollowCollect
 }
 
-func hasDownload(list []domain.Download, hash string) bool {
-	return hash != "" && slices.ContainsFunc(list, func(d domain.Download) bool { return d.Hash == hash })
+func queuedDownload(list []domain.Download, hash string) *domain.Download {
+	for i := range list {
+		if hash != "" && list[i].Hash == hash {
+			return &list[i]
+		}
+	}
+	return nil
 }
 
 // TakeRelease downloads one of the Candidates of an episode, or with episode 0
@@ -605,10 +749,11 @@ func (a *App) TakeRelease(ctx context.Context, subject int, episode float64, has
 // at that boundary, even if the transport ignored the edit's cancellation.
 type followDownloader struct {
 	Downloader
-	app         *App
-	root        string
-	autoEpisode float64 // zero for an explicit user choice
-	suppressed  bool
+	app        *App
+	root       string
+	pick       follow.Pick
+	automatic  bool
+	suppressed bool
 }
 
 func (d *followDownloader) Add(ctx context.Context, r domain.DownloadRequest) (domain.Download, error) {
@@ -622,17 +767,39 @@ func (d *followDownloader) Add(ctx context.Context, r domain.DownloadRequest) (d
 	if err := d.app.followRoot(ctx, d.root, true); err != nil {
 		return domain.Download{}, err
 	}
-	if d.autoEpisode != 0 {
+	if d.automatic {
 		state, err := d.app.followSync(ctx, r.Subject)
 		if err != nil {
 			return domain.Download{}, err
 		}
 		state.apply(&current)
-		e := followEpisode(&current, d.autoEpisode)
+		e := followEpisode(&current, d.pick.Episode)
 		if current.Paused || current.SyncPaused || e == nil || follow.Watched(current, *e) || current.Mode() == domain.FollowNotify {
 			d.suppressed = true
 			return domain.Download{}, domain.E(domain.CodeCanceled, "follow no longer wanted", nil)
 		}
+	}
+	if d.pick.Episode != 0 {
+		var season follow.Season
+		if err := d.app.followOwnership(ctx, &current, d.List(), &season); err != nil {
+			return domain.Download{}, err
+		}
+		e := followEpisode(&current, d.pick.Episode)
+		if e == nil || !season.Targets(d.pick, current.Episodes) {
+			return domain.Download{}, domain.E(domain.CodeConflict, "follow episode changed", nil)
+		}
+		// Only an explicit correction of an existing receipt may bypass
+		// the manager's same-episode check. Unassigned choices stay manual.
+		correction := !d.automatic && e.State == domain.FollowTaken && d.pick.Version > e.Version
+		if !correction {
+			if e.State != domain.FollowWaiting && e.State != domain.FollowOffered {
+				d.suppressed = d.automatic
+				return domain.Download{}, domain.E(domain.CodeConflict, "follow episode already available", nil)
+			}
+			r.EpisodeID = e.ID
+		}
+		r.Target = downloadTarget(current, season, *e)
+		r.ExpectedHash = d.pick.Release.Hash
 	}
 	if ctx.Err() != nil {
 		return domain.Download{}, domain.E(domain.CodeCanceled, "follow download", ctx.Err())
@@ -643,26 +810,46 @@ func (d *followDownloader) Add(ctx context.Context, r domain.DownloadRequest) (d
 func (a *App) takeFollow(ctx context.Context, f domain.Follow, p follow.Pick, automatic bool) error {
 	id := f.Subject.ID
 	hash := p.Release.Hash
-	if !hasDownload(a.Downloads(), hash) {
+	existing := queuedDownload(a.Downloads(), hash)
+	if existing == nil {
 		if err := a.followRoot(ctx, f.Root, true); err != nil {
 			return err
 		}
 		if ctx.Err() != nil {
 			return domain.E(domain.CodeCanceled, "follow download", ctx.Err())
 		}
-		to := followDownloader{Downloader: a.d.Downloads, app: a, root: f.Root}
-		if automatic {
-			to.autoEpisode = p.Episode
-		}
+		to := followDownloader{Downloader: a.d.Downloads, app: a, root: f.Root, pick: p, automatic: automatic}
 		dl, err := a.downloadRelease(ctx, &to, p.Release, id, f.Subject.Title, f.Root)
 		if to.suppressed {
 			return nil
 		}
-		if err != nil && !(domain.CodeOf(err) == domain.CodeConflict && (dl.Hash == hash && hash != "" || hasDownload(a.Downloads(), hash))) {
-			return err
+		if err != nil {
+			if domain.CodeOf(err) != domain.CodeConflict {
+				return err
+			}
+			existing = queuedDownload(a.Downloads(), hash)
+			if existing == nil {
+				if dl.Hash != hash || hash == "" {
+					return err
+				}
+				existing = &dl
+			}
 		}
 		if dl.Hash != "" {
 			hash = dl.Hash
+		}
+	}
+	// Receipt recovery may bypass Add entirely. An old offer must still
+	// name this episode, even when the hash is already in the queue.
+	if existing != nil && p.Episode != 0 {
+		var season follow.Season
+		if err := a.libraryEpisodes(ctx, &f, false, &season, nil); err != nil {
+			return err
+		}
+		e := followEpisode(&f, p.Episode)
+		if e == nil || existing.Subject > 0 && existing.Subject != id ||
+			existing.EpisodeID > 0 && existing.EpisodeID != e.ID || !season.Targets(p, f.Episodes) {
+			return domain.E(domain.CodeConflict, "follow receipt changed", nil)
 		}
 	}
 	// Once accepted the receipt must outlive cancellation. Preserve edits
@@ -821,7 +1008,8 @@ func (a *App) matchFollow(ctx context.Context, id int, m domain.Metadata, items 
 		return nil, a.writeFollow(ctx, f)
 	}
 	f.CheckedAt = now
-	if err = a.markOwned(ctx, &f, downloads); err != nil {
+	var season follow.Season
+	if err = a.followOwnership(ctx, &f, downloads, &season); err != nil {
 		return nil, err
 	}
 	offered := map[float64]string{}
@@ -835,15 +1023,15 @@ func (a *App) matchFollow(ctx context.Context, id int, m domain.Metadata, items 
 	// but let a healthy alternative cover the missing episode.
 	failed := make(map[string]bool)
 	for _, d := range downloads {
-		if failedTransfer(d) {
+		if d.FailedTransfer() {
 			failed[d.Hash] = true
 		}
 	}
 	if len(failed) > 0 {
 		items = slices.DeleteFunc(slices.Clone(items), func(r domain.TorrentRelease) bool { return failed[r.Hash] })
 	}
-	picks := follow.Match(&f, items, now)
-	f.Unsure = slices.DeleteFunc(f.Unsure, func(r domain.TorrentRelease) bool { return hasDownload(downloads, r.Hash) })
+	picks := season.Match(&f, items, now)
+	f.Unsure = slices.DeleteFunc(f.Unsure, func(r domain.TorrentRelease) bool { return queuedDownload(downloads, r.Hash) != nil })
 	var notices []float64
 	for i := range f.Episodes {
 		e := &f.Episodes[i]

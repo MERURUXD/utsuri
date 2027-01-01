@@ -20,8 +20,49 @@ func groupKey(s string) string {
 type title struct {
 	tags           domain.Release
 	number         float64
+	absolute       float64
+	seasonNumber   int
 	season, ignore bool
 	within         bool // the season is part of the number, as in S02E05
+}
+
+// Season supplies the series numbering for one subject. When linked, Local
+// maps subject numbers to season numbers. Zero means the order is unknown.
+type Season struct {
+	Number int // zero for an unscoped listing, negative for conflicting links
+	Local  map[float64]float64
+	Whole  map[float64]float64 // continuing numbers from this library snapshot only
+}
+
+// LocalNumber is the season-local reading used by SxxExx releases.
+func (s Season) LocalNumber(e domain.FollowEpisode) float64 {
+	if s.Local != nil {
+		return s.Local[e.Number]
+	}
+	return e.Number
+}
+
+// Sort keeps inferred numbers out of saved follows. A correction to a
+// different season can change them without refreshing this subject.
+func (s Season) Sort(e domain.FollowEpisode) float64 {
+	if n := s.Whole[e.Number]; n > 0 && (e.Sort == 0 || e.Sort == e.Number) {
+		return n
+	}
+	return e.Sort
+}
+
+// Without library placement, honor explicit season markers on the subject.
+func subjectSeason(sub domain.Subject) Season {
+	for _, name := range append([]string{sub.Title, sub.Original}, sub.Aliases...) {
+		if p := parser.Parse(name, nil); p.Season != nil {
+			return Season{Number: *p.Season}
+		}
+	}
+	return Season{}
+}
+
+func (s Season) accepts(t title) bool {
+	return !t.ignore && (!t.season || s.Number == 0 || t.seasonNumber == s.Number)
 }
 
 // Published ranges may have separate brackets or markers around each
@@ -41,15 +82,41 @@ var (
 	collection = regexp.MustCompile(`(?i)合[集輯辑]|全集|全\s*\d+\s*[集话話]|总集篇|總集篇|一[举舉]放送|\b(?:batch|complete|collection|extras?|recap|op|ed|ova|oad|sp)\d*\b`)
 	inSeason   = regexp.MustCompile(`(?i)\bs\d+e\d`)
 	span       = regexp.MustCompile(`(?i)` + first + separator + last)
+	preview    = regexp.MustCompile(`(?i)[预預予]告|\bpreview\b`)
+	// A part in the subject name (e.g. "Sky Part 2 [01]") is legitimate.
+	segment = regexp.MustCompile(`(?i)` + first + `(?:\s*[【\[][^】\]]*[]】])*[ ._\-【\[(]*` +
+		`(?:[上中下前后後](?:[篇編编半集]|[]】)])|(?:part|pt)\.?\s*\d+\b)`)
 )
 
+// One hash can have contradictory labels across publication feeds.
+// Keep it visible in manual search, but never infer an episode from it.
+func readPublication(r domain.TorrentRelease) title {
+	if r.Ambiguous || len(r.Title) > 8192 {
+		return title{ignore: true}
+	}
+	return readTitle(r.Title)
+}
+
 func readTitle(s string) title {
-	p := parser.Parse(s, nil)
-	normalized := norm.NFKC.String(s)
-	if p.Kind != domain.EpisodeRegular || len(p.Episodes) > 1 || collection.MatchString(normalized) || span.MatchString(normalized) {
+	return parsedTitle(parser.Parse(s, nil))
+}
+
+func parsedTitle(p parser.Result) title {
+	if len(p.Raw) > 8192 {
+		return title{ignore: true}
+	}
+	normalized := norm.NFKC.String(p.Raw)
+	if p.Kind != domain.EpisodeRegular || len(p.Episodes) > 1 || collection.MatchString(normalized) || extraRelease.MatchString(normalized) ||
+		span.MatchString(normalized) || preview.MatchString(normalized) || segment.MatchString(normalized) {
 		return title{ignore: true}
 	}
 	t := title{tags: p.Release, season: p.Season != nil, within: inSeason.MatchString(normalized)}
+	if p.Season != nil {
+		t.seasonNumber = *p.Season
+	}
+	if len(p.Absolute) == 1 {
+		t.absolute = p.Absolute[0]
+	}
 	// Find already scoped the releases to one subject. A missing series
 	// name is harmless with an explicit marker. A season marker also
 	// settles the parser's doubt about local numbers above 26.
@@ -87,12 +154,16 @@ func readTitle(s string) title {
 
 // Resolve before looking at ownership. Even an episode already taken can
 // explain a continuing number that also names a later, wanted episode.
-func (t title) index(eps []domain.FollowEpisode, published time.Time) int {
-	number := t.find(eps, published, func(e domain.FollowEpisode) float64 { return e.Number })
+func (t title) index(eps []domain.FollowEpisode, published time.Time, season Season) int {
 	if t.within {
-		return only(number)
+		i := only(t.find(eps, published, season.LocalNumber))
+		if i >= 0 && t.absolute > 0 && t.absolute != season.Sort(eps[i]) {
+			return -1
+		}
+		return i
 	}
-	sort := t.find(eps, published, func(e domain.FollowEpisode) float64 { return e.Sort })
+	number := t.find(eps, published, func(e domain.FollowEpisode) float64 { return e.Number })
+	sort := t.find(eps, published, season.Sort)
 	if t.season && len(number) > 0 {
 		// Groups name the season and still number on from the last one, so
 		// Sort counts too, but only where the other reading is impossible.

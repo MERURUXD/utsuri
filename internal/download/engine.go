@@ -28,10 +28,25 @@ func (m *Manager) fail(t *task, err error) {
 		t.RetryAt = m.opt.Clock().Add(time.Minute << t.Retries)
 		t.Retries++
 	}
-	if e := m.transition(t, domain.DownloadFailed); e != nil {
-		m.opt.Logger.Warn("save failed download", "err", e)
+	m.saveFailure(t)
+}
+
+func (m *Manager) saveFailure(t *task) error {
+	if t.retrySave {
+		t.RetryAt = time.Time{}
+	}
+	err := m.transition(t, domain.DownloadFailed)
+	if err != nil {
+		m.opt.Logger.Warn("save failed download", "err", err)
+		// Until the terminal failure is durable, both List and Add must
+		// still see this episode as taken. Never persist this deadline.
+		if t.EpisodeID > 0 && t.FailedTransfer() {
+			t.retrySave = true
+			t.RetryAt = m.opt.Clock().Add(time.Minute)
+		}
 		m.publish(true)
 	}
+	return err
 }
 
 func (m *Manager) schedule() {
@@ -60,10 +75,12 @@ func (m *Manager) schedule() {
 	}
 	// Background retries may use spare slots but never displace a live transfer.
 	for _, t := range m.tasks {
-		if slots == 0 {
-			break
+		if t.State != domain.DownloadFailed || t.RetryAt.IsZero() || now.Before(t.RetryAt) {
+			continue
 		}
-		if t.State == domain.DownloadFailed && !t.RetryAt.IsZero() && !now.Before(t.RetryAt) {
+		if t.retrySave {
+			m.saveFailure(t)
+		} else if slots > 0 {
 			t.State, t.Code, t.RetryAt = domain.DownloadQueued, "", time.Time{}
 			slots--
 		}

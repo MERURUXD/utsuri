@@ -54,17 +54,26 @@ type mikanPage struct {
 func (c *Client) findMikan(ctx context.Context, subject int, names []string) (releases []domain.TorrentRelease, answered bool, err error) {
 	mikanID := c.lookupSubject(subject)
 	var page mikanPage
-	havePage := false
+	if mikanID != "" {
+		page, err = c.fetchMikanPage(ctx, mikanID)
+		if err != nil {
+			return nil, false, err
+		}
+		// A missing link says nothing, but a different subject rules out this feed.
+		if page.subjectID > 0 && page.subjectID != subject {
+			c.forgetSubject(subject, mikanID)
+			mikanID = ""
+		}
+	}
 
 	if mikanID == "" {
 		terms := searchTerms(names)
 		if len(terms) == 0 {
 			return nil, false, nil
 		}
-		var findErr error
-		mikanID, page, havePage, findErr = c.discoverMikanSeries(ctx, subject, terms)
-		if findErr != nil {
-			return nil, false, findErr
+		mikanID, page, err = c.discoverMikanSeries(ctx, subject, terms)
+		if err != nil {
+			return nil, false, err
 		}
 		if mikanID == "" {
 			return nil, true, nil
@@ -72,13 +81,6 @@ func (c *Client) findMikan(ctx context.Context, subject int, names []string) (re
 		c.saveSubject(subject, mikanID)
 	}
 
-	if !havePage {
-		var pageErr error
-		page, pageErr = c.fetchMikanPage(ctx, mikanID)
-		if pageErr != nil {
-			return nil, false, pageErr
-		}
-	}
 	feed, err := c.fetchMikanFeed(ctx, "/RSS/Bangumi?bangumiId="+url.QueryEscape(mikanID))
 	if err != nil {
 		return nil, false, err
@@ -90,21 +92,21 @@ func (c *Client) searchMikan(ctx context.Context, text string) ([]domain.Torrent
 	return c.fetchMikanFeed(ctx, "/RSS/Search?searchstr="+url.QueryEscape(text))
 }
 
-func (c *Client) discoverMikanSeries(ctx context.Context, subject int, terms []string) (string, mikanPage, bool, error) {
+func (c *Client) discoverMikanSeries(ctx context.Context, subject int, terms []string) (string, mikanPage, error) {
 	seen := make(map[string]struct{})
 	checked := 0
 	var firstErr error
 
 	for _, term := range terms {
 		if ctx.Err() != nil {
-			return "", mikanPage{}, false, classifyErr("mikan search", ctx.Err())
+			return "", mikanPage{}, classifyErr("mikan search", ctx.Err())
 		}
 		if checked >= maxMikanCandidates {
 			break
 		}
 		ids, err := c.searchMikanIDs(ctx, term)
 		if err != nil {
-			return "", mikanPage{}, false, err
+			return "", mikanPage{}, err
 		}
 		var batch []string
 		for _, id := range ids {
@@ -123,13 +125,13 @@ func (c *Client) discoverMikanSeries(ctx context.Context, subject int, terms []s
 		}
 		id, page, err := c.probeCandidates(ctx, subject, batch)
 		if id != "" {
-			return id, page, true, nil
+			return id, page, nil
 		}
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	return "", mikanPage{}, false, firstErr
+	return "", mikanPage{}, firstErr
 }
 
 // probeCandidates checks candidate series pages at most 2 at a time, stopping
@@ -598,7 +600,6 @@ func parseMikanTime(s string) (time.Time, bool) {
 // one source are preserved.
 func joinMikan(page, feed []domain.TorrentRelease) []domain.TorrentRelease {
 	byHash := make(map[string]domain.TorrentRelease, len(page))
-	pageOrder := make([]string, 0, len(page))
 	for _, r := range page {
 		h, ok := normalizeHash(r.Hash)
 		if !ok {
@@ -613,22 +614,12 @@ func joinMikan(page, feed []domain.TorrentRelease) []domain.TorrentRelease {
 			continue
 		}
 		byHash[h] = r
-		pageOrder = append(pageOrder, h)
 	}
 
-	out := make([]domain.TorrentRelease, 0, len(feed)+len(pageOrder))
-	used := make(map[string]struct{}, len(feed))
-	for _, f := range feed {
-		h, ok := normalizeHash(f.Hash)
-		if !ok {
-			continue
-		}
-		if _, dup := used[h]; dup {
-			continue
-		}
-		used[h] = struct{}{}
-		f.Hash = h
-		if p, ok := byHash[h]; ok {
+	out := uniqueReleases(feed, page)
+	for i := range out {
+		f := &out[i]
+		if p, ok := byHash[f.Hash]; ok {
 			f.Group = p.Group
 			if p.Magnet != "" {
 				f.Magnet = p.Magnet
@@ -649,13 +640,6 @@ func joinMikan(page, feed []domain.TorrentRelease) []domain.TorrentRelease {
 				f.Page = p.Page
 			}
 		}
-		out = append(out, f)
-	}
-	for _, h := range pageOrder {
-		if _, ok := used[h]; ok {
-			continue
-		}
-		out = append(out, byHash[h])
 	}
 	return out
 }

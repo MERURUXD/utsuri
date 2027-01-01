@@ -13,6 +13,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"utsuri/internal/app"
 	"utsuri/internal/domain"
 )
 
@@ -41,9 +42,12 @@ func describeReleases(items []domain.TorrentRelease) *releaseResults {
 			continue
 		}
 		seen[r.Hash] = true
+		r.Group = app.DownloadGroup(r)
 		row := releaseRow{TorrentRelease: r}
 		var tags []string
-		if matches := episode.FindAllStringSubmatch(r.Title, 2); len(matches) == 1 {
+		if r.Ambiguous {
+			tags = append(tags, "集号冲突")
+		} else if matches := episode.FindAllStringSubmatch(r.Title, 2); len(matches) == 1 {
 			n, _ := strconv.Atoi(cmp.Or(matches[0][1], matches[0][2]))
 			tags = append(tags, fmt.Sprintf("第 %d 集", n))
 		}
@@ -97,16 +101,44 @@ func describeReleases(items []domain.TorrentRelease) *releaseResults {
 }
 
 func (d *desk) showReleases(sub domain.Subject) {
+	d.showDownloadChoices(domain.SeasonSubject{Subject: sub}, 0)
+}
+
+func (d *desk) showDownloadChoices(part domain.SeasonSubject, target int) {
+	sub := part.Subject
 	d.downloads.body = func(m *editDialog, p ui.Element) {
 		d.downloadDialog(p, "下载资源", 760)
 		// Reserve the list and filters even for a short result or a retry.
 		// downloadDialog caps this to the window, leaving the rows to scroll.
-		p.Style(s.Height(680))
-		msg := ui.NewSignal("")
-		query := ui.NewSignal(sub.Title)
+		submit := newDownloadSubmit()
+		picker := newEpisodePicker(d, target)
+		grid := ui.NewSignal(false)
 		manual := ui.NewSignal(false)
-		result := ui.NewSignal[*releaseResults](nil)
 		pending := ui.NewSignal(true)
+		episodeCount := 0
+		for _, e := range part.Episodes {
+			if sub.Kind != domain.SeriesMovie && e.ID > 0 && e.Kind == domain.EpisodeRegular {
+				episodeCount++
+			}
+		}
+		// When the detail page knows the season, reserve its grid during
+		// lookup so the cancel and submit buttons don't jump on arrival.
+		compact := func() bool {
+			return grid.Get() || episodeCount > 0 && pending.Get() && !manual.Get()
+		}
+		p.Style(s.When(compact, s.Width(680)), s.Height(func() s.Length {
+			if !compact() {
+				return s.Px(680)
+			}
+			n := episodeCount
+			if plan := picker.plan.Get(); plan != nil {
+				n = len(plan.Episodes)
+			}
+			return s.Px(268 + float32(min(6, (n+5)/6))*56)
+		}))
+		query := ui.NewSignal(sub.Title)
+		result := ui.NewSignal[*releaseResults](nil)
+		var subjectResult *releaseResults
 		selected := ui.NewSet[string]()
 		// An automatic lookup has no query string. Searching the prefilled
 		// title can return the same releases through a different provider.
@@ -134,14 +166,26 @@ func (d *desk) showReleases(sub domain.Subject) {
 				if next != last || v.err != nil || len(v.rows) == 0 {
 					result.Set(nil)
 				}
-				msg.Set("")
+				submit.clear()
 			}
 			last = next
 			d.run(func(context.Context) func() {
 				var releases []domain.TorrentRelease
 				var err error
+				var plan *app.DownloadChoices
+				var saved domain.DownloadVersion
 				if text == "" {
-					releases, err = d.App.FindReleases(ctx, sub.ID, append([]string{sub.Title, sub.Original}, sub.Aliases...))
+					plan, err = d.App.FindDownloadChoices(ctx, part)
+					if plan != nil {
+						releases = plan.Releases
+						if len(plan.Episodes) > 0 {
+							var prefErr error
+							saved, prefErr = d.Settings.DownloadVersion(ctx, sub.ID)
+							if prefErr != nil && ctx.Err() == nil {
+								d.Logger.Warn("read download preference", "code", domain.CodeOf(prefErr))
+							}
+						}
+					}
 				} else {
 					releases, err = d.App.SearchReleases(ctx, text)
 				}
@@ -167,6 +211,10 @@ func (d *desk) showReleases(sub domain.Subject) {
 					}
 					result.Set(found)
 					pending.Set(false)
+					if err == nil && text == "" && picker.load(plan, d.downloads.list.Peek().items, saved, d.follows.list.Peek().byID[sub.ID].Rule) {
+						subjectResult = found
+						grid.Set(!manual.Peek())
+					}
 					if err == nil && len(found.rows) == 0 {
 						manual.Set(true)
 					}
@@ -179,78 +227,94 @@ func (d *desk) showReleases(sub domain.Subject) {
 			}
 		}
 		cannotSearch := func() bool { return m.busy.Get() || strings.TrimSpace(query.Get()) == "" }
-		ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
-			ui.Text(sub.Title).Role(ui.RoleHeading).Style(h2, cut, s.Grow(1), s.MinWidth(0)).TooltipTruncated()
-			ui.Show(func() bool { return !manual.Get() }, func() {
-				button("手动搜索", dressing{dress: link}, func() { manual.Set(true) }).Disabled(m.busy.Get)
-			})
+		ui.Show(grid.Get, func() {
+			d.episodeDownloadPanel(m, sub, picker, submit, func() { submit.clear(); grid.Set(false) })
 		})
-		ui.Show(manual.Get, func() {
+		ui.Show(func() bool { return !grid.Get() }, func() {
 			ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
-				in := ui.TextInput(query).OnSubmit(search)
-				look(in.Element).Label("番名").Style(s.Grow(1), s.MinWidth(0), s.Focused(s.BorderColor(accent))).Disabled(m.busy.Get)
-				in.Focus()
-				plainButton("搜索", iconSearch, search).Disabled(cannotSearch)
-			})
-		})
-		ui.DynamicOn(result.Get, func(found *releaseResults) {
-			switch {
-			case found == nil:
-				releaseShape()
-			case found.err != nil:
-				releaseMessage("查找资源失败", func() {
-					button("重试", dressing{dress: link}, func() {
-						if manual.Peek() && strings.TrimSpace(query.Peek()) != key(found.query) {
-							search()
-						} else {
-							find(found.query)
+				ui.Text(sub.Title).Role(ui.RoleHeading).Style(h2, cut, s.Grow(1), s.MinWidth(0)).TooltipTruncated()
+				ui.Show(func() bool { return picker.plan.Get() != nil }, func() {
+					button("按集下载", dressing{dress: link}, func() {
+						cancel()
+						// A cancelled manual query must not leave an empty,
+						// permanently pending list behind the picker.
+						if pending.Peek() || result.Peek() != subjectResult {
+							result.Set(subjectResult)
+							selected.Clear()
 						}
-					}).Disabled(func() bool { return manual.Get() && cannotSearch() })
+						last = key("")
+						manual.Set(false)
+						query.Set(sub.Title)
+						pending.Set(false)
+						submit.clear()
+						grid.Set(true)
+					}).Disabled(m.busy.Get)
 				})
-			case len(found.rows) == 0:
-				releaseMessage("未找到资源", nil)
-			default:
-				ui.Column().Disabled(inactive).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(16)).Children(func() {
-					d.releaseList(found, selected, m)
+				ui.Show(func() bool { return !manual.Get() }, func() {
+					button("手动搜索", dressing{dress: link}, func() { manual.Set(true) }).Disabled(m.busy.Get)
 				})
-			}
-		})
-		chosen := func() []domain.TorrentRelease {
-			var items []domain.TorrentRelease
-			if inactive() {
-				return nil
-			}
-			states := d.downloads.list.Get().states
-			for _, r := range result.Get().rows {
-				if selected.Has(r.Hash) && states[r.Hash] == "" {
-					items = append(items, r.TorrentRelease)
-				}
-			}
-			return items
-		}
-		label := func() string {
-			items := chosen()
-			if len(items) == 0 {
-				return "下载"
-			}
-			text := fmt.Sprintf("下载 %d 项", len(items))
-			var total int64
-			for _, r := range items {
-				if r.Size <= 0 {
-					return text
-				}
-				total += r.Size
-			}
-			return text + " · " + dataSize(total)
-		}
-		ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
-			ui.Show(pending.Get, func() {
-				ui.Spinner().Style(s.Size(s.Px(16)), s.TextColor(muted))
-				ui.Text("搜索中…").Style(body, s.TextColor(muted))
 			})
-			downloadFeedback(msg)
-			plainButton("取消", nil, m.close).Disabled(m.busy.Get)
-			accentButton(label, nil, func() { d.startDownloads(m, msg, sub, chosen(), "") }).Style(s.MinWidth(176), s.FontFeatures("tnum")).Disabled(func() bool { return m.busy.Get() || len(chosen()) == 0 })
+			ui.Show(manual.Get, func() {
+				ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
+					in := ui.TextInput(query).OnSubmit(search)
+					look(in.Element).Label("番名").Style(s.Grow(1), s.MinWidth(0), s.Focused(s.BorderColor(accent))).Disabled(m.busy.Get)
+					in.Focus()
+					plainButton("搜索", iconSearch, search).Disabled(cannotSearch)
+				})
+			})
+			ui.DynamicOn(result.Get, func(found *releaseResults) {
+				switch {
+				case found == nil:
+					releaseShape()
+				case found.err != nil:
+					releaseMessage("查找资源失败", func() {
+						button("重试", dressing{dress: link}, func() {
+							if manual.Peek() && strings.TrimSpace(query.Peek()) != key(found.query) {
+								search()
+							} else {
+								find(found.query)
+							}
+						}).Disabled(func() bool { return manual.Get() && cannotSearch() })
+					})
+				case len(found.rows) == 0:
+					releaseMessage("未找到资源", nil)
+				default:
+					ui.Column().Disabled(inactive).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Gap(16)).Children(func() {
+						d.releaseList(found, selected, m)
+					})
+				}
+			})
+			chosen := func() []domain.TorrentRelease {
+				var items []domain.TorrentRelease
+				if inactive() {
+					return nil
+				}
+				states := d.downloads.list.Get().states
+				for _, r := range result.Get().rows {
+					if selected.Has(r.Hash) && states[r.Hash] == "" {
+						items = append(items, r.TorrentRelease)
+					}
+				}
+				return items
+			}
+			label := func() string { return downloadLabel(chosen(), "项") }
+			ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
+				ui.Show(pending.Get, func() {
+					ui.Spinner().Style(s.Size(s.Px(16)), s.TextColor(muted))
+					ui.Text("搜索中…").Style(body, s.TextColor(muted))
+				})
+				downloadFeedback(submit.msg)
+				d.releaseCancel(m, submit)
+				accentButton(label, nil, func() {
+					d.startDownloads(m, submit, downloadBatch{sub: sub, items: chosen(), retry: func(remaining map[string]bool) {
+						var kept []string
+						for hash := range remaining {
+							kept = append(kept, hash)
+						}
+						selected.Replace(kept...)
+					}})
+				}).Style(s.MinWidth(176), s.FontFeatures("tnum")).Disabled(func() bool { return m.busy.Get() || len(chosen()) == 0 })
+			})
 		})
 		find("")
 	}

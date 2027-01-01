@@ -86,6 +86,16 @@ type Pick struct {
 	Version int
 }
 
+// Targets checks an old offer using the same publication window as Match.
+func (s Season) Targets(p Pick, eps []domain.FollowEpisode) bool {
+	t := readPublication(p.Release)
+	if !s.accepts(t) {
+		return false
+	}
+	i := t.index(eps, p.Release.Published, s)
+	return i >= 0 && eps[i].Number == p.Episode
+}
+
 type candidate struct {
 	release                   domain.TorrentRelease
 	version                   int
@@ -123,6 +133,10 @@ func Watched(f domain.Follow, e domain.FollowEpisode) bool {
 // asking, at most one for each episode in automatic modes. The caller sets
 // FollowTaken once the download has been accepted.
 func Match(f *domain.Follow, releases []domain.TorrentRelease, now time.Time) []Pick {
+	return subjectSeason(f.Subject).Match(f, releases, now)
+}
+
+func (s Season) Match(f *domain.Follow, releases []domain.TorrentRelease, now time.Time) []Pick {
 	if f.Paused || f.SyncPaused {
 		return nil
 	}
@@ -138,16 +152,16 @@ func Match(f *domain.Follow, releases []domain.TorrentRelease, now time.Time) []
 		if seen[r.Hash] || group == "" || groupKey(r.Group) != group {
 			continue
 		}
-		seen[r.Hash] = true
-		t := readTitle(r.Title)
-		if t.ignore {
+		t := readPublication(r)
+		if !s.accepts(t) {
 			continue
 		}
+		seen[r.Hash] = true
 		c, ok := t.fit(r, f.Rule)
 		if !ok {
 			continue
 		}
-		i := t.index(f.Episodes, r.Published)
+		i := t.index(f.Episodes, r.Published, s)
 		if i < 0 {
 			if r.Published.After(f.CreatedAt.Add(-7 * day)) {
 				f.Unsure = append(f.Unsure, r)

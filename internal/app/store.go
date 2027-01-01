@@ -44,6 +44,9 @@ type Catalog interface {
 	MergeSeries(ctx context.Context, into, from domain.SeriesID) error
 	// AssignAsset replaces an asset's episodes by hand; the match becomes manual.
 	AssignAsset(ctx context.Context, id domain.AssetID, episodes []domain.EpisodeID) error
+	// PlaceDownloadEpisode reconciles a single-file download with a linked
+	// subject. Only an unlinked subject needs title-based import.
+	PlaceDownloadEpisode(ctx context.Context, path string, subject, episode int) (handled bool, err error)
 	// EnsureEpisode finds or creates a slot; used by manual correction.
 	EnsureEpisode(ctx context.Context, e domain.Episode, season *int) (domain.EpisodeID, error)
 	CreateSeries(ctx context.Context, title string, kind domain.SeriesKind) (domain.SeriesID, error)

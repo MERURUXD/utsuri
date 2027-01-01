@@ -12,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"utsuri/internal/app"
 	"utsuri/internal/domain"
 )
 
@@ -384,22 +385,22 @@ func (d *desk) addMagnet() {
 	d.downloads.body = func(m *editDialog, p ui.Element) {
 		d.downloadDialog(p, "添加磁力链接", 500)
 		ui.Text("添加磁力链接").Role(ui.RoleHeading).Style(h2)
-		link, msg := ui.NewSignal(""), ui.NewSignal("")
+		link, submit := ui.NewSignal(""), newDownloadSubmit()
 		send := func() {
 			text := strings.TrimSpace(link.Peek())
 			hash, ok := strings.CutPrefix(strings.ToLower(text), "magnet:?xt=urn:btih:")
 			hash, _, _ = strings.Cut(hash, "&")
 			if !ok || hash == "" || strings.ContainsAny(hash, " \t\n\r") {
-				msg.Set("链接无效，请检查磁力链接")
+				submit.msg.Set("链接无效，请检查磁力链接")
 				return
 			}
-			d.startDownloads(m, msg, domain.Subject{}, nil, text)
+			d.startDownloads(m, submit, downloadBatch{magnet: text})
 		}
 		in := ui.TextInput(link).OnSubmit(send)
 		look(in.Element).Label("磁力链接").Disabled(m.busy.Get).Style(s.Width(s.Fill), s.Focused(s.BorderColor(accent)))
 		in.Focus()
 		ui.Row().Style(s.Gap(8)).Children(func() {
-			downloadFeedback(msg)
+			downloadFeedback(submit.msg)
 			plainButton("取消", nil, m.close).Disabled(m.busy.Get)
 			accentButton("添加", nil, send).Disabled(m.busy.Get)
 		})
@@ -407,50 +408,131 @@ func (d *desk) addMagnet() {
 	d.downloads.modal.open.Set(true)
 }
 
-func (d *desk) startDownloads(m *editDialog, msg *ui.Signal[string], sub domain.Subject, items []domain.TorrentRelease, magnet string) {
-	if m.busy.Peek() || len(items) == 0 && magnet == "" {
+type downloadBatch struct {
+	sub      domain.Subject
+	items    []domain.TorrentRelease
+	magnet   string
+	plan     *app.DownloadChoices // nil for raw resources
+	remember domain.DownloadVersion
+	retry    func(map[string]bool) // UI thread, after a partial submission
+}
+
+type downloadSubmit struct {
+	msg     *ui.Signal[string]
+	partial *ui.Signal[bool]
+	stop    context.CancelFunc
+}
+
+func newDownloadSubmit() *downloadSubmit {
+	return &downloadSubmit{msg: ui.NewSignal(""), partial: ui.NewSignal(false)}
+}
+
+func (s *downloadSubmit) clear() {
+	s.msg.Set("")
+	s.partial.Set(false)
+}
+
+func (d *desk) releaseCancel(m *editDialog, s *downloadSubmit) {
+	ui.Show(s.partial.Get, func() {
+		button("查看下载", dressing{dress: link}, func() {
+			m.close()
+			d.open(route{page: pageDownloads})
+		})
+	})
+	label := func() string {
+		if m.busy.Get() {
+			return "停止添加"
+		}
+		return "取消"
+	}
+	button(label, dressing{dress: secondary, size: medium36}, func() {
+		if s.stop != nil {
+			s.stop()
+		} else {
+			m.close()
+		}
+	})
+}
+
+func (d *desk) startDownloads(m *editDialog, submit *downloadSubmit, batch downloadBatch) {
+	if m.busy.Peek() || len(batch.items) == 0 && batch.magnet == "" {
 		return
 	}
+	ctx, stop := context.WithCancel(d.ctx)
+	submit.stop = stop
+	submit.clear()
 	m.busy.Set(true)
-	msg.Set("")
+	finish := func() { stop(); submit.stop = nil; m.busy.Set(false) }
 	d.downloadFolder(false, func(folder string, err error) {
-		if folder == "" || err != nil {
-			m.busy.Set(false)
+		if folder == "" || err != nil || ctx.Err() != nil {
+			finish()
 			if err != nil {
-				msg.Set(failure(err))
+				submit.msg.Set(failure(err))
 			}
 			return
 		}
-		d.run(func(ctx context.Context) func() {
+		d.run(func(context.Context) func() {
 			var first error
 			n := 0
-			if magnet != "" {
-				_, first = d.App.DownloadMagnet(ctx, magnet, folder)
+			if batch.magnet != "" {
+				_, first = d.App.DownloadMagnet(ctx, batch.magnet, folder)
 				if first == nil {
 					n++
 				}
 			}
-			for _, r := range items {
+			remaining := make(map[string]bool)
+			for _, r := range batch.items {
 				if ctx.Err() != nil {
-					return nil
+					remaining[r.Hash] = true
+					continue
 				}
-				if _, err := d.App.DownloadRelease(ctx, r, sub.ID, sub.Title, folder); err == nil {
+				var err error
+				if batch.plan != nil {
+					_, err = d.App.DownloadEpisode(ctx, batch.plan, r.Hash, folder)
+				} else {
+					_, err = d.App.DownloadRelease(ctx, r, batch.sub.ID, batch.sub.Title, folder)
+				}
+				if err == nil {
 					n++
-				} else if first == nil {
-					first = err
+				} else {
+					remaining[r.Hash] = true
+					if first == nil {
+						first = err
+					}
 				}
 			}
+			// Accepted tasks survive cancellation. The edition preference
+			// follows those tasks; a cancelled folder dialog writes nothing.
+			var prefErr error
+			if n > 0 && batch.plan != nil {
+				prefErr = d.Settings.SaveDownloadVersion(context.WithoutCancel(ctx), batch.sub.ID, batch.remember)
+			}
+			stopped := ctx.Err() != nil
 			return func() {
-				m.busy.Set(false)
-				if n == 0 {
-					msg.Set(downloadFailure(domain.CodeOf(first)))
+				finish()
+				if prefErr != nil {
+					d.fail("无法保存本季版本，请重试")
+				}
+				if first != nil || len(remaining) > 0 {
+					if n > 0 && batch.retry != nil {
+						batch.retry(remaining)
+						submit.partial.Set(true)
+					}
+					reason := downloadFailure(domain.CodeOf(first))
+					if batch.plan != nil && domain.CodeOf(first) == domain.CodeConflict {
+						reason = "剧集或队列已更新，请重新选集"
+					}
+					if stopped {
+						reason = "已停止添加"
+					}
+					if n > 0 {
+						reason = fmt.Sprintf("已添加 %d 项，%d 项未添加 · %s", n, len(remaining), reason)
+					}
+					submit.msg.Set(reason)
 					return
 				}
 				m.close()
 				text := fmt.Sprintf("已添加 %d 个下载", n)
-				if first != nil {
-					d.fail(downloadFailure(domain.CodeOf(first)))
-				}
 				d.c.AddToast(ui.Toast{ID: text, Title: text, Action: "查看下载", OnAction: func() { d.browse(func() { d.open(route{page: pageDownloads}) }) }, Timeout: undoLife})
 			}
 		})
