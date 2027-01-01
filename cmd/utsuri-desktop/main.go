@@ -89,7 +89,8 @@ func run() (err error) {
 		return err
 	}
 	var screens screens
-	deps := app.Deps{Catalog: db, Store: db, Prober: probe.NewFFprobe(tool("ffprobe")), Logger: log, Engine: func() (playback.Backend, error) {
+	ffprobe := tool("ffprobe")
+	deps := app.Deps{Catalog: db, Store: db, Prober: probe.NewFFprobe(ffprobe), Logger: log, Engine: func() (playback.Backend, error) {
 		b, err := mpv.Open(mpv.Options{Video: mpv.VideoSurface, HardwareDecoding: true, SubtitleScale: float64(prefs.Get().SubtitleScale) / 100})
 		if err != nil {
 			return nil, err
@@ -98,7 +99,7 @@ func run() (err error) {
 		return b, nil
 	}}
 	scanner := &library.Scanner{Store: db, Parse: parser.ParseFolder, Prober: deps.Prober}
-	if tool("ffprobe") == "" {
+	if ffprobe == "" {
 		log.Warn("ffprobe is missing, durations stay unknown until a file plays")
 		scanner.Prober = nil
 	}
@@ -171,8 +172,19 @@ func (vault) Delete(key string) error            { return mygo.Secrets.Delete(ke
 
 // tool finds a program. Apps opened from the Finder have no shell's PATH.
 func tool(name string) string {
-	if exe, err := os.Executable(); err == nil {
-		if p := filepath.Join(filepath.Dir(exe), name); runs(p) {
+	exe, _ := os.Executable()
+	return findTool(exe, name)
+}
+
+func findTool(exe, name string) string {
+	if exe != "" {
+		dir := filepath.Dir(exe)
+		if filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
+			if p := filepath.Join(dir, "..", "Resources", "playback", name); runs(p) {
+				return p
+			}
+		}
+		if p := filepath.Join(dir, name); runs(p) {
 			return p
 		}
 	}

@@ -164,7 +164,7 @@ func (b *Backend) init() error {
 		opts["sub-scale"] = decimal(b.options.SubtitleScale)
 	}
 	for name, value := range opts {
-		if err := b.check(a.option(b.h, name, value), name); err != nil {
+		if err := b.setOption(name, value); err != nil {
 			return err
 		}
 	}
