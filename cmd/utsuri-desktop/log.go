@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sync"
+
+	"github.com/egoist/mygo"
 )
 
 const (
@@ -68,6 +70,9 @@ func openLogTo(dataDir string, stderr io.Writer, maxBytes int64) (*slog.Logger, 
 }
 
 func buildVersion() string {
+	if v := mygo.App.Version(); v != "" {
+		return v
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		return info.Main.Version
 	}

@@ -34,6 +34,7 @@ type Host struct {
 	Settings *settings.Store
 	Schedule *schedule.Client
 	Logger   *slog.Logger
+	Updates  *SoftwareUpdates // nil for builds that cannot replace themselves
 
 	Screen           func() Screen // of the engine opened last
 	NewTransport     TransportFactory
