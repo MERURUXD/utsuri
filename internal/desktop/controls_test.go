@@ -269,7 +269,6 @@ func TestPlayerResumeAfterLeaving(t *testing.T) {
 	r := newRig(t, "海雾与口琴")
 	h := listen(r)
 	p, m := startMedia(r, h)
-	r.rest()
 
 	const pos = 5 * time.Minute
 	if err := m.Emit(t.Context(), playback.Event{Generation: p.snap.Peek().Generation, Kind: playback.EventPosition, Position: pos}); err != nil {
@@ -277,6 +276,7 @@ func TestPlayerResumeAfterLeaving(t *testing.T) {
 	}
 	r.until("position reached 5m", func() bool { return p.snap.Peek().Position == pos })
 
+	wakePlayerControls(r)
 	r.press("返回")
 	r.until("engine closed", func() bool { return m.State().Closed })
 	r.see("继续播放")
