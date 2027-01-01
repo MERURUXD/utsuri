@@ -75,7 +75,7 @@ func TestTrackMenuAudioSubtitlesAndDelay(t *testing.T) {
 
 	h := listen(r)
 	_, m := startMedia(r, h)
-	r.rest()
+	wakePlayerControls(r)
 
 	// Open the track menu and inspect both subtitle and audio sections.
 	r.openPopup("字幕和音轨")
@@ -259,7 +259,7 @@ func TestTrackMenuSubtitlePickerEdges(t *testing.T) {
 
 	h := listen(r)
 	_, m := startMedia(r, h)
-	r.rest()
+	wakePlayerControls(r)
 
 	r.openPopup("字幕和音轨")
 
@@ -372,7 +372,7 @@ func TestDetailVersionsAndPlayFirst(t *testing.T) {
 		opens := m.State().Opens
 		return len(opens) == 1 && strings.Contains(opens[0].Path, "720p")
 	})
-	r.rest() // The mock can open before the player controls have appeared.
+	wakePlayerControls(r)
 	r.press("返回")
 	r.until("closed after version play", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
 	drainDownloads(r)

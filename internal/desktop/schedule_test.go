@@ -150,7 +150,7 @@ func TestCalendarStates(t *testing.T) {
 	r.press("播放《海雾》")
 	m := <-r.mocks
 	r.until("the episode", func() bool { return len(m.State().Opens) == 1 })
-	r.rest() // The mock can open before the player controls have appeared.
+	wakePlayerControls(r)
 	r.press("返回")
 	r.until("the calendar", func() bool { return r.desk.player.Peek() == nil })
 	r.rest()

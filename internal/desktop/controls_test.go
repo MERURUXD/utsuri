@@ -179,7 +179,7 @@ func TestPlayerSpeedMenu(t *testing.T) {
 	r := newRig(t, "海雾与口琴")
 	h := listen(r)
 	_, m := startMedia(r, h)
-	r.rest()
+	wakePlayerControls(r)
 
 	r.openPopup("倍速")
 	if row := r.popupItem("1×"); !row.Checked {

@@ -52,7 +52,7 @@ func TestHomeResumePreference(t *testing.T) {
 	if got := m.State().Opens[0]; got.Path != pending || got.Start != 0 {
 		t.Fatalf("opened %q at %v, want the chosen file from the start", got.Path, got.Start)
 	}
-	r.rest()
+	wakePlayerControls(r)
 	r.press("返回")
 	r.until("player closed", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
 	drainDownloads(r)

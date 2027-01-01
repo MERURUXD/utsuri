@@ -137,7 +137,7 @@ func TestHomeChoosesThenPlays(t *testing.T) {
 		opens := m.State().Opens
 		return len(opens) == 1 && strings.Contains(opens[0].Path, "铁皮花园") && opens[0].Start == 3*time.Minute
 	})
-	r.rest()
+	wakePlayerControls(r)
 	r.press("返回")
 	r.until("the player gone", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
 	drainDownloads(r)
@@ -155,7 +155,7 @@ func TestHomeChoosesThenPlays(t *testing.T) {
 		opens := m.State().Opens
 		return len(opens) == 1 && opens[0].Path == pendingPath && opens[0].Start == 2*time.Minute
 	})
-	r.rest()
+	wakePlayerControls(r)
 	r.press("返回")
 	r.until("the player gone", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
 	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
@@ -169,7 +169,7 @@ func TestHomeChoosesThenPlays(t *testing.T) {
 		opens := m.State().Opens
 		return len(opens) == 1 && strings.Contains(opens[0].Path, "海雾与口琴") && opens[0].Start == 0
 	})
-	r.rest()
+	wakePlayerControls(r)
 	r.press("返回")
 	r.until("the player gone", func() bool { return m.State().Closed && r.desk.player.Peek() == nil })
 	drainDownloads(r)
