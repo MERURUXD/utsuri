@@ -309,7 +309,6 @@ func (d *desk) sidebar() {
 		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(func() s.Length { return s.Px(d.side.Get()) }), s.Overflow(s.Clip),
 	).Children(func() {
 		live(ui.Box().PassThrough(true).Style(cover), func() { spot.Get(); d.side.Get(); width.Get() }, func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y, W: 1, H: r.H}, hairline, 0)
 			w := width.Peek()
 			x := r.X + (r.W-w)/2
 			p.Fill(ui.Rect{X: x, Y: r.Y + spot.Peek(), W: w, H: sideRow}, picked, sideRadius)
@@ -390,8 +389,26 @@ func (d *desk) barTheme() *ui.Theme {
 // bar floats over the page. Its controls stand on glass.
 func (d *desk) bar() {
 	at := func() float32 { return max(d.edge(), d.toggleLeft()+barHeight+8) }
-	ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(func() s.Length { return s.Px(d.top()) }), s.Opacity(d.veil),
-		ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: ground, At: 0}, {Color: ground, At: 0.62}, {Color: groundUp, At: 1}}}))
+	veil := ui.NewMemo(d.veil)
+	shade := ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
+		s.Height(func() s.Length { return s.Px(d.top()) }))
+	live(shade, func() { veil.Get() }, func(p *ui.Painter, r ui.Rect) {
+		glass.Bar(p, r, veil.Peek())
+	})
+	// Only text printed directly over artwork needs extra contrast. Keep
+	// the lenses at the opposite end of the toolbar clear.
+	ui.Box().PassThrough(true).AccessHidden(true).Mask(ui.Mask{Image: ui.LinearGradient{
+		Angle: 90, Stops: []ui.GradientStop{{Color: white, At: 0}, {Color: white, At: .56}, {Color: s.Transparent, At: 1}},
+	}}).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Height(pageTop),
+		s.Width(func() float32 { return at() + 270 }), s.Opacity(func() float32 {
+			if d.title(d.at.Get()) == "" {
+				return 0
+			}
+			return veil.Get() * .51
+		}),
+		ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: ground, At: 0}, {Color: ground, At: .54}, {Color: groundUp, At: 1},
+		}}))
 	ui.DynamicOn(func() pageKind { return d.at.Get().page }, d.choices)
 	ui.Row().DragWindow().Style(
 		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(barTop+barHeight+4), s.Padding(barTop, edge, 4, 0), s.Gap(8),
@@ -437,9 +454,9 @@ func (d *desk) searchField() {
 		}
 	}
 	searchBox().Children(func() {
-		glyph(iconSearch, 16).Style(s.TextColor(muted))
+		glyph(iconSearch, 16).Style(s.TextColor(soft))
 		f := ui.TextInputBase(d.query).Placeholder("番名、原名、别名").OnChange(search)
-		f.Label("搜索").Ref(&in).FocusRing(false).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13), s.TextColor(ink), s.PlaceholderColor(muted), s.Height(barHeight))
+		f.Label("搜索").Ref(&in).FocusRing(false).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13), s.TextColor(ink), s.PlaceholderColor(soft), s.Height(barHeight))
 		f.OnKey(func(e ui.KeyEvent) bool {
 			if e.Key == ui.KeyEscape && d.query.Peek() != "" {
 				d.query.Set("")

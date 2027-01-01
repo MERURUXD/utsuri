@@ -148,6 +148,7 @@ func run() (err error) {
 		Schedule:     schedule.New(*data, &http.Client{Timeout: 20 * time.Second}),
 		PopupMenu:    w.popupMenu,
 		NewTransport: newTransport(w),
+		PickYear:     newYearPicker(w),
 		Screen:       screens.get, PickFolder: w.pickFolder, PickSubtitle: w.pickSubtitle,
 		Reveal: mygo.Shell.ShowItemInFolder, ToggleFullScreen: func() { w.main.ToggleFullScreen() }, OpenSettings: w.settings, ShowMain: func() { w.main.Focus() },
 		KeepAwake:  func() func() { return mygo.Power.KeepAwake("Utsuri 正在播放视频", true) },

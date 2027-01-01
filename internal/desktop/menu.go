@@ -96,17 +96,30 @@ func (p *player) menuTip(b ui.Element, label string) ui.Element {
 // selectMenu reads the options when opened. A different release group,
 // for example, can change both the available resolutions and languages.
 func selectMenu(selected *ui.Signal[string], options func() []string, name func(string) string) ui.Element {
+	return valueMenu(selected, options, name, selected.Set)
+}
+
+// The caption and the checkmark follow the accepted value. Choosing an
+// option can fail, in which case the same option must still be selectable.
+func valueMenu(selected ui.Reader[string], options func() []string, name func(string) string, choose func(string)) ui.Element {
 	value := func() string { return name(selected.Get()) }
-	b := ui.Button("").Role(ui.RolePopUpButton).Value(value).Style(s.Justify(s.SpaceBetween))
+	b := ui.ButtonBase().Role(ui.RolePopUpButton).Value(value).Style(
+		s.Height(26), s.MinWidth(76), s.Justify(s.SpaceBetween), s.Padding(0, 7, 0, 10), s.Gap(7),
+		s.FontSize(13), s.FontWeight(s.Medium), s.FontFeatures("tnum"), s.TextColor(ink),
+		s.Radius(7), s.Background(picked), fadeColors, s.Hover(s.Background(raisedUp)), s.Pressed(s.Background(washDown)))
 	b.Children(func() {
 		ui.Text(value).Style(cut, s.MinWidth(0))
-		glyph(iconChevronDown, 14).Style(s.TextColor(muted))
+		glyph(iconChevronDown, 12).Style(s.TextColor(soft), s.NoShrink(true))
 	})
 	return b.Menu(func(m *ui.Menu) {
+		current := selected.Peek()
 		for _, v := range options() {
-			m.Item(name(v)).Radio(v == selected.Peek()).OnClick(func() {
-				if b.Valid() && selected.Peek() != v {
-					selected.Set(v)
+			m.Item(name(v)).Radio(v == current).OnClick(func() {
+				if !b.Valid() || selected.Peek() == v {
+					return
+				}
+				choose(v)
+				if b.Valid() && selected.Peek() == v {
 					b.SetChanged()
 				}
 			})

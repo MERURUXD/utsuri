@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -12,6 +13,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"utsuri/internal/domain"
+	"utsuri/internal/schedule"
 	"utsuri/internal/settings"
 )
 
@@ -72,6 +75,18 @@ func painted(c color.Color) image.Image {
 		m.Set(i%60, i/60, c)
 	}
 	return m
+}
+
+func TestUnreadableCoverDoesNotClaimAnAccent(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "broken.png")
+	if err := os.WriteFile(file, []byte("not a cover"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", file, file + ".missing"} {
+		if got := analyzeCoverFile(path, toneOf(1)); got.hasHue || got.lightWash.A == 0 || got.darkWash.A == 0 {
+			t.Fatalf("invalid cover should have a fallback wash but no measured hue: %+v", got)
+		}
+	}
 }
 
 func TestMainHue(t *testing.T) {
@@ -135,7 +150,7 @@ func TestSettingsChooseTheAccent(t *testing.T) {
 	if got := r.prefs.Get(); got.Accent != "#4b9f4a" || got.AccentFromCover {
 		t.Errorf("saved %q, %v", got.Accent, got.AccentFromCover)
 	}
-	if err := w.Click("从封面取色"); err != nil {
+	if err := w.Click("跟随番剧取色"); err != nil {
 		t.Fatal(err)
 	}
 	w.Advance(time.Second)
@@ -188,8 +203,150 @@ func TestWebPCovers(t *testing.T) {
 		} else if w, h := b.Size(); w <= 0 || h <= w {
 			t.Errorf("%s shows as %d by %d", name, w, h)
 		}
-		if hue, _, ok := readHue(file); !ok || hue < 165 || hue > 185 {
-			t.Errorf("%s has hue %.0f, %v", name, hue, ok)
+		if look := analyzeCoverFile(file, 0); !look.hasHue || look.hue < 165 || look.hue > 185 {
+			t.Errorf("%s has hue %.0f, %v", name, look.hue, look.hasHue)
 		}
+	}
+}
+
+func TestCalendarUsesTheSelectedDayForAccent(t *testing.T) {
+	r := newRig(t, "Home")
+	r.see("Home")
+	d := r.desk
+	d.set(func(p *settings.Settings) { p.AccentFromCover, p.Accent = true, "#4b9f4a" })
+	var w schedule.Week
+	dir := t.TempDir()
+	_, today := weekOf(time.Now())
+	for k, v := range []struct {
+		name  string
+		color color.NRGBA
+	}{
+		{"海岸", color.NRGBA{B: 220, A: 255}},
+		{"日落", color.NRGBA{R: 220, A: 255}},
+		{"黑白", color.NRGBA{R: 100, G: 100, B: 100, A: 255}},
+	} {
+		wd := time.Weekday((today + k + 1) % 7)
+		file := writeSolidPNG(t, dir, v.name+".png", 40, 60, v.color)
+		d.calendarCover(v.name).Set(calendarCover{file: file})
+		w.Days[wd] = []schedule.Entry{{ID: 100 + k, Title: v.name, Cover: v.name, Weekday: wd}}
+	}
+	openWeek(t, r, w, nil)
+	check := func(label string, want shades) {
+		t.Helper()
+		r.until(label, func() bool { return d.accentSource.Peek() == label && d.shades.Peek() == want })
+	}
+	check("海岸 · 封面", coverShades(240, 1))
+	r.press(dayLabel((today + 1) % 7))
+	check("日落 · 封面", coverShades(0, 1))
+	r.press(dayLabel((today + 2) % 7))
+	check("使用所选强调色", shadesOf(s.Hex("#4b9f4a")))
+	r.press(dayLabel(today))
+	r.press("观看历史")
+	check("使用所选强调色", shadesOf(s.Hex("#4b9f4a")))
+	r.rest()
+	if got := d.accentSource.Peek(); got != "使用所选强调色" {
+		t.Fatalf("a late cover recolored history: %q", got)
+	}
+}
+
+func TestExploreAccentTracksFirstResultAndStopsWhenDisabled(t *testing.T) {
+	r := newExploreRig(t, func(searched) (int, []searchHit, int) { return 0, nil, 200 })
+	r.SetReduceMotion(true)
+	d := r.desk
+	d.set(func(p *settings.Settings) { p.AccentFromCover = true })
+	var w schedule.Week
+	dir := t.TempDir()
+	for i, name := range []string{"晴空", "落日"} {
+		c := color.NRGBA{R: uint8(200 * i), B: uint8(200 * (1 - i)), A: 255}
+		file := writeSolidPNG(t, dir, name+".png", 40, 60, c)
+		d.calendarCover(name).Set(calendarCover{file: file})
+		w.Days[0] = append(w.Days[0], schedule.Entry{ID: 100 + i, Title: name, Cover: name, Doing: 100 - i, Score: float64(7 + i), Votes: 100})
+	}
+	r.open(w)
+	r.until("blue leading cover", func() bool {
+		return d.accentSource.Peek() == "晴空 · 封面" && d.shades.Peek() == coverShades(240, 1)
+	})
+	r.press("评分")
+	r.until("red leading cover", func() bool {
+		return d.accentSource.Peek() == "落日 · 封面" && d.shades.Peek() == coverShades(0, 1)
+	})
+	d.set(func(p *settings.Settings) { p.AccentFromCover = false })
+	r.rest()
+	if d.shades.Peek() != standard || d.accentSource.Peek() != "" {
+		t.Fatal("the cover overrides a manual choice")
+	}
+	d.set(func(p *settings.Settings) { p.AccentFromCover = true })
+	r.until("accent restored", func() bool { return d.accentSource.Peek() == "落日 · 封面" })
+	d.set(func(p *settings.Settings) { p.Explore = false })
+	r.until("detached wall", func() bool {
+		return d.wallColor.Peek().look == nil && d.accentSource.Peek() == "使用所选强调色" && d.shades.Peek() == standard
+	})
+	checkHeroBindings(t, r.Tester)
+}
+
+func TestAccentKeepsHomeBackdropOnFirstDetailVisit(t *testing.T) {
+	r := newRig(t, "纸船")
+	d := r.desk
+	file := writeSolidPNG(t, r.dir, "wide.png", 160, 90, color.NRGBA{B: 210, A: 255})
+	d.requests.Wait()
+	d.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
+		return domain.Artwork{Backdrop: file}, nil
+	}
+	r.SetReduceMotion(true)
+	r.see("开始播放")
+	r.reload()
+	id := d.shelf.Peek().cards[0].Series.ID
+	d.set(func(p *settings.Settings) { p.AccentFromCover = true })
+	blue := coverShades(240, 1)
+	r.until("home backdrop", func() bool {
+		return d.shades.Peek() == blue && d.sceneLook(id).backdrop.Peek().hasHue
+	})
+	if d.details[id] != nil {
+		t.Fatal("detail already cached")
+	}
+	d.openSeries(id, "")
+	r.see("播放第 1 集")
+	r.rest()
+	if d.shades.Peek() != blue || d.accentSource.Peek() != "纸船 · 横图" {
+		t.Fatal(d.shades.Peek(), d.accentSource.Peek())
+	}
+	checkHeroBindings(t, r.Tester)
+}
+
+func TestAccentAndArtworkShareOnePendingAnalysis(t *testing.T) {
+	r := newRig(t, "纸船")
+	r.see("开始播放")
+	d := r.desk
+	path := writeSolidPNG(t, r.dir, "wide.png", 160, 90, color.NRGBA{B: 210, A: 255})
+	var first, second backdropLook
+	d.backdropLook(path, 0, func(v backdropLook) { first = v })
+	d.backdropLook(path, 0, func(v backdropLook) { second = v })
+	if len(d.artCache.readingBackdrops[path]) != 2 {
+		t.Fatal("duplicate reads did not join the pending analysis")
+	}
+	r.until("shared backdrop", func() bool { return first.hasHue && first == second })
+	if len(d.artCache.readingBackdrops[path]) != 0 {
+		t.Fatal("retained listeners after delivery")
+	}
+}
+
+func TestAccentFollowsTheCoverActuallyShownInDetail(t *testing.T) {
+	r := newRig(t, "帆船")
+	r.see("开始播放")
+	d := r.desk
+	d.set(func(s *settings.Settings) { s.AccentFromCover = true })
+	id := d.shelf.Peek().cards[0].Series.ID
+	// The detail read can see the new cover before the shelf is reloaded.
+	m := domain.Metadata{SeriesID: id, Subject: domain.Subject{ID: 55, Title: "帆船"}, Origin: domain.OriginManual, Season: 1, CheckedAt: time.Now()}
+	path := writeSolidPNG(t, r.dir, "blue.png", 120, 180, color.NRGBA{B: 210, A: 255})
+	if ok, err := r.app.SaveMetadata(t.Context(), m, path, nil); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	d.openSeries(id, "")
+	r.see("播放第 1 集")
+	drainDownloads(r)
+	r.rest()
+	if d.details[id].card.Series.CoverPath != path || d.accentSource.Peek() != "帆船 · 封面" || d.shades.Peek() != coverShades(240, 1) {
+		t.Fatal(d.details[id].card.Series.CoverPath, d.accentSource.Peek(), d.shades.Peek())
 	}
 }

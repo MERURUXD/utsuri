@@ -456,8 +456,8 @@ func (d *desk) showFollow(sub domain.Subject) {
 					return followResolutionOptions(findFollowGroup(st.opts.Groups, group.Peek()).Resolutions)
 				}
 				langOpts := func() []string { return followLangOptions(findFollowGroup(st.opts.Groups, group.Peek()).Languages) }
-				selectStyle := s.Of(s.Height(32), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Padding(0, 12), s.Radius(8), s.Background(raised), s.BorderWidth(0), s.FontSize(13), s.FontWeight(s.Medium), s.TextColor(ink))
-				fieldStyle := s.Of(s.Gap(12), s.Grow(1), s.Basis(0), s.MinWidth(0))
+				selectStyle := s.Of(s.MinWidth(96), s.MaxWidth(152))
+				fieldStyle := s.Of(s.Gap(10), s.MinWidth(0))
 				ui.Row().Style(s.Gap(24), s.NoShrink(true)).Children(func() {
 					ui.Row().Style(fieldStyle).Children(func() {
 						ui.Text("清晰度").Style(small, s.NoShrink(true))

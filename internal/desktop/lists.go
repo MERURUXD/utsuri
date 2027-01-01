@@ -145,7 +145,7 @@ func (d *desk) confirm(a pendingFile) {
 		})
 		ui.Row().Style(s.Gap(12), s.Align(s.End), s.Width(s.Fill)).Children(func() {
 			d.assignTitleField(form, send)
-			ui.Row().Style(s.Width(304), s.Gap(12), s.NoShrink(true)).Children(func() { assignDetailFields(form, send) })
+			ui.Row().Style(s.Gap(12), s.NoShrink(true)).Children(func() { assignDetailFields(form, send) })
 			accentButton("确认", nil, send).Style(s.NoShrink(true)).Disabled(busy.Get)
 		})
 	})

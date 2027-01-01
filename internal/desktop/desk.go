@@ -38,6 +38,7 @@ type Host struct {
 
 	Screen           func() Screen // of the engine opened last
 	NewTransport     TransportFactory
+	PickYear         YearPicker // nil without the native helper
 	PopupMenu        func(items []*mygo.MenuItem, at ui.Point, closed func())
 	PickFolder       func() string // "" when the user cancels
 	PickSubtitle     func() string
@@ -138,17 +139,20 @@ type desk struct {
 	artCache         *artAnalysisCache
 	backdrops        *ui.Signal[int] // bumped when a cached series backdrop changes
 
-	prefs  *ui.Signal[settings.Settings]
-	shades *ui.Signal[shades] // the accent on show
-	at     *ui.Signal[route]
-	back   *ui.Signal[int] // depth of trail
-	trail  []route
-	query  *ui.Signal[string]
-	sort   *ui.Signal[domain.SeriesSort]
-	rank   *ui.Signal[ranking]
-	filter domain.SeriesFilter // of the library, when it showed last
-	shelf  *ui.Signal[*shelf]
-	scan   *ui.Signal[*scanning]
+	prefs        *ui.Signal[settings.Settings]
+	shades       *ui.Signal[shades] // the accent on show
+	preview      *ui.Signal[shades] // a custom color being edited
+	accentSource *ui.Signal[string]
+	wallColor    *ui.Signal[wallColor]
+	at           *ui.Signal[route]
+	back         *ui.Signal[int] // depth of trail
+	trail        []route
+	query        *ui.Signal[string]
+	sort         *ui.Signal[domain.SeriesSort]
+	rank         *ui.Signal[ranking]
+	filter       domain.SeriesFilter // of the library, when it showed last
+	shelf        *ui.Signal[*shelf]
+	scan         *ui.Signal[*scanning]
 
 	week     *ui.Signal[*week]
 	stopWeek context.CancelFunc
@@ -184,6 +188,7 @@ func New(h Host) *Desk {
 	d := &desk{
 		loads: &guard{}, syncBusy: ui.NewSignal(false), syncRevision: ui.NewSignal(0), importProblem: ui.NewSignal(""),
 		account: ui.NewSignal(accountView{}), backdrops: ui.NewSignal(0), artCache: newArtAnalysisCache(), calls: callsOf(h.App), darkHero: ui.NewSignal(domain.SeriesID(0)),
+		preview: ui.NewSignal(shades{}), accentSource: ui.NewSignal(""), wallColor: ui.NewSignal(wallColor{}),
 		Host: h, prefs: ui.NewSignal(h.Settings.Get()), shades: ui.NewSignal(standard), at: ui.NewSignal(route{}), back: ui.NewSignal(0),
 		query: ui.NewSignal(""), sort: ui.NewSignal(domain.SortRecentWatch), rank: ui.NewSignal(byWatchers), shelf: ui.NewSignal[*shelf](nil),
 		scan: ui.NewSignal[*scanning](nil), week: ui.NewSignal[*week](nil), day: ui.NewSignal(0), covers: map[string]*ui.Signal[calendarCover]{}, pictures: map[domain.SeriesID]*ui.Signal[*domain.Artwork]{}, player: ui.NewSignal[*player](nil), drop: ui.NewSignal(false), under: ui.NewSignal(false), turn: pageIn, front: newFront(),

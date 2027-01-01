@@ -1,15 +1,12 @@
 package desktop
 
 import (
-	"bytes"
 	"cmp"
-	"context"
 	"fmt"
 	"image"
 	_ "image/jpeg" // covers are read with image.Decode
 	_ "image/png"
 	"math"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -75,78 +72,103 @@ func (d *desk) chosen() shades {
 	return standard
 }
 
-// follow keeps the accent on what the settings say: a color, or the cover of
-// the series in view.
+// wallColor comes from the same analysis as the wash behind the calendar
+// or Explore filters. Scrolling and hovering do not select another picture.
+type wallColor struct {
+	page  pageKind
+	title string
+	look  *ui.Signal[coverLook]
+}
+
+type accentChoice struct {
+	color  shades
+	source string
+}
+
+// follow keeps a single choice for the main and settings windows. A page
+// without a subject always returns to the user's own color.
 func (d *desk) follow() {
 	type source struct {
-		chosen shades
-		id     domain.SeriesID // 0 for the chosen color
-		cover  string
+		accentChoice
+		file     string
+		title    string
+		tone     tone
+		backdrop bool
 	}
 	want := ui.NewMemo(func() source {
-		v := source{chosen: d.chosen()}
-		if d.prefs.Get().AccentFromCover {
-			if on := d.subject(); on != nil {
-				v.id, v.cover = on.ID, on.CoverPath
-				if bp := d.backdropFor(on.ID); bp != "" {
-					v.cover = bp
+		v := source{accentChoice: accentChoice{d.chosen(), "使用所选强调色"}}
+		if !d.prefs.Get().AccentFromCover {
+			return v
+		}
+		if on := d.subject(); on != nil {
+			v.file, v.title, v.tone = on.CoverPath, on.Title+" · 封面", toneOf(on.ID)
+			bp := d.backdropFor(on.ID)
+			if d.at.Get().page == pageHome && d.player.Get() == nil {
+				bp = d.artOf(on.ID).Backdrop
+			}
+			if bp != "" {
+				v.file, v.title, v.backdrop = bp, on.Title+" · 横图", true
+			}
+			if v.file == "" {
+				if a, ok := toneShades(toneOf(on.ID)); ok {
+					v.accentChoice = accentChoice{a, on.Title + " · 占位图"}
+				}
+			}
+		} else if d.player.Get() == nil {
+			if w := d.wallColor.Get(); w.page == d.at.Get().page && w.look != nil {
+				if c := w.look.Get(); c.hasHue {
+					v.accentChoice = accentChoice{coverShades(c.hue, c.sat), w.title + " · 封面"}
 				}
 			}
 		}
 		return v
 	})
-	type found struct {
-		shades
-		ok bool // else the picture is gray or cannot be read
-	}
-	known := map[string]found{} // of covers read before
-	show := func(v source, f found) {
-		if f.ok {
-			d.shades.Set(f.shades)
-		} else {
-			d.shades.Set(v.chosen)
-		}
-	}
+	target := ui.NewSignal(accentChoice{standard, ""})
 	ui.Watch(want.Get, func(v, _ source) {
-		if v.id == 0 {
-			d.shades.Set(v.chosen)
+		if v.file == "" {
+			target.Set(v.accentChoice)
 			return
 		}
-		if v.cover == "" {
-			f, ok := toneShades(toneOf(v.id))
-			show(v, found{f, ok})
-			return
-		}
-		if f, ok := known[v.cover]; ok {
-			show(v, f)
-			return
-		}
-		d.run(func(context.Context) func() {
-			var f found
-			if hue, sat, ok := readHue(v.cover); ok {
-				f = found{coverShades(hue, sat), true}
+		current := d.heroRequest()
+		show := func(hue, sat float64, ok bool) {
+			if !current() {
+				return
 			}
-			return func() {
-				known[v.cover] = f
-				// Another series can be in view by now.
-				if now := want.Peek(); now.cover == v.cover {
-					show(now, f)
-				}
+			if ok {
+				target.Set(accentChoice{coverShades(hue, sat), v.title})
+			} else {
+				target.Set(v.accentChoice)
 			}
-		})
+		}
+		if v.backdrop {
+			d.backdropLook(v.file, v.tone, func(c backdropLook) { show(c.hue, c.sat, c.hasHue) })
+		} else {
+			d.coverLook(v.file, v.tone, func(c coverLook) { show(c.hue, c.sat, c.hasHue) })
+		}
 	})
-}
-
-func readHue(file string) (hue, sat float64, ok bool) {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return 0, 0, false
-	}
-	m, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return 0, 0, false
-	}
-	return mainHue(m)
+	transition := ui.Animation{Duration: 220 * time.Millisecond, Ease: glide, Oklab: true}
+	light := ui.NewAnimatedColor(standard.light, transition)
+	dark := ui.NewAnimatedColor(standard.dark, transition)
+	ui.Watch(func() accentChoice {
+		if a := d.preview.Get(); a != (shades{}) {
+			return accentChoice{a, ""}
+		}
+		v := target.Get()
+		if !d.prefs.Get().AccentFromCover {
+			v.source = ""
+		}
+		return v
+	}, func(v, _ accentChoice) {
+		d.accentSource.Set(v.source)
+		if v.source == "" || ui.Untrack(d.c.Preferences).ReduceMotion {
+			light.Jump(v.color.light)
+			dark.Jump(v.color.dark)
+		} else {
+			light.Set(v.color.light)
+			dark.Set(v.color.dark)
+		}
+	})
+	ui.Watch(func() shades { return shades{light.Get(), dark.Get()} }, func(v, _ shades) { d.shades.Set(v) })
 }
 
 // subject is the series the window is about: the one playing or open, else
@@ -156,23 +178,26 @@ func (d *desk) subject() *domain.Series {
 		if b := p.bill.Get(); b != nil && b.series != nil {
 			return b.series
 		}
+		return nil
 	}
 	v := d.shelf.Get()
 	if v == nil {
 		return nil
 	}
 	if r := d.at.Get(); r.page == pageSeries {
-		if r.series < 0 {
-			d.backdrops.Get() // also says that the cover has come
-			if det := d.details[r.series]; det != nil {
-				return &det.card.Series
-			}
+		// The page can already be showing a cover newer than the shelf.
+		d.backdrops.Get()
+		if det := d.details[r.series]; det != nil {
+			return &det.card.Series
 		}
 		for i := range v.cards {
 			if v.cards[i].Series.ID == r.series {
 				return &v.cards[i].Series
 			}
 		}
+		return nil
+	} else if r.page != pageHome {
+		return nil
 	}
 	at := d.front.at.Get().series
 	for i := range v.cards {
@@ -343,6 +368,16 @@ func swatch(name string, on func() bool, look func() shades) ui.Element {
 	})
 }
 
+func (d *desk) followColor() {
+	d.flag("跟随番剧取色", "跟随首页主图、当前番剧，或日历和探索的首张封面。其他页面使用所选强调色。", func(v *settings.Settings) *bool { return &v.AccentFromCover })()
+	ui.Show(func() bool { return d.prefs.Get().AccentFromCover }, func() {
+		ui.Row().Style(s.Padding(0, rowInset, 12), s.Gap(6)).Children(func() {
+			ui.Box().AccessHidden(true).Style(s.Size(10), s.Radius(5), s.Background(accent), s.NoShrink(true))
+			ui.Text(func() string { return "当前 · " + d.accentSource.Get() }).Style(small, cut, s.MinWidth(0)).Tooltip(d.accentSource.Get)
+		})
+	})
+}
+
 // customAccent picks any color by its hue, how strong it is, or its code. The
 // windows follow at once, and the file is written when the hand rests.
 func (d *desk) customAccent() {
@@ -362,12 +397,13 @@ func (d *desk) customAccent() {
 			cancel = nil
 			v := codeOf(color)
 			d.set(func(p *settings.Settings) { p.Accent, p.AccentFromCover = v, false })
+			d.preview.Set(shades{})
 		}
 	}
 	ui.OnCleanup(save)
 	show := func(v s.Color) {
 		color = v
-		d.shades.Set(shadesOf(v))
+		d.preview.Set(shadesOf(v))
 		if cancel != nil {
 			cancel()
 		}

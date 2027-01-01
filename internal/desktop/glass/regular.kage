@@ -96,9 +96,9 @@ func finishEdge(c vec3, p vec2, n vec2, depth float, size float) vec3 {
 	if State.z > 0.5 {
 		// The open sidebar keeps a softer rim than its rail. The light theme needs more of it: the shoulder light that
 		// wide panels have there would cancel a fainter hairline along the top.
-		open := 0.5
+		open := 0.32
 		if Light {
-			open = 0.7
+			open = 0.48
 		}
 		k = mix(open, 1.0, k)
 	}
@@ -343,13 +343,13 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			if fade > 0.0 {
 				a := edgeDelta(pos)
 				yEdge := level(a)
-				gain := mix(0.15, 0.26, State.z)
-				luma := mix(0.04, 0.065, State.z)
+				gain := mix(0.15, 0.42, State.z)
+				luma := mix(0.04, 0.082, State.z)
 				if Light {
 					luma = 0.025
 				}
 				spill := (a-vec3(yEdge))*gain + vec3(yEdge*luma)
-				c += clamp(spill, vec3(-0.055), vec3(0.055)) * exp(-depthEdge/54.0) * (1.0 - smoothstep(116.0, 156.0, depthEdge)) * fade * smoothstep(112.0, 180.0, size)
+				c += clamp(spill, vec3(-0.085), vec3(0.085)) * exp(-depthEdge/68.0) * (1.0 - smoothstep(116.0, 156.0, depthEdge)) * fade * smoothstep(112.0, 180.0, size)
 			}
 		}
 	}
@@ -384,7 +384,7 @@ func edgeDelta(p vec2) vec3 {
 		dx := t - offset
 		if abs(dx) < 144.0 {
 			y := origin + offset
-			far := backdropAt(vec2(right+16.0, y)).rgb*0.49 + backdropAt(vec2(right+54.0, y)).rgb*0.51
+			far := backdropAt(vec2(right+32.0, y)).rgb*0.42 + backdropAt(vec2(right+54.0, y)).rgb*0.58
 			wi := w
 			if abs(dx) > 108.0 {
 				wi *= 1.0 - smoothstep(108.0, 144.0, abs(dx))

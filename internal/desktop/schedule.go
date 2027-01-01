@@ -142,7 +142,7 @@ func (d *calendar) view() {
 	}
 	d.matchWeek() // the week may have turned since
 	d.followCovers(d.table.Get)
-	d.tint = d.showTint(func() (show, bool) {
+	d.tint = d.showTint(pageSchedule, func() (show, bool) {
 		t, day := d.table.Get(), d.day.Get()
 		for _, list := range [][]show{t.mine[day], t.others[day]} {
 			if len(list) > 0 {

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
+	"utsuri/internal/desktop/glass"
 	"utsuri/internal/domain"
 	"utsuri/internal/schedule"
 	"utsuri/internal/settings"
@@ -90,15 +91,20 @@ func (d *desk) wall(list *ui.Signal[*collected], filter *ui.Signal[domain.Series
 		})
 		view := ui.ScrollView().TrackScroll(scroll)
 		p.view = view.Size()
-		view.Style(cover, s.Top(func() float32 {
+		start := func() float32 {
 			if single() {
 				return header
 			}
 			return 0
-		})).Children(func() {
+		}
+		view.Style(cover, s.Top(start)).Children(func() {
 			ui.Box().Label("番剧").Style(s.NoShrink(true), s.MarginLeft(d.left), s.MarginRight(edge), s.X(d.drift), s.Height(func() s.Length { return s.Px(p.layout.Get().height + wallBottom) })).Children(func() {
 				ui.ForStore(func() []wallSection { return p.layout.Get().sections }, func(v wallSection) quarter { return v.quarter }, p.section)
 			})
+		})
+		ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Top(start), s.Left(0), s.Right(0),
+			s.Height(func() float32 { return p.layout.Get().above })).Draw(func(q *ui.Painter, r ui.Rect) {
+			glass.Feather(q, r, q.Theme().Background)
 		})
 		ui.Show(func() bool { return len(p.layout.Get().years()) > 1 }, p.years)
 	})
@@ -460,7 +466,7 @@ func (p *wallPage) wallCover(it *ui.Store[wallItem]) {
 // wallTools holds what sets the page up, which is seldom needed.
 func (d *desk) wallTools() {
 	open := ui.NewSignal(false)
-	b := roundButton("海报大小、排序、媒体库文件夹", iconMore, barHeight, dressing{dress: glassy, open: open.Get}, nil)
+	b := roundButton("海报大小、排序、媒体库文件夹", iconMore, 32, dressing{dress: glassy, open: open.Get}, nil)
 	b.Menu(func(m *ui.Menu) {
 		m.Item("显示搁置和抛弃").Checked(d.showHidden.Peek()).OnClick(func() { d.showHidden.Set(!d.showHidden.Peek()) })
 		m.Item("海报大小…").OnClick(func() { open.Set(true) })

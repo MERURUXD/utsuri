@@ -97,7 +97,7 @@ func assignField(text string, width float32, build func() ui.Element) {
 		s.When(width > 0, s.Width(width), s.NoShrink(true))).Children(func() {
 		// The named control comes first in the focus tree. Its visual
 		// caption sits above it and forwards a click to the control.
-		in := look(build()).Label(text).Style(s.Width(s.Fill), s.MinWidth(0), s.Focused(s.BorderColor(accent)))
+		in := build().Label(text).Style(s.Width(s.Fill), s.MinWidth(0), s.Focused(s.BorderColor(accent)))
 		ui.Text(text).AccessHidden(true).OnClick(func() { in.Focus() }).Style(small, s.Order(-1), s.FontWeight(s.Medium))
 	})
 }
@@ -106,16 +106,17 @@ func (d *desk) assignTitleField(f *assignForm, send func()) *ui.TextInputElement
 	var in *ui.TextInputElement
 	assignField("番剧", 0, func() ui.Element {
 		in = ui.Autocomplete(f.title, d.seriesTitles).OnSubmit(send)
-		return in.Element
+		return look(in.Element)
 	})
 	return in
 }
 
 func assignDetailFields(f *assignForm, send func()) {
-	assignField("季", 72, func() ui.Element { return ui.TextInputBase(f.season).OnSubmit(send).Element })
-	assignField("集", 84, func() ui.Element { return ui.TextInputBase(f.number).OnSubmit(send).Element })
-	assignField("类型", 0, func() ui.Element {
-		return selectMenu(f.kind, func() []string { return episodeKinds }, kindName)
+	assignField("季", 72, func() ui.Element { return look(ui.TextInputBase(f.season).OnSubmit(send).Element) })
+	assignField("集", 84, func() ui.Element { return look(ui.TextInputBase(f.number).OnSubmit(send).Element) })
+	// The opening and ending labels differ only in their last character.
+	assignField("类型", 104, func() ui.Element {
+		return selectMenu(f.kind, func() []string { return episodeKinds }, kindName).Style(s.Margin(5, 0))
 	})
 }
 

@@ -142,31 +142,36 @@ func (d *desk) wallShape(rows int) {
 }
 
 // showTint takes a little of the first cover's color into the header.
-func (d *desk) showTint(first func() (show, bool)) *ui.Memo[s.Color] {
+func (d *desk) showTint(page pageKind, first func() (show, bool)) *ui.Memo[s.Color] {
 	type source struct {
 		calendarCover
-		tone tone
-		none bool
+		tone  tone
+		title string
+		none  bool
 	}
 	fallback := ui.NewSignal(raised)
 	look := ui.NewSignal(coverLook{})
+	ui.OnCleanup(func() {
+		if d.wallColor.Peek().look == look {
+			d.wallColor.Set(wallColor{})
+		}
+	})
 	ui.Watch(func() source {
 		if v, ok := first(); ok {
-			return source{d.coverOf(v), v.tone(), false}
+			return source{d.coverOf(v), v.tone(), v.entry.Title, false}
 		}
 		return source{none: true}
 	}, func(v, _ source) {
+		fallback.Set(raised)
+		look.Set(coverLook{})
+		d.wallColor.Set(wallColor{page, v.title, look})
 		switch {
 		case v.none:
-			fallback.Set(raised)
-			look.Set(coverLook{})
+			return
 		case v.missing:
 			fallback.Set(v.tone.color())
-			look.Set(coverLook{})
 		case v.file != "":
-			alive := true
-			ui.OnCleanup(func() { alive = false })
-			d.resolveCoverLook(v.file, v.tone, look, func() bool { return alive })
+			d.resolveCoverLook(v.file, v.tone, look, d.heroRequest())
 		}
 	})
 	// Resolve the current side of the theme here. Each cover can bring

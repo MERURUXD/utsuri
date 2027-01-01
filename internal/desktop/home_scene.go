@@ -322,7 +322,7 @@ func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 				roundButton("去确认", iconQuestion, icon, dressing{dress: glassy}, func() { d.open(route{page: pagePending}) })
 			}
 		}
-		roundButton("更多", iconMore, icon, dressing{dress: glassy}, nil).Menu(func(m *ui.Menu) { d.leadMenu(m, v) })
+		roundButton("更多", iconMore, barHeight, dressing{dress: glassy}, nil).Menu(func(m *ui.Menu) { d.leadMenu(m, v) })
 	})
 }
 

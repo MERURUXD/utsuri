@@ -226,7 +226,7 @@ func (d *desk) clearHistory() {
 func (d *desk) historyTools() {
 	ask := ui.NewSignal(false)
 	ui.Show(func() bool { v := d.history.list.Get(); return v != nil && len(v.plays) > 0 }, func() {
-		iconButton("更多", iconMore, barHeight, nil).Menu(func(m *ui.Menu) {
+		iconButton("更多", iconMore, 32, nil).Menu(func(m *ui.Menu) {
 			m.Item("清空观看历史…").Danger().OnClick(func() { ask.Set(true) })
 		})
 	})

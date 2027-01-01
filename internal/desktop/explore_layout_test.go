@@ -79,3 +79,48 @@ func TestExploreCardReadsItsFacts(t *testing.T) {
 	r.rest()
 	check()
 }
+
+func TestExploreYearPickerAnchorAndLifetime(t *testing.T) {
+	r := newExploreRig(t, func(searched) (int, []searchHit, int) { return 0, nil, 200 })
+	r.Resize(900, 600)
+	var selectYear func(int)
+	cancelled := 0
+	current := quarterAt(time.Now())
+	r.desk.PickYear = func(box ui.Rect, first, last, selected int, done func(int)) func() {
+		if box.W < 44 || box.W > 80 || box.H > 30 || box.H < 24 || box.Intersect(r.at("年份")).W < box.W-0.1 || box.Intersect(r.at("年份")).H < box.H-0.1 {
+			t.Errorf("unexpected picker bounds %v", box)
+		}
+		if first != firstYear || last != current.year || selected != r.desk.explore.season.Peek().year {
+			t.Errorf("wrong year range or selection: %d…%d (%d)", first, last, selected)
+		}
+		selectYear = done
+		return func() { cancelled++ }
+	}
+	r.open(schedule.Week{})
+	r.press("年份")
+	if selectYear == nil {
+		t.Fatal("picker did not open")
+	}
+	selectYear(0)
+	r.rest()
+	if r.desk.explore.season.Peek() != current {
+		t.Fatal("cancelling the picker changed the season")
+	}
+	r.Key(0, ui.KeyDown)
+	if v, ok := r.AccessNamed("年份"); !ok || !v.Expanded {
+		t.Fatal("keyboard did not reopen the picker")
+	}
+	selectYear(firstYear)
+	r.rest()
+	want := quarter{firstYear, 3}
+	if got := r.desk.explore.season.Peek(); got != want {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	r.press("年份")
+	r.press("首页")
+	r.rest()
+	selectYear(current.year)
+	if r.desk.explore.season.Peek() != want || cancelled != 1 {
+		t.Fatalf("a closed picker outlived its page, cancellations %d", cancelled)
+	}
+}

@@ -226,7 +226,14 @@ func TestExploreOtherSeasons(t *testing.T) {
 		t.Errorf("%d series, want 45", len(items))
 	}
 	behind := func() color.Color { r.rest(); return r.Image().At(700, 20) }
+	// Cover art scrolls behind the controls. Compare season colors at
+	// the same scroll position, and require the glass to react to a scroll.
+	scrolled := behind()
+	r.desk.scroll(scrollExplore).ScrollTo(0, 0)
 	tint := behind()
+	if scrolled == tint {
+		t.Error("the moving cover wall never reaches the filters")
+	}
 	r.press(seasonLabel(0))
 	if behind() == tint {
 		t.Error("a season without covers keeps the color of another")

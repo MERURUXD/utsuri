@@ -1,6 +1,9 @@
 package desktop
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,5 +197,63 @@ func TestSettingsSystemMenu(t *testing.T) {
 	w.Click(label)
 	if w.SystemMenu() != nil {
 		t.Fatal("disabled menu opened")
+	}
+}
+
+func TestSettingsMenuRetriesFailedSave(t *testing.T) {
+	r := newRig(t)
+	w := ui.NewTester(r.desk.SettingsView, 560, 620)
+	defer w.Close()
+	w.SetReduceMotion(true)
+	if err := w.Click("字幕和音轨"); err != nil {
+		t.Fatal(err)
+	}
+	const label = "首选字幕"
+	chooseOff := func(want, caption string) {
+		t.Helper()
+		if err := w.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.Index(w.Menu(), "简体"); i < 0 || !w.SystemMenu().Items[i].Checked {
+			t.Error("expected the saved subtitle choice to be checked before each attempt")
+		}
+		if err := w.ChooseMenuItem("关闭"); err != nil {
+			t.Fatal(err)
+		}
+		v, ok := w.AccessByRole(ui.RolePopUpButton, label)
+		if got := r.prefs.Get().SubtitleLanguage; !ok || got != want || v.Value != caption {
+			t.Errorf("saved %q, displayed %q, want %q and %q", got, v.Value, want, caption)
+		}
+	}
+	// A directory in place of the settings file rejects the atomic rename.
+	path := filepath.Join(r.dir, "settings.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	chooseOff("zh-Hans", "简体")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	chooseOff("off", "关闭")
+	if len(w.Untracked())+len(w.StaticEffects()) != 0 {
+		t.Fatal(w.Untracked(), w.StaticEffects())
+	}
+}
+
+func TestCompactPreferenceMenus(t *testing.T) {
+	r := newRig(t)
+	w := ui.NewTester(r.desk.SettingsView, 560, 620)
+	defer w.Close()
+	w.Advance(time.Second)
+	if err := w.Click("播放"); err != nil {
+		t.Fatal(err)
+	}
+	w.Advance(time.Second)
+	for _, label := range []string{"下一集倒计时", "默认超分", "默认倍速", "快进快退步长"} {
+		info, ok := w.AccessByRole(ui.RolePopUpButton, label)
+		b := info.UnclippedBounds
+		if !ok || b.W < 70 || b.W > 104 || b.H < 24 || b.H > 28 {
+			t.Errorf("%s button: %v", label, b)
+		}
 	}
 }

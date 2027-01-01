@@ -96,6 +96,10 @@ func (d *desk) backdropFor(id domain.SeriesID) string {
 	if det := d.details[id]; det != nil {
 		return det.art.Backdrop
 	}
+	// Match the hero shown while the first detail read is in flight.
+	if id > 0 {
+		return d.artOf(id).Backdrop
+	}
 	return ""
 }
 
@@ -325,11 +329,13 @@ func (d *desk) seriesPage(r route) {
 				if card.Next != nil {
 					det.target = d.App.SeriesTarget(eps, card.Next.ID)
 				}
+				previous := d.details[r.series]
 				d.details[r.series] = det
 				if localArt.Backdrop != "" && !hadBackdropAtOpen && prevArt.Backdrop == "" && known != nil && known.eps != nil {
 					lateBackdrop.Set(true)
 				}
-				if prevArt.Backdrop != localArt.Backdrop {
+				if previous == nil || previous.art.Backdrop != localArt.Backdrop ||
+					previous.card.Series.CoverPath != card.Series.CoverPath || previous.card.Series.Title != card.Series.Title {
 					d.noteBackdrop(r.series, localArt.Backdrop)
 				}
 				art.Set(&localArt)

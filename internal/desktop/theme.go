@@ -106,7 +106,7 @@ func glassFor(role glass.Role, interactive bool) glass.Material {
 	m := glass.Material{Role: role, Interactive: interactive, Solid: surface}
 	switch role {
 	case glass.Sidebar:
-		m.Tint = s.LightDark(s.Hex("#FAFBFD52"), s.Hex("#19191966"))
+		m.Tint = s.LightDark(s.Hex("#FAFBFD36"), s.Hex("#19191944"))
 	case glass.Panel:
 		m.Tint = s.LightDark(s.Hex("#FFFFFF70"), s.Hex("#1E1E1E80"))
 	default:

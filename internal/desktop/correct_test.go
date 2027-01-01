@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
@@ -624,6 +625,33 @@ func TestDialogPreventsDoubleSubmitWhileBusy(t *testing.T) {
 	}
 }
 
+func TestAssignKindShowsOpeningAndEndingInFull(t *testing.T) {
+	var truncated ui.Reader[bool]
+	w := ui.NewTester(func() {
+		form := newAssignForm("", "1", "1", domain.EpisodeRegular)
+		row := ui.Row().Style(s.Gap(12))
+		row.Children(func() { assignDetailFields(form, func() {}) })
+		truncated = row.Truncated()
+	}, 284, 80)
+	defer w.Close()
+	for _, name := range []string{"无字幕片头", "无字幕片尾"} {
+		if err := w.Click("类型"); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.ChooseMenuItem(name); err != nil {
+			t.Fatal(err)
+		}
+		w.Frame()
+		v, ok := w.AccessByRole(ui.RolePopUpButton, "类型")
+		if !ok || v.Value != name || truncated.Peek() || v.Bounds != v.UnclippedBounds {
+			t.Errorf("want %q in full, got %q at %v, truncated=%t", name, v.Value, v.Bounds, truncated.Peek())
+		}
+	}
+	if len(w.Untracked())+len(w.StaticEffects()) != 0 {
+		t.Fatal(w.Untracked(), w.StaticEffects())
+	}
+}
+
 func TestPendingFieldsStayTogether(t *testing.T) {
 	r, _, _ := customRig(t, map[string]string{"mystery.mkv": strings.Repeat("p", 120)}, nil)
 	r.press("追番")
@@ -640,7 +668,7 @@ func TestPendingFieldsStayTogether(t *testing.T) {
 		end := first.X + first.W
 		for _, field := range []string{"季", "集", "类型", "确认"} {
 			at := r.at(field)
-			if at.Y != first.Y || at.X < end || at.X+at.W > width-edge {
+			if at.Y+at.H/2 != first.Y+first.H/2 || at.X < end || at.X+at.W > width-edge {
 				t.Fatalf("at width %v %q left the form row: %v after %v", width, field, at, first)
 			}
 			end = at.X + at.W

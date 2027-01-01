@@ -144,6 +144,9 @@ func (d *desk) flagWhen(label, note string, get func(*settings.Settings) *bool, 
 		ui.Watch(func() bool { v := d.prefs.Get(); return *get(&v) }, func(v, _ bool) { on.Set(v) })
 		toggle(on, label).Description(note).OnChange(func() {
 			d.set(func(v *settings.Settings) { *get(v) = on.Peek() })
+			// A failed write may leave the original preference unchanged.
+			saved := d.prefs.Peek()
+			on.Set(*get(&saved))
 			for _, fn := range then {
 				fn()
 			}
@@ -155,13 +158,12 @@ func (d *desk) flagWhen(label, note string, get func(*settings.Settings) *bool, 
 	return line(label, note, control, enabled)
 }
 
-func (d *desk) pick(label, now string, options []string, name func(string) string, set func(*settings.Settings, string), needs ...func() bool) func() {
+func (d *desk) pick(label string, get func(settings.Settings) string, options []string, name func(string) string, set func(*settings.Settings, string), needs ...func() bool) func() {
 	return line(label, "", func() {
-		v := ui.NewSignal(now)
-		selectMenu(v, func() []string { return options }, name).Label(label).OnChange(func() {
-			d.set(func(p *settings.Settings) { set(p, v.Peek()) })
-		}).Style(s.MinWidth(120), s.Height(small32.height()), s.Radius(8), s.Background(picked), s.BorderWidth(0),
-			s.FontSize(13), s.FontWeight(s.Medium), s.FontFeatures("tnum"), s.Hover(s.Background(raised)), s.Pressed(s.Background(raisedUp)))
+		saved := ui.NewMemo(func() string { return get(d.prefs.Get()) })
+		valueMenu(saved, func() []string { return options }, name, func(v string) {
+			d.set(func(p *settings.Settings) { set(p, v) })
+		}).Label(label)
 	}, needs...)
 }
 
@@ -264,7 +266,7 @@ func (d *desk) appearance() {
 }
 
 func (d *desk) general(c *ui.Context) {
-	group("外观", d.appearance, d.accents, d.flag("从封面取色", "", func(v *settings.Settings) *bool { return &v.AccentFromCover }))
+	group("外观", d.appearance, d.accents, d.followColor)
 	group("媒体库",
 		d.link("媒体库文件夹", func() string {
 			if v := d.shelf.Get(); v != nil {
@@ -288,7 +290,7 @@ func (d *desk) general(c *ui.Context) {
 					}
 				})
 			}),
-			d.pick("上传限速", strconv.Itoa(d.prefs.Peek().DownloadUpload), numbers(128, 512, 1024, 5120, 0), func(value string) string {
+			d.pick("上传限速", func(v settings.Settings) string { return strconv.Itoa(v.DownloadUpload) }, numbers(128, 512, 1024, 5120, 0), func(value string) string {
 				switch value {
 				case "0":
 					return "不限"
@@ -358,11 +360,10 @@ func (u *SoftwareUpdates) settings(c *ui.Context) {
 }
 
 func (d *desk) watching(*ui.Context) {
-	v := d.prefs.Peek()
 	unit := func(u string) func(string) string { return func(n string) string { return n + " " + u } }
 	group("连续播放",
 		d.flag("自动播放下一集", "", func(v *settings.Settings) *bool { return &v.AutoNext }),
-		d.pick("下一集倒计时", strconv.Itoa(v.NextDelay), numbers(0, 3, 5, 8, 15, 30), func(n string) string {
+		d.pick("下一集倒计时", func(v settings.Settings) string { return strconv.Itoa(v.NextDelay) }, numbers(0, 3, 5, 8, 15, 30), func(n string) string {
 			if n == "0" {
 				return "无"
 			}
@@ -371,16 +372,19 @@ func (d *desk) watching(*ui.Context) {
 	group("播放",
 		d.flag("从上次位置继续", "", func(v *settings.Settings) *bool { return &v.Resume }),
 		d.flag("播放时自动全屏", "", func(v *settings.Settings) *bool { return &v.AutoFullscreen }),
-		d.pick("默认超分", v.Upscale, tiers(), tierName, func(p *settings.Settings, n string) { p.Upscale = n }),
-		d.pick("默认倍速", number(v.Speed), numbers(speeds...), func(n string) string { return n + "×" }, func(p *settings.Settings, n string) { p.Speed = atof(n) }))
+		d.pick("默认超分", func(v settings.Settings) string { return v.Upscale }, tiers(), tierName,
+			func(p *settings.Settings, n string) { p.Upscale = n }),
+		d.pick("默认倍速", func(v settings.Settings) string { return number(v.Speed) }, numbers(speeds...), func(n string) string { return n + "×" },
+			func(p *settings.Settings, n string) { p.Speed = atof(n) }))
 	group("控制",
-		d.pick("快进快退步长", strconv.Itoa(v.SeekStep), numbers(3, 5, 10, 15, 30, 90), unit("秒"), func(p *settings.Settings, n string) { p.SeekStep = int(atof(n)) }),
-		d.pick("自动隐藏控制栏", number(v.HideAfter), numbers(1.5, 2.5, 4, 6), unit("秒"), func(p *settings.Settings, n string) { p.HideAfter = atof(n) }))
+		d.pick("快进快退步长", func(v settings.Settings) string { return strconv.Itoa(v.SeekStep) }, numbers(3, 5, 10, 15, 30, 90), unit("秒"),
+			func(p *settings.Settings, n string) { p.SeekStep = int(atof(n)) }),
+		d.pick("自动隐藏控制栏", func(v settings.Settings) string { return number(v.HideAfter) }, numbers(1.5, 2.5, 4, 6), unit("秒"),
+			func(p *settings.Settings, n string) { p.HideAfter = atof(n) }))
 }
 
 func (d *desk) languages(*ui.Context) {
-	v := d.prefs.Peek()
-	size := ui.NewSignal(float64(v.SubtitleScale))
+	size := ui.NewSignal(float64(d.prefs.Peek().SubtitleScale))
 	_, top, _ := tone(0).color().Pair()
 	_, bottom, _ := ground.Pair()
 	ui.Row().Style(s.Height(132), s.Radius(settingsRadius), s.Overflow(s.Clip),
@@ -390,7 +394,7 @@ func (d *desk) languages(*ui.Context) {
 			s.FontWeight(s.Semibold), s.TextColor(white), ui.TextShadow(0, 1, 3, onWhite.Alpha(0.9)))
 	})
 	group("字幕",
-		d.pick("首选字幕", v.SubtitleLanguage, []string{"zh-Hans", "zh-Hant", "ja", "off"}, func(v string) string {
+		d.pick("首选字幕", func(v settings.Settings) string { return v.SubtitleLanguage }, []string{"zh-Hans", "zh-Hant", "ja", "off"}, func(v string) string {
 			if v == "off" {
 				return "关闭"
 			}
@@ -403,7 +407,7 @@ func (d *desk) languages(*ui.Context) {
 				d.set(func(p *settings.Settings) { p.SubtitleScale = int(size.Peek()) })
 			})
 		}))
-	group("音轨", d.pick("首选音轨", v.AudioLanguage, []string{"ja", "zh", "en"}, func(v string) string {
+	group("音轨", d.pick("首选音轨", func(v settings.Settings) string { return v.AudioLanguage }, []string{"ja", "zh", "en"}, func(v string) string {
 		if v == "zh" {
 			return "中文"
 		}

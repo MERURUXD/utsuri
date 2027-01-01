@@ -8,6 +8,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"utsuri/internal/desktop/glass"
 )
 
 var duoSearch = duotone("search")
@@ -21,8 +23,6 @@ var (
 	wideExplore  = exploreSizes{top: pageTop, strip: 60, name: 26, year: 14, tags: 16, chip: 14, above: 20}
 	smallExplore = exploreSizes{top: pageTop - 4, strip: 48, name: 22, year: 12, tags: 12, chip: 13, above: 16}
 )
-
-const bleed = 12 // around the covers, for what grows past them
 
 func (p *explorePage) sizes() exploreSizes {
 	if p.room() < smallRoom {
@@ -41,12 +41,13 @@ func (p *explorePage) bare() bool {
 }
 
 func (p *explorePage) page() {
-	p.showBackdrop(p.showTint(func() (show, bool) {
+	tint := p.showTint(pageExplore, func() (show, bool) {
 		if items := p.items.Get(); len(items) > 0 && p.phase() == phaseShown {
 			return items[0], true
 		}
 		return show{}, false
-	}))
+	})
+	p.showBackdrop(tint)
 	enters := !p.entered
 	ui.DynamicOn(p.sizes, func(g exploreSizes) {
 		in := func(delay time.Duration) s.Attr {
@@ -55,10 +56,32 @@ func (p *explorePage) page() {
 			}
 			return s.Of()
 		}
-		ui.Column().Style(cover, s.PaddingLeft(p.left), s.X(p.drift), s.PaddingTop(g.top)).Children(func() {
-			p.strip(g, in)
-			p.choices(g, in(4*cellStep))
-			p.wall(g)
+		ui.Column().Style(cover, s.PaddingLeft(p.left), s.X(p.drift)).Children(func() {
+			header := ui.Column().Style(s.ZIndex(1), s.NoShrink(true), s.PaddingTop(g.top))
+			// The wall scrolls behind the filters. Gaps between controls
+			// should take the press too, without becoming tab stops.
+			header.OnPress(func(bool) {})
+			header.Children(func() {
+				p.strip(g, in)
+				p.choices(g, in(4*cellStep))
+			})
+			size := header.Size()
+			overlap := func() float32 {
+				v := p.c.Preferences()
+				if v.ReduceTransparency || v.HighContrast {
+					return 0
+				}
+				return size.Get().Height
+			}
+			inset := func() float32 { return g.above + overlap() }
+			ui.Box().Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.MarginLeft(-edge), s.MarginTop(func() float32 { return -overlap() })).Children(func() {
+				p.wall(inset)
+				fade := ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(inset))
+				strength := ui.NewMemo(func() float32 { return min(1, p.scroll(scrollExplore).Y()/g.above) })
+				live(fade, func() { tint.Get(); strength.Get() }, func(q *ui.Painter, r ui.Rect) {
+					glass.Filters(q, r, tint.Peek(), g.above, strength.Peek())
+				})
+			})
 		})
 		enters = false
 	})
@@ -68,7 +91,8 @@ func (p *explorePage) searching() bool { return p.asked.Get() != "" }
 
 // strip offers the seasons, the newest first, and the years before them.
 func (p *explorePage) strip(g exploreSizes, in func(time.Duration) s.Attr) {
-	cell := func() float32 { return p.room() / (seasonsShown + 1) }
+	const yearSpace = 84
+	cell := func() float32 { return (p.room() - yearSpace) / seasonsShown }
 	width := s.Width(func() s.Length { return s.Px(cell()) })
 	place := func() float32 {
 		a, b := p.first.Get(), p.season.Get()
@@ -118,29 +142,82 @@ func (p *explorePage) strip(g exploreSizes, in func(time.Duration) s.Attr) {
 				})
 			})
 		})
-		b := ui.ButtonBase().Label("年份")
-		over := hovering(b)
-		b.Style(width, s.Height(g.strip), s.NoShrink(true), s.Radius(stripRadius)).Children(func() {
-			underlay(over, func() bool { return false }, stripRadius)
-			ui.Row().PassThrough(true).Style(cover, center, s.Gap(4), in(seasonsShown*cellStep)).Children(func() {
-				ui.Text("年份").Style(s.FontSize(g.year+1), s.FontWeight(s.Medium))
-				glyph(iconChevronDown, 16, over)
+		ui.Row().Style(s.Width(yearSpace), s.Justify(s.End), s.NoShrink(true), in(seasonsShown*cellStep)).Children(func() {
+			p.yearTrigger(func(y int) {
+				// Jump to the newest season of the chosen year.
+				q := quarter{y, 3}
+				if y == p.now.year {
+					q = p.now
+				}
+				p.first.Set(q)
+				pick(q)
 			})
 		})
+	})
+}
+
+// YearPicker shows a native year grid. It reports zero for a dismissal.
+// The returned function cancels an outstanding choice when the page leaves.
+type YearPicker func(anchor ui.Rect, first, last, selected int, done func(int)) func()
+
+func (p *explorePage) yearTrigger(pick func(int)) {
+	selected := func() int {
+		if p.asked.Get() == "" {
+			return p.season.Get().year
+		}
+		return 0
+	}
+	open := ui.NewSignal(false)
+	b := ui.ButtonBase().Label("年份").Value(func() string {
+		if y := selected(); y != 0 {
+			return strconv.Itoa(y)
+		}
+		return ""
+	})
+	over := hovering(b)
+	b.Style(s.Height(28), s.Padding(0, 9), s.Radius(8), s.Gap(4), s.TextColor(soft), fadeColors,
+		s.Hover(s.Background(wash)), s.When(open.Get, s.Background(picked))).Children(func() {
+		ui.Text("年份").Style(s.FontSize(13), s.FontWeight(s.Medium))
+		glyph(iconChevronDown, 13, over)
+	})
+	if p.PickYear == nil {
 		b.Menu(func(m *ui.Menu) {
+			current := ui.Untrack(selected)
 			for y := p.now.year; y >= firstYear; y-- {
-				on := p.asked.Peek() == "" && p.season.Peek().year == y
-				m.Item(fmt.Sprintf("%d 年", y)).Radio(on).OnClick(func() {
-					// Jump to the newest season of the chosen year.
-					q := quarter{y, 3}
-					if y == p.now.year {
-						q = p.now
-					}
-					p.first.Set(q)
-					pick(q)
-				})
+				m.Item(fmt.Sprintf("%d 年", y)).Radio(current == y).OnClick(func() { pick(y) })
 			}
 		})
+		return
+	}
+	var cancel func()
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+		}
+	})
+	show := func() {
+		if open.Peek() {
+			return
+		}
+		open.Set(true)
+		b.Focus(ui.FocusOptions{PreventScroll: true})
+		cancel = p.PickYear(b.Bounds(), firstYear, p.now.year, ui.Untrack(selected), func(y int) {
+			if !b.Valid() || p.at.Peek().page != pageExplore || p.player.Peek() != nil {
+				return
+			}
+			cancel = nil
+			open.Set(false)
+			if y >= firstYear && y <= p.now.year {
+				pick(y)
+			}
+		})
+	}
+	b.HasPopup(ui.PopupDialog).Expanded(open).OnClick(show).OnKey(func(e ui.KeyEvent) bool {
+		if e.Mods != 0 || (e.Key != ui.KeyDown && e.Key != ui.KeyUp) {
+			return false
+		}
+		show()
+		return true
 	})
 }
 
@@ -161,7 +238,7 @@ func (p *explorePage) choices(g exploreSizes, in s.Attr) {
 			}
 		})
 	}
-	ui.Row().Style(s.Width(func() s.Length { return s.Px(p.room() + 8) }), s.MarginTop(g.tags), s.MarginLeft(-8), s.NoShrink(true), s.Gap(16), s.Align(s.Start), in).Children(func() {
+	ui.Row().Style(s.Width(func() s.Length { return s.Px(p.room() + 8) }), s.MarginTop(g.tags), s.MarginLeft(-8), s.ZIndex(1), s.NoShrink(true), s.Gap(16), s.Align(s.Start), in).Children(func() {
 		ui.Row().Role(ui.RoleGroup).Label("标签").FocusGroup(ui.Horizontal).Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.PaddingTop(2), s.Gap(12),
 			s.When(stack, s.Direction(s.Vertical), s.Align(s.Start), s.Gap(4))).Children(func() {
 			group(0, sourceTags)
@@ -177,7 +254,7 @@ func (p *explorePage) choices(g exploreSizes, in s.Attr) {
 }
 
 // wall is the part of the page that a choice changes.
-func (p *explorePage) wall(g exploreSizes) {
+func (p *explorePage) wall(inset func() float32) {
 	type part struct {
 		phase phase
 		turn  int
@@ -188,9 +265,11 @@ func (p *explorePage) wall(g exploreSizes) {
 		state := p.phase()
 		return state == phaseWaiting || state == phaseShape || p.holding()
 	}
-	ui.ScrollView().TrackScroll(p.scroll(scrollExplore)).Busy(waiting).Style(
-		s.Grow(1), s.Basis(0), s.MinHeight(0), s.Margin(0, 0, 0, -bleed), s.Padding(g.above, 0, 40, bleed),
-	).Children(func() {
+	scroll := ui.ScrollView().TrackScroll(p.scroll(scrollExplore)).Busy(waiting).Style(
+		cover, s.Padding(0, 0, 40, edge), s.PaddingTop(inset),
+	)
+	ui.Watch(inset, func(top, _ float32) { scroll.ScrollbarInsets(s.Pad(top, 0, 0)) })
+	scroll.Children(func() {
 		ui.Column().Style(s.Width(func() s.Length { return s.Px(p.room()) })).Children(func() {
 			ui.DynamicOn(func() part {
 				v := part{phase: p.phase()}
@@ -238,7 +317,7 @@ func (p *explorePage) wall(g exploreSizes) {
 						})
 					}})
 				default:
-					p.series(on, v.bare)
+					p.series(on, v.bare, inset)
 				}
 			})
 		})
@@ -263,7 +342,7 @@ func (p *explorePage) holding() bool {
 	return v != nil && v.ask != p.ask()
 }
 
-func (p *explorePage) series(on *findings, bare bool) {
+func (p *explorePage) series(on *findings, bare bool, inset func() float32) {
 	in := s.Of()
 	if on.turn > 0 && !on.cascade {
 		in = arriving(on.way, 0, 0)
@@ -278,6 +357,8 @@ func (p *explorePage) series(on *findings, bare bool) {
 			wait = 0 // the rest of the page is there already
 		}
 		wall := showWall{desk: p.desk, key: p.key, facts: p.facts, open: p.openShow}
+		move := ui.Animate(&ui.Transition{Position: true, Animation: ui.Animation{Duration: enterTime, Ease: arrive}})
+		ui.Untrack(p.c.KeysDown) // Start tracking before the first Tab enters the grid.
 		p.showColumns(bare).Children(func() {
 			ui.ForStore(p.items.Get, func(v show) int { return v.entry.ID }, func(v *ui.Store[show]) {
 				in := entrance{style: s.Of()}
@@ -285,7 +366,16 @@ func (p *explorePage) series(on *findings, bare bool) {
 					in = arrival(0, 20, wait+tileStep*time.Duration(min(n%cols+2*(n/cols), 12)))
 					n++
 				}
-				wall.cell(v, bare, in)
+				cell := ui.Box().Style(s.MinWidth(0), move)
+				cell.Children(func() { wall.cell(v, bare, in) })
+				// Tab reveals the button up to the scroll view's edge. Keep the
+				// strip above it visible too, without following manual scrolling.
+				ui.Watch(cell.FocusWithin, func(focused, _ bool) {
+					if focused && p.c.KeyDown(ui.KeyTab) {
+						h := inset()
+						cell.Reveal(ui.Rect{Y: -h, H: h})
+					}
+				})
 			})
 		})
 		cascade = false
@@ -349,9 +439,9 @@ func (d *desk) exploreSearch() {
 		}
 		return s.Px(260)
 	})).Children(func() {
-		glyph(iconSearch, 16).Style(s.TextColor(muted))
+		glyph(iconSearch, 16).Style(s.TextColor(soft))
 		f := ui.TextInputBase(x.text).Placeholder("在 Bangumi 找番")
-		f.Label("搜索").Ref(&in).FocusRing(false).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13), s.TextColor(ink), s.PlaceholderColor(muted), s.Height(barHeight))
+		f.Label("搜索").Ref(&in).FocusRing(false).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13), s.TextColor(ink), s.PlaceholderColor(soft), s.Height(barHeight))
 		f.OnKey(func(e ui.KeyEvent) bool {
 			if e.Key == ui.KeyEscape && x.text.Peek() != "" {
 				x.seek("")

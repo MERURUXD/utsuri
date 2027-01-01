@@ -69,18 +69,22 @@ type logoKey struct {
 
 // artAnalysisCache caches decoded image analyses on the main thread.
 type artAnalysisCache struct {
-	backdrops map[string]backdropLook
-	covers    map[string]coverLook
-	logos     map[string]logoMeta
-	bitmaps   map[logoKey]*ui.Bitmap
+	backdrops        map[string]backdropLook
+	readingBackdrops map[string][]func(backdropLook)
+	covers           map[string]coverLook
+	readingCovers    map[string][]func(coverLook)
+	logos            map[string]logoMeta
+	bitmaps          map[logoKey]*ui.Bitmap
 }
 
 func newArtAnalysisCache() *artAnalysisCache {
 	return &artAnalysisCache{
-		backdrops: map[string]backdropLook{},
-		covers:    map[string]coverLook{},
-		logos:     map[string]logoMeta{},
-		bitmaps:   map[logoKey]*ui.Bitmap{},
+		backdrops:        map[string]backdropLook{},
+		readingBackdrops: map[string][]func(backdropLook){},
+		covers:           map[string]coverLook{},
+		readingCovers:    map[string][]func(coverLook){},
+		logos:            map[string]logoMeta{},
+		bitmaps:          map[logoKey]*ui.Bitmap{},
 	}
 }
 
@@ -105,7 +109,7 @@ func defaultCoverLook(t tone) coverLook {
 	return coverLook{
 		hue:       h,
 		sat:       sat,
-		hasHue:    true,
+		hasHue:    false, // the fallback wash is not a measured hue
 		lightWash: lightWash,
 		darkWash:  darkWash,
 		lightTop:  hsl(h, min(max(sat, 0.3), 0.5), 0.76),
@@ -433,53 +437,65 @@ func (d *desk) heroRequest() func() bool {
 	return func() bool { return current && d.ctx.Err() == nil }
 }
 
-// resolveBackdropLook reads the cached backdrop analysis or computes it off the main thread.
+// The header, artwork and accent may ask for the same picture in one
+// frame. Decode once, then let each view check its own lifetime on delivery.
+func analyzeOnce[T any](d *desk, file string, fallback tone, known map[string]T, pending map[string][]func(T), read func(string, tone) T, done func(T)) {
+	if cached, ok := known[file]; ok {
+		done(cached)
+		return
+	}
+	pending[file] = append(pending[file], done)
+	if len(pending[file]) > 1 {
+		return
+	}
+	d.run(func(context.Context) func() {
+		look := read(file, fallback)
+		return func() {
+			known[file] = look
+			callbacks := pending[file]
+			delete(pending, file)
+			for _, receive := range callbacks {
+				receive(look)
+			}
+		}
+	})
+}
+
+func (d *desk) backdropLook(file string, fallback tone, done func(backdropLook)) {
+	analyzeOnce(d, file, fallback, d.artCache.backdrops, d.artCache.readingBackdrops, analyzeBackdropFile, done)
+}
+
+func (d *desk) coverLook(file string, fallback tone, done func(coverLook)) {
+	analyzeOnce(d, file, fallback, d.artCache.covers, d.artCache.readingCovers, analyzeCoverFile, done)
+}
+
 func (d *desk) resolveBackdropLook(file string, fallback tone, out *ui.Signal[backdropLook], alive func() bool) {
 	if file == "" {
 		l, dk := washColors(0, 0, false, fallback)
 		out.Set(backdropLook{hue: unread, light: l, dark: dk})
 		return
 	}
-	if cached, ok := d.artCache.backdrops[file]; ok {
-		out.Set(cached)
-		return
-	}
-	d.run(func(context.Context) func() {
-		look := analyzeBackdropFile(file, fallback)
-		return func() {
-			d.artCache.backdrops[file] = look
-			if alive() {
-				out.Set(look)
-			}
+	d.backdropLook(file, fallback, func(look backdropLook) {
+		if alive() {
+			out.Set(look)
 		}
 	})
 }
 
-// resolveCoverLook reads the cached cover gradient analysis or computes it off the main thread.
 func (d *desk) resolveCoverLook(file string, fallback tone, out *ui.Signal[coverLook], alive func() bool) {
 	if file == "" {
 		out.Set(defaultCoverLook(fallback))
 		return
 	}
-	if cached, ok := d.artCache.covers[file]; ok {
-		// Home and history can ask while building a card. Keep a warm
-		// signal as is and publish any change outside the component body.
-		if out.Peek() != cached {
+	d.coverLook(file, fallback, func(look coverLook) {
+		// Home and history can ask while building a card. Publish
+		// a change outside the component body, even on a cache hit.
+		if out.Peek() != look && alive() {
 			d.c.Post(func() {
 				if d.ctx.Err() == nil && alive() {
-					out.Set(cached)
+					out.Set(look)
 				}
 			})
-		}
-		return
-	}
-	d.run(func(context.Context) func() {
-		look := analyzeCoverFile(file, fallback)
-		return func() {
-			d.artCache.covers[file] = look
-			if alive() {
-				out.Set(look)
-			}
 		}
 	})
 }
@@ -1054,7 +1070,7 @@ func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth
 			} else {
 				heroButton("在 Bangumi 查看", iconExternal, !compact, open).Disabled(unavailable).Style(s.MarginRight(8))
 			}
-			iconButton("更多", iconMore, 44, nil).Menu(func(menu *ui.Menu) { d.collectionItems(menu, current) })
+			iconButton("更多", iconMore, barHeight, nil).Menu(func(menu *ui.Menu) { d.collectionItems(menu, current) })
 		})
 		d.heroStatusLine(view.Peek(), episodeResume{}, compact, false)
 	})
@@ -1103,7 +1119,7 @@ func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int
 		if all {
 			watchLabel = "全部标记为未看"
 		}
-		iconButton("更多", iconMore, 44, nil).Menu(func(menu *ui.Menu) {
+		iconButton("更多", iconMore, barHeight, nil).Menu(func(menu *ui.Menu) {
 			d.seasonCollectionMenu(menu, v, tab.Peek())
 			menu.Item(watchLabel).Disabled(c.Episodes == 0).OnClick(func() { d.watchAll(c.Series.ID, !all) })
 			menu.Item("从第 1 集重看").Disabled(c.Playable == 0).OnClick(func() { d.playFirst(v) })
