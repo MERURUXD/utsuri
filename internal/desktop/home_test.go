@@ -787,11 +787,13 @@ func TestHomeLateLogoDoesNotOverprintTitle(t *testing.T) {
 	const title = "海雾与口琴"
 	r := newRig(t, title)
 	file := writeSolidPNG(t, r.dir, "night.png", 320, 180, color.NRGBA{8, 12, 40, 255})
+	r.desk.requests.Wait()
 	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
 		return domain.Artwork{Backdrop: file}, nil
 	}
 	r.SetDark(true)
 	r.see("开始播放")
+	r.reload()
 	id := r.desk.shelf.Peek().cards[0].Series.ID
 	r.until("dark backdrop", func() bool { return r.desk.sceneLook(id).backdrop.Peek().darkLeft })
 	r.rest()
@@ -830,6 +832,7 @@ func TestHomePictureStaysOnTheSeriesPage(t *testing.T) {
 	r := newRig(t, "海雾与口琴")
 	id := seriesByTitle(t, r.app, "海雾与口琴").Series.ID
 	file := writeSolidPNG(t, r.dir, "night.png", 320, 180, color.NRGBA{8, 12, 40, 255})
+	r.desk.requests.Wait()
 	r.desk.calls.artworkAvailable = func() bool { return true }
 	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
 		return domain.Artwork{Backdrop: file}, nil

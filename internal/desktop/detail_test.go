@@ -130,6 +130,7 @@ func TestDetailThreeStatesAndBlurToggle(t *testing.T) {
 
 	var curArt domain.Artwork
 	var mu sync.Mutex
+	r.desk.requests.Wait()
 	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -237,6 +238,7 @@ func TestDetailDarkPictureInLightThemeAndLogoRules(t *testing.T) {
 	if ok, err := r.app.SaveMetadata(t.Context(), m, "", nil); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
+	r.desk.requests.Wait()
 	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
 		return domain.Artwork{Backdrop: darkBackdrop, Logos: []string{badLogo, tallLogo}}, nil
 	}
@@ -687,6 +689,8 @@ func TestAccentPrefersBackdropOverCover(t *testing.T) {
 	id := r.desk.shelf.Peek().cards[0].Series.ID
 	// Green backdrop -> green accent hue (~120 deg) when AccentFromCover is enabled.
 	greenBP := writeSolidPNG(t, r.dir, "green_bp.png", 160, 90, color.NRGBA{R: 30, G: 210, B: 60, A: 255})
+	// Home can still be reading artwork when its titles first appear.
+	r.desk.requests.Wait()
 	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
 		return domain.Artwork{Backdrop: greenBP}, nil
 	}

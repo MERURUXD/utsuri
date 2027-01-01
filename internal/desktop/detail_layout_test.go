@@ -68,6 +68,7 @@ func TestDetailNightImageBehindExpandedSummary(t *testing.T) {
 	r.see("最近添加")
 	id := r.desk.shelf.Peek().cards[0].Series.ID
 	file := writeSolidPNG(t, r.dir, "night.png", 320, 180, color.NRGBA{R: 8, G: 12, B: 40, A: 255})
+	r.desk.requests.Wait()
 	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
 		return domain.Artwork{Backdrop: file}, nil
 	}
@@ -137,6 +138,7 @@ func TestDetailBrightBackdropContrast(t *testing.T) {
 	r.see("最近添加")
 	id := r.desk.shelf.Peek().cards[0].Series.ID
 	file := writeSolidPNG(t, r.dir, "snow.png", 320, 180, color.NRGBA{255, 255, 255, 255})
+	r.desk.requests.Wait()
 	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
 		return domain.Artwork{Backdrop: file}, nil
 	}
