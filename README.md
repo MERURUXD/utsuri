@@ -6,11 +6,14 @@
 
 ## 安装与更新
 
-首版面向 Apple 芯片的 Mac，需要 macOS 14 或更新版本。发布后可从 [GitHub Releases](https://github.com/MERURUXD/utsuri/releases) 下载 `arm64.dmg`，将 Utsuri 拖入可写的「应用程序」文件夹，再从那里打开。安装包自带 libmpv、ffprobe 和所需的动态库，播放和扫描都不需要 Homebrew。
+需要 Apple 芯片的 Mac 和 macOS 14 或更新版本。打开 DMG，把应用拖入可写的「应用程序」文件夹，再从那里打开。应用自带 libmpv、ffprobe 和所需的动态库，播放和扫描都不需要 Homebrew。
 
-在「Utsuri → 检查更新…」或「设置 → 通用 → 软件更新」查看新版本和更新内容。默认只手动检查。可以单独开启自动检查，再选择是否自动下载安装。安装完成后可以立即重启，也可以等下次打开。应用会验证更新包的签名。从只读磁盘映像运行、使用开发版或早期未接入更新的版本时，请手动安装。
+- [下载 Utsuri Dev](https://github.com/MERURUXD/utsuri/releases/download/dev/utsuri-dev-arm64.dmg) · [开发版说明](https://github.com/MERURUXD/utsuri/releases/tag/dev)。跟随 main 滚动更新，可能包含尚未稳定的功能。可以和稳定版并装，媒体库、设置和更新渠道各自独立。
+- 稳定版发布后，可在 [GitHub Releases](https://github.com/MERURUXD/utsuri/releases) 下载。稳定版只接收正式更新。
 
-未经过 Apple 公证的版本可能被 macOS 阻止打开。请确认来源和校验值，不要关闭系统安全保护。更新签名只能验证后续更新，不能替代首次下载时的身份验证。
+从应用菜单选择「检查更新…」，或前往「设置 → 通用 → 软件更新」查看新版本和更新内容。默认只手动检查。可以单独开启自动检查，再选择是否自动下载安装。安装完成后可以立即重启，也可以等下次打开。应用会验证更新包的签名。从只读磁盘映像或源码运行时无法就地更新。
+
+Utsuri Dev 使用 ad hoc 签名，未经 Apple 公证，macOS 可能阻止首次打开。请确认从本仓库下载，在下载目录运行 `shasum -a 256 utsuri-dev-arm64.dmg`，与 [SHA256SUMS](https://github.com/MERURUXD/utsuri/releases/download/dev/SHA256SUMS) 中同名文件的校验值核对。遇到安全提示时请参阅 [Apple 的说明](https://support.apple.com/zh-cn/102445)，不要关闭系统安全保护。更新签名只能验证后续更新。
 
 ## 现在能做什么
 
@@ -110,6 +113,16 @@ scripts/release.sh preview 0.1.0
 ```
 
 可以从尚未提交的已跟踪文件构建。脚本使用一次性更新密钥和 ad hoc 签名，结果放在新建的 `dist/preview-v0.1.0.*` 目录。直接打开其中的 `Rehearsal.app`，检查更新、安装并重启，即可验证从预览版升级到 0.1.0。保留同目录的清单和压缩包。预览版只读取本地更新，默认使用独立的 `utsuri-preview` 资料目录。不要分发预览产物。
+
+### Dev 滚动发布
+
+每次推送 main 都会触发 [Utsuri Dev 工作流](https://github.com/MERURUXD/utsuri/actions/workflows/dev.yml)。它先用随包播放器运行检查，再打包、签名，最后更新同一个 `dev` 预发布和标签。连续推送时只发布仍在 main 顶端的版本。版本号在 `mygo.json` 的版本后追加 `-dev.<提交总数>`，因此构建需要完整 Git 历史。
+
+GitHub 托管的 Mac 如果没有硬件加速的 OpenGL 3.2，检查摘要会列出无法运行的 5 个画面测试。真实 libmpv 播放、跳转、字幕、音轨和观看记录仍会测试。请在支持硬件加速的 Mac 上运行 `scripts/release.sh verify` 验证画面、缩放和超分。
+
+工作流使用仅允许 main 的 GitHub 环境 `dev`。环境变量 `UTSURI_DEV_UPDATE_PUBLIC_KEY` 对应公钥，环境 Secret `UTSURI_DEV_UPDATE_KEY` 对应私钥。单独备份这对密钥并沿用，切勿与正式版混用。用 `scripts/release.sh dev` 在本地构建时，脚本从仓库外的 `~/.config/utsuri/dev-update-keys/` 或 `UTSURI_DEV_UPDATE_KEYS` 读取开发版密钥，不上传文件。
+
+更新归档按版本命名。工作流校验新附件后才切换安装包和清单，保留上一版归档以便已开始的更新完成。发布失败时可在 Actions 重跑，已发布的同一提交不会重复发布。
 
 ### 正式版本
 
