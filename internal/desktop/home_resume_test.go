@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"utsuri/internal/app"
 	"utsuri/internal/settings"
 	"utsuri/internal/watch"
@@ -100,11 +98,10 @@ func TestHomeResumeEarlierProgressOnNextEpisode(t *testing.T) {
 	r.desk.set(func(s *settings.Settings) { s.Resume = true })
 	r.rest()
 	r.press("更多")
-	r.Advance(menuTime)
-	if !r.shows("从头播放") {
-		t.Errorf("missing restart action: %q", r.Texts())
+	if !r.menuHas("从头播放") {
+		t.Errorf("missing restart action: %q", r.Menu())
 	}
-	r.Key(0, ui.KeyEscape)
+	r.CloseMenu()
 	r.rest()
 	r.press("继续播放")
 	m := nextMock(r)

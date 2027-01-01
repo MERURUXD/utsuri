@@ -115,7 +115,7 @@ func assignDetailFields(f *assignForm, send func()) {
 	assignField("季", 72, func() ui.Element { return ui.TextInputBase(f.season).OnSubmit(send).Element })
 	assignField("集", 84, func() ui.Element { return ui.TextInputBase(f.number).OnSubmit(send).Element })
 	assignField("类型", 0, func() ui.Element {
-		return ui.SelectNamed(f.kind, episodeKinds, kindName)
+		return selectMenu(f.kind, func() []string { return episodeKinds }, kindName)
 	})
 }
 

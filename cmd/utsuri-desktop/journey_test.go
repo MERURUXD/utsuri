@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
@@ -48,6 +49,8 @@ type journey struct {
 	files    testmedia.Library
 	close    func()
 	pictures map[[2]int]int
+	popup    []*mygo.MenuItem
+	dismiss  func()
 }
 
 func check(t *testing.T, err error) {
@@ -106,6 +109,9 @@ func launch(t *testing.T, data string, video mpv.Video, network transport) *jour
 			}
 			return s
 		},
+		PopupMenu: func(items []*mygo.MenuItem, _ ui.Point, closed func()) {
+			j.popup, j.dismiss = items, closed
+		},
 		PickFolder: func() string { return j.files.Media }, PickSubtitle: func() string { return "" },
 		Reveal: func(string) {}, ToggleFullScreen: func() {}, OpenSettings: func() {}, ShowMain: func() {},
 	})
@@ -140,6 +146,30 @@ func (j *journey) click(s string) {
 	// Finish transitions on the simulated UI clock before hit testing.
 	j.Advance(500 * time.Millisecond)
 	check(j.T, j.Click(s))
+}
+
+// Find by section because subtitles and audio can share a language label.
+func (j *journey) popupRadio(button, section string, match func(string) bool) *mygo.MenuItem {
+	j.Helper()
+	j.click(button)
+	j.until(button+" menu", func() bool { return j.dismiss != nil })
+	var group string
+	for _, item := range j.popup {
+		if item.Disabled {
+			group = item.Label
+		} else if item.Type == mygo.MenuItemRadio && group == section && match(item.Label) {
+			return item
+		}
+	}
+	j.Fatalf("no matching %s choice in %s", section, button)
+	return nil
+}
+
+func (j *journey) closePopup() {
+	j.Helper()
+	j.dismiss()
+	j.popup, j.dismiss = nil, nil
+	j.Frame()
 }
 
 func (j *journey) add(offline bool) {
@@ -248,8 +278,9 @@ func TestJourneyWatch(t *testing.T) {
 	checkWatch(h, false)
 	j.click("立即播放")
 	j.playing()
-	j.click("倍速")
-	j.click("3×")
+	speed := j.popupRadio("倍速", "", func(label string) bool { return label == "3×" })
+	speed.Click(speed, nil)
+	j.closePopup()
 	j.until("triple speed", func() bool { return j.HasText("3×") && !j.HasText("1.5×") })
 	j.see("灯塔来信，已看完")
 	next := j.history()
@@ -464,24 +495,22 @@ func TestJourneyVersionsAndTracks(t *testing.T) {
 	j.open("灯塔来信")
 	j.playing()
 	id := j.history().AssetID
-	j.click("字幕和音轨")
-	j.see("音轨")
-	// A subtitle may have the same language label as an audio track.
-	// The off switch separates the subtitle choices above from audio below.
-	j.Advance(500 * time.Millisecond)
-	off := j.radio("subtitle switch", func(a ui.AccessInfo) bool { return a.Name == "关闭" })
-	choose := func(what string, match func(ui.AccessInfo) bool) {
+	choose := func(section string, match func(string) bool) {
 		t.Helper()
-		row := j.radio(what, match)
-		j.ClickAt(row.Bounds.Center())
-		j.radio(what+" selected", func(a ui.AccessInfo) bool { return a.Checked && match(a) })
+		item := j.popupRadio("字幕和音轨", section, match)
+		item.Click(item, nil)
+		j.closePopup()
+		// Reopen after the command, checking a fresh snapshot from mpv.
+		selected := j.popupRadio("字幕和音轨", section, match)
+		if !selected.Checked {
+			t.Fatalf("%s: %q not selected", section, selected.Label)
+		}
+		j.closePopup()
 	}
-	choose("English audio", func(a ui.AccessInfo) bool { return a.Bounds.Y > off.Bounds.Y && strings.HasPrefix(a.Name, "英语") })
-	choose("subtitles off", func(a ui.AccessInfo) bool { return a.Name == "关闭" })
-	choose("embedded subtitles", func(a ui.AccessInfo) bool {
-		return a.Bounds.Y < off.Bounds.Y && !strings.HasSuffix(a.Name, "（外挂）")
-	})
-	choose("external subtitles", func(a ui.AccessInfo) bool { return strings.HasSuffix(a.Name, "（外挂）") })
+	choose("音轨", func(label string) bool { return strings.HasPrefix(label, "英语") })
+	choose("字幕", func(label string) bool { return label == "关闭" })
+	choose("字幕", func(label string) bool { return label != "关闭" && !strings.HasSuffix(label, "（外挂）") })
+	choose("字幕", func(label string) bool { return strings.HasSuffix(label, "（外挂）") })
 	prefs, err := j.db.Prefs(t.Context(), id)
 	check(t, err)
 	if prefs.AudioLang != "eng" || prefs.SubtitleOff || filepath.Ext(prefs.SubtitlePath) != ".ass" {

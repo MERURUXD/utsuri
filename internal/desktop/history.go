@@ -226,9 +226,9 @@ func (d *desk) clearHistory() {
 func (d *desk) historyTools() {
 	ask := ui.NewSignal(false)
 	ui.Show(func() bool { v := d.history.list.Get(); return v != nil && len(v.plays) > 0 }, func() {
-		iconButton("更多", iconMore, barHeight, nil).PopoverMenuButton(func(m *ui.Menu) {
+		iconButton("更多", iconMore, barHeight, nil).Menu(func(m *ui.Menu) {
 			m.Item("清空观看历史…").Danger().OnClick(func() { ask.Set(true) })
-		}, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
+		})
 	})
 	ui.AlertDialog(ask, "清空观看历史？", "不影响观看进度，清空后无法恢复",
 		ui.AlertButton{Label: "取消"},

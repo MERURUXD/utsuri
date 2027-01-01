@@ -130,6 +130,7 @@ func run() (err error) {
 		App: app.New(deps), Settings: prefs, Logger: log,
 		OpenBrowser: mygo.Shell.OpenExternal,
 		Schedule:    schedule.New(*data, &http.Client{Timeout: 20 * time.Second}),
+		PopupMenu:   w.popupMenu,
 		Screen:      screens.get, PickFolder: w.pickFolder, PickSubtitle: w.pickSubtitle,
 		Reveal: mygo.Shell.ShowItemInFolder, ToggleFullScreen: func() { w.main.ToggleFullScreen() }, OpenSettings: w.settings, ShowMain: func() { w.main.Focus() },
 		KeepAwake:  func() func() { return mygo.Power.KeepAwake("Utsuri 正在播放视频", true) },
@@ -227,6 +228,20 @@ func (w *windows) open() {
 	w.main.OnClosed(func() {
 		if w.prefs != nil {
 			w.prefs.Close()
+		}
+	})
+}
+
+// Run the native tracking loop outside the input handler so the window
+// can still render playback updates. PopupAt also returns on Escape.
+func (w *windows) popupMenu(items []*mygo.MenuItem, at ui.Point, closed func()) {
+	mygo.App.WhenReady(func() {
+		if w.main.IsDestroyed() {
+			return
+		}
+		mygo.NewMenu(items).PopupAt(w.main, int(at.X), int(at.Y))
+		if !w.main.IsDestroyed() {
+			w.main.Update(closed)
 		}
 	})
 }

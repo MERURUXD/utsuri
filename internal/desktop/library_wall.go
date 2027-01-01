@@ -460,31 +460,31 @@ func (p *wallPage) wallCover(it *ui.Store[wallItem]) {
 // wallTools holds what sets the page up, which is seldom needed.
 func (d *desk) wallTools() {
 	open := ui.NewSignal(false)
-	b := roundButton("海报大小、排序、媒体库文件夹", iconMore, barHeight, dressing{dress: glassy, open: open.Get}, func() { open.Set(!open.Peek()) }).HasPopup(ui.PopupMenu)
-	floating(b, open, ui.Placement{Align: s.End}, 240, func() {
-		line("显示搁置和抛弃", "", func() { toggle(d.showHidden, "显示搁置和抛弃") })()
-		heading("海报大小")
-		size := ui.NewSignal(float64(d.prefs.Peek().PosterWidth))
-		ui.Row().Style(s.Height(36), s.NoShrink(true), s.Padding(0, 10), s.Gap(10)).Children(func() {
-			glyph(iconGrid, 13)
-			slider(size, 160, 280, ui.SliderOptions{Step: 10}).Label("海报大小").Style(s.Grow(1)).OnChange(func() {
-				v := int(size.Peek())
-				d.set(func(p *settings.Settings) { p.PosterWidth = v })
-			})
-			glyph(iconGrid, 18)
-		})
-		heading("同一季按")
+	b := roundButton("海报大小、排序、媒体库文件夹", iconMore, barHeight, dressing{dress: glassy, open: open.Get}, nil)
+	b.Menu(func(m *ui.Menu) {
+		m.Item("显示搁置和抛弃").Checked(d.showHidden.Peek()).OnClick(func() { d.showHidden.Set(!d.showHidden.Peek()) })
+		m.Item("海报大小…").OnClick(func() { open.Set(true) })
+		m.Separator()
+		m.Item("同一季按").Disabled(true)
 		for _, v := range []struct {
 			name string
 			sort domain.SeriesSort
 		}{{"最近观看", domain.SortRecentWatch}, {"最近添加", domain.SortRecentAdded}, {"番名", domain.SortTitle}} {
-			option(v.name, func() bool { return d.sort.Get() == v.sort }, func() { d.sort.Set(v.sort) }, nil)
+			m.Item(v.name).Radio(d.sort.Peek() == v.sort).OnClick(func() { d.sort.Set(v.sort) })
 		}
-		ui.Box().Style(s.Height(1), s.NoShrink(true), s.Margin(6, 10), s.Background(hairline))
-		ui.ButtonBase().OnClick(func() { open.Set(false); d.open(route{page: pageFolders}) }).Style(
-			s.Height(36), s.Padding(0, 10), s.Gap(10), s.Radius(10), s.Justify(s.Start), s.NoShrink(true), s.Width(s.Fill), fadeColors, s.Hover(s.Background(wash))).Children(func() {
-			glyph(iconFolders, 18)
-			ui.Text("媒体库文件夹").Style(s.FontWeight(s.Medium), cut)
+		m.Separator()
+		m.Item("媒体库文件夹").OnClick(func() { d.open(route{page: pageFolders}) })
+	})
+	floating(b, open, ui.Placement{Align: s.End}, 240, func() {
+		heading("海报大小")
+		size := ui.NewSignal(float64(d.prefs.Peek().PosterWidth))
+		ui.Row().Style(s.Height(36), s.NoShrink(true), s.Padding(0, 10), s.Gap(10)).Children(func() {
+			glyph(iconGrid, 13)
+			slider(size, 160, 280, ui.SliderOptions{Step: 10}).Label("海报大小").AutoFocus().Style(s.Grow(1)).OnChange(func() {
+				v := int(size.Peek())
+				d.set(func(p *settings.Settings) { p.PosterWidth = v })
+			})
+			glyph(iconGrid, 18)
 		})
 	})
 }

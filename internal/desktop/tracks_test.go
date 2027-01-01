@@ -78,23 +78,23 @@ func TestTrackMenuAudioSubtitlesAndDelay(t *testing.T) {
 	r.rest()
 
 	// Open the track menu and inspect both subtitle and audio sections.
-	r.press("字幕和音轨")
-	r.Advance(menuTime)
-	r.see("简体，简体")
-	r.see("日语，日文")
-	r.see("英语（外挂）")
-	r.see("音轨")
-	r.see("英语，配音")
+	r.openPopup("字幕和音轨")
+	r.popupItem("简体，简体")
+	r.popupItem("日语，日文")
+	r.popupItem("英语（外挂）")
+	r.popupItem("音轨")
+	r.popupItem("英语，配音")
 
 	// Switch subtitle to Japanese.
-	r.press("日语，日文")
+	r.choosePopup("日语，日文")
 	r.until("Japanese subtitle selected", func() bool {
 		ts, _ := m.Tracks(t.Context())
 		return slices.ContainsFunc(ts, func(tr playback.Track) bool { return tr.ID == "s2" && tr.Selected })
 	})
 
 	// Turn subtitles off.
-	r.press("关闭")
+	r.openPopup("字幕和音轨")
+	r.choosePopup("关闭")
 	r.until("subtitles turned off", func() bool {
 		ts, _ := m.Tracks(t.Context())
 		return !slices.ContainsFunc(ts, func(tr playback.Track) bool { return tr.Kind == playback.TrackSubtitle && tr.Selected })
@@ -111,7 +111,8 @@ func TestTrackMenuAudioSubtitlesAndDelay(t *testing.T) {
 	})
 
 	// Attach the discovered English external sidecar.
-	r.press("英语（外挂）")
+	r.openPopup("字幕和音轨")
+	r.choosePopup("英语（外挂）")
 	r.until("external sidecar loaded", func() bool {
 		ts, _ := m.Tracks(t.Context())
 		return slices.ContainsFunc(ts, func(tr playback.Track) bool { return tr.External && tr.Selected && tr.Language == "en" })
@@ -122,7 +123,8 @@ func TestTrackMenuAudioSubtitlesAndDelay(t *testing.T) {
 	})
 
 	// Switch audio track to English.
-	r.press("英语，配音")
+	r.openPopup("字幕和音轨")
+	r.choosePopup("英语，配音")
 	r.until("English audio selected", func() bool {
 		ts, _ := m.Tracks(t.Context())
 		return slices.ContainsFunc(ts, func(tr playback.Track) bool { return tr.ID == "a2" && tr.Selected })
@@ -133,13 +135,15 @@ func TestTrackMenuAudioSubtitlesAndDelay(t *testing.T) {
 	})
 
 	// Nudge subtitle delay forward twice (+0.2 s) and back once (+0.1 s).
-	r.press("字幕延后")
-	r.press("字幕延后")
-	r.see("0.2 秒")
+	r.openPopup("字幕和音轨")
+	r.choosePopup("字幕延后")
+	r.choosePopup("字幕延后")
+	r.popupItem("字幕延迟　0.2 秒")
 	r.until("delay +200ms in engine", func() bool { return m.State().SubtitleDelay == 200*time.Millisecond })
 
-	r.press("字幕提前")
-	r.see("0.1 秒")
+	r.choosePopup("字幕提前")
+	r.popupItem("字幕延迟　0.1 秒")
+	r.closePopup()
 	r.until("delay +100ms in engine", func() bool { return m.State().SubtitleDelay == 100*time.Millisecond })
 	r.until("delay persisted in store", func() bool {
 		pr, err := r.app.Prefs(t.Context(), assetID)
@@ -161,15 +165,15 @@ func TestTrackMenuFollowsFile(t *testing.T) {
 				}
 			}
 			wakePlayerControls(r)
-			r.press("字幕和音轨")
-			r.see("英语（外挂）")
-			seeExact(r, "音轨")
-			r.Advance(menuTime)
+			r.openPopup("字幕和音轨")
+			r.popupItem("英语（外挂）")
+			r.popupItem("音轨")
 			var want string
 			switch change {
 			case "episode":
-				r.press("字幕延后")
+				r.choosePopup("字幕延后")
 				r.until("first delay", func() bool { return m.State().SubtitleDelay == 100*time.Millisecond })
+				r.closePopup()
 				r.Key(0, ui.KeyN)
 				r.until("second file opening", func() bool { return len(m.State().Opens) == 2 && p.snap.Peek().Index == 1 })
 				if v := p.tracks.Peek(); p.hold.Peek() != 0 || len(v.files) != 0 || len(v.tracks) != 0 || p.delay.Peek() != 0 {
@@ -189,11 +193,17 @@ func TestTrackMenuFollowsFile(t *testing.T) {
 				files := p.tracks.Peek().files
 				return len(files) == 1 && files[0].Path == want && p.bill.Peek() != nil && p.bill.Peek().key == p.snap.Peek().Item.Path
 			})
-			if change == "episode" {
-				r.press("字幕和音轨")
-				r.Advance(menuTime)
+			if change == "sidecar" {
+				// The open system menu is a snapshot. Ignore its stale path.
+				r.choosePopup("英语（外挂）")
+				r.Key(0, ui.KeyM)
+				r.until("commands drained", func() bool { return m.State().Muted })
+				if ts, _ := m.Tracks(t.Context()); slices.ContainsFunc(ts, func(t playback.Track) bool { return t.External }) {
+					t.Fatal("attached the old sidecar")
+				}
 			}
-			r.press("英语（外挂）")
+			r.openPopup("字幕和音轨")
+			r.choosePopup("英语（外挂）")
 			id := p.bill.Peek().ep.Assets[0].Asset.ID
 			var saved domain.AssetPrefs
 			r.until("subtitle choice saved", func() bool {
@@ -222,9 +232,8 @@ func TestTrackMenuLatePicker(t *testing.T) {
 		release = holdPlayerCommands(p)
 		return path
 	}
-	r.press("字幕和音轨")
-	r.Advance(menuTime)
-	r.press("添加字幕文件…")
+	r.openPopup("字幕和音轨")
+	r.choosePopup("添加字幕文件…")
 	r.until("second episode playing", func() bool { return p.playing() && p.snap.Peek().Index == 1 })
 	release()
 	r.Key(0, ui.KeyM)
@@ -252,12 +261,11 @@ func TestTrackMenuSubtitlePickerEdges(t *testing.T) {
 	_, m := startMedia(r, h)
 	r.rest()
 
-	r.press("字幕和音轨")
-	r.Advance(menuTime)
+	r.openPopup("字幕和音轨")
 
 	// Cancelled picker returns "" and adds nothing.
 	picked = ""
-	r.press("添加字幕文件…")
+	r.choosePopup("添加字幕文件…")
 	r.Advance(100 * time.Millisecond)
 	if ts, _ := m.Tracks(t.Context()); len(ts) != 0 {
 		t.Fatalf("cancelled picker added tracks: %+v", ts)
@@ -269,7 +277,8 @@ func TestTrackMenuSubtitlePickerEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	picked = subFile
-	r.press("添加字幕文件…")
+	r.openPopup("字幕和音轨")
+	r.choosePopup("添加字幕文件…")
 	r.until("picked subtitle loaded", func() bool {
 		ts, _ := m.Tracks(t.Context())
 		return slices.ContainsFunc(ts, func(tr playback.Track) bool { return tr.External && tr.Title == "extra.srt" && tr.Selected })
@@ -282,9 +291,8 @@ func TestTrackMenuSubtitlePickerEdges(t *testing.T) {
 	failNext = domain.E(domain.CodeOpenFailed, "bad subtitle", nil)
 	_, m2 := startMedia(r, h)
 	wakePlayerControls(r)
-	r.press("字幕和音轨")
-	r.Advance(menuTime)
-	r.press("添加字幕文件…")
+	r.openPopup("字幕和音轨")
+	r.choosePopup("添加字幕文件…")
 	r.see("文件可能已损坏或未下载完")
 	if ts, _ := m2.Tracks(t.Context()); len(ts) != 0 {
 		t.Fatalf("failed subtitle load added track: %+v", ts)
@@ -351,22 +359,14 @@ func TestDetailVersionsAndPlayFirst(t *testing.T) {
 
 	// Pick the 720p version (without a release group, falls back to filename)
 	// and verify the offline version is disabled with "硬盘未连接".
-	r.press("3 个版本")
-	r.Advance(menuTime)
-	r.see("甲组")
-	r.see("海雾与口琴 - 01 [720p AVC].mkv")
-	r.see("硬盘未连接")
-	offlineFound := false
-	for _, a := range r.AccessAll() {
-		if strings.HasPrefix(a.Name, "丙组") && a.Disabled {
-			offlineFound = true
-			break
-		}
+	r.openPopup("3 个版本")
+	if item := r.popupItem("甲组"); !strings.Contains(item.Subtitle, "1080p") {
+		t.Fatal("missing quality", item)
 	}
-	if !offlineFound {
-		t.Fatalf("offline version 丙组 should be disabled in %+v", r.Texts())
+	if item := r.popupItem("丙组"); !item.Disabled || !strings.Contains(item.Subtitle, "硬盘未连接") {
+		t.Fatal("missing offline status", item)
 	}
-	r.press("海雾与口琴 - 01 [720p AVC].mkv")
+	r.choosePopup("海雾与口琴 - 01 [720p AVC].mkv")
 	m := <-r.mocks
 	r.until("opened 720p version", func() bool {
 		opens := m.State().Opens
@@ -380,8 +380,7 @@ func TestDetailVersionsAndPlayFirst(t *testing.T) {
 
 	// Use More -> 从第 1 集重看 (playFirst) to restart from episode 1 at 0:00.
 	r.press("更多")
-	r.Advance(menuTime)
-	r.press("从第 1 集重看")
+	r.chooseMenu("从第 1 集重看")
 	m2 := <-r.mocks
 	r.until("playFirst opened episode 1 from start", func() bool {
 		opens := m2.State().Opens
@@ -455,4 +454,38 @@ func TestPlayerListMenuJumpAndSwitchVersion(t *testing.T) {
 	r.press("选集")
 	r.Advance(menuTime)
 	r.see("文件待确认")
+}
+
+func TestTrackMenuDoesNotOpenAfterFocusMoves(t *testing.T) {
+	r, p, m := heldPlayer(t)
+	wakePlayerControls(r)
+	release := holdPlayerCommands(p)
+	r.press("字幕和音轨")
+	if err := r.Focus("倍速"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	r.Key(0, ui.KeyM)
+	r.until("commands drained", func() bool { return m.State().Muted })
+	r.Frame()
+	if r.popup.close != nil || p.hold.Peek() != 0 || !r.Focused("倍速") {
+		t.Fatal("late track list opened over another control")
+	}
+}
+
+func TestTrackMenuIgnoresPreviousEpisode(t *testing.T) {
+	r, p, m := heldPlayer(t)
+	wakePlayerControls(r)
+	r.openPopup("字幕和音轨")
+	p.advance()
+	r.until("next file", func() bool { return len(m.State().Opens) == 2 && p.snap.Peek().Index == 1 })
+	emitPlayerEvent(t, m, playback.EventLoaded, playback.OutcomeNone)
+	r.until("playing", p.playing)
+	r.choosePopup("字幕延后")
+	r.closePopup()
+	r.Key(0, ui.KeyM)
+	r.until("commands drained", func() bool { return m.State().Muted })
+	if p.delay.Peek() != 0 || m.State().SubtitleDelay != 0 || p.hold.Peek() != 0 {
+		t.Fatal("old menu changed the next episode")
+	}
 }

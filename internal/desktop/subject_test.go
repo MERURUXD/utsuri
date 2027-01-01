@@ -323,16 +323,18 @@ func TestListedActionsDuringLoad(t *testing.T) {
 		t.Errorf("replacing the reserved synopsis moved the title from %v to %v", title.Y, y)
 	}
 	r.press("更多")
-	r.see("搁置")
+	if !r.menuHas("搁置") {
+		t.Fatal(r.Menu())
+	}
 	close(episodes)
 	r.until("episode data", func() bool { return len(r.desk.details[listed(7)].meta.Episodes) == 1 })
 	close(art)
 	r.until("backdrop", func() bool { return r.desk.backdropFor(listed(7)) == file })
 	r.rest()
-	if !r.HasText("搁置") {
+	if !r.menuHas("搁置") {
 		t.Error("loading dismissed the collection menu")
 	} else {
-		r.Key(0, ui.KeyEscape)
+		r.CloseMenu()
 	}
 	check("episodes and artwork")
 }

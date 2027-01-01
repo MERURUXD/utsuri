@@ -239,11 +239,14 @@ func TestMediaUpscale(t *testing.T) {
 	r.see("开始播放")
 	w := ui.NewTester(r.desk.SettingsView, 560, 620)
 	defer w.Close()
-	for _, label := range []string{"播放", "默认超分", "标准"} {
+	for _, label := range []string{"播放", "默认超分"} {
 		if err := w.Click(label); err != nil {
 			t.Fatal(err)
 		}
 		w.Advance(time.Second)
+	}
+	if err := w.ChooseMenuItem("标准"); err != nil {
+		t.Fatal(err)
 	}
 	if got := r.prefs.Get().Upscale; got != "standard" {
 		t.Fatalf("saved default %q", got)
@@ -265,12 +268,11 @@ func TestMediaUpscale(t *testing.T) {
 	p, m := startMedia(r, h)
 	r.until("default tier", func() bool { return m.State().Upscale == playback.UpscaleStandard })
 	r.Advance(time.Second)
-	r.press("超分")
-	r.Advance(menuTime)
-	if row, ok := r.AccessNamed("标准"); !ok || !row.Checked {
+	r.openPopup("超分")
+	if row := r.popupItem("标准"); !row.Checked {
 		t.Fatal("default not selected", row)
 	}
-	r.press("修复线条")
+	r.choosePopup("修复线条")
 	r.until("new tier", func() bool { return m.State().Upscale == playback.UpscaleRestore })
 	p.c.Post(func() { p.speed(0.75) })
 	r.until("long speed", func() bool { return h.info.Rate == 0.75 })
@@ -293,7 +295,12 @@ func TestMediaUpscale(t *testing.T) {
 		v.UpscaleActive = playback.UpscaleLight
 		p.apply(playback.Update{Kind: playback.UpdateSettings, Snapshot: v})
 	})
-	r.see("超分已降至省电")
+	r.Frame()
+	r.openPopup("超分")
+	if item := r.popupItem("修复线条"); !item.Checked || item.Subtitle != "超分已降至省电" {
+		t.Fatal("missing reduced tier", item)
+	}
+	r.closePopup()
 	p.c.Post(func() { p.restart(app.PlayRequest{Path: filepath.Join(r.dir, "片段.mkv")}) })
 	r.until("second engine", func() bool { return h.info.Title == "片段.mkv" })
 	next := <-r.mocks

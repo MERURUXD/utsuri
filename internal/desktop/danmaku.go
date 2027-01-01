@@ -410,7 +410,7 @@ func (d *desk) danmakuSettings() {
 }
 
 func (p *player) danmakuMenu() {
-	b := iconButtonText("弹幕", func() string { return "弹幕" })
+	b := p.iconButtonText("弹幕", func() string { return "弹幕" })
 	p.menuPanel(b, 376, func(shut func()) {
 		playerMenuGroup().Children(func() { p.danmakuSourceSection(shut) })
 		p.showDanmaku()()

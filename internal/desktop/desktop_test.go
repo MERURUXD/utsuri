@@ -79,6 +79,7 @@ type rig struct {
 	app   *app.App
 	desk  *Desk
 	mocks chan *playback.Mock
+	popup testPopup
 	prefs *settings.Store
 	dir   string
 }
@@ -142,7 +143,8 @@ func newRigWith(t *testing.T, configure func(*app.Deps, string), names ...string
 		}
 	}
 	r.desk = New(Host{
-		App: r.app, Settings: prefs, Logger: log, Schedule: schedule.New(dir, http.DefaultClient),
+		PopupMenu: r.showPopup,
+		App:       r.app, Settings: prefs, Logger: log, Schedule: schedule.New(dir, http.DefaultClient),
 		Screen: func() Screen { return nil }, PickFolder: func() string { return "" }, PickSubtitle: func() string { return "" },
 		Reveal: func(string) {}, ToggleFullScreen: func() {}, OpenSettings: func() {}, ShowMain: func() {},
 	})
@@ -347,8 +349,7 @@ func TestMarkingAllCanBeUndone(t *testing.T) {
 	}
 	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.press("更多")
-	r.see("全部标记为看过")
-	r.press("全部标记为看过")
+	r.chooseMenu("全部标记为看过")
 	r.see("3 集标记为看过")
 	if n := watched(); n != 3 {
 		t.Fatalf("%d episodes are watched", n)

@@ -158,7 +158,7 @@ func (d *desk) flagWhen(label, note string, get func(*settings.Settings) *bool, 
 func (d *desk) pick(label, now string, options []string, name func(string) string, set func(*settings.Settings, string), needs ...func() bool) func() {
 	return line(label, "", func() {
 		v := ui.NewSignal(now)
-		ui.SelectNamed(v, options, name).Label(label).OnChange(func() {
+		selectMenu(v, func() []string { return options }, name).Label(label).OnChange(func() {
 			d.set(func(p *settings.Settings) { set(p, v.Peek()) })
 		}).Style(s.MinWidth(120), s.Height(small32.height()), s.Radius(8), s.Background(picked), s.BorderWidth(0),
 			s.FontSize(13), s.FontWeight(s.Medium), s.FontFeatures("tnum"), s.Hover(s.Background(raised)), s.Pressed(s.Background(raisedUp)))

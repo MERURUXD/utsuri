@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
 	"utsuri/internal/playback"
@@ -199,24 +197,27 @@ func lowered(v playback.Snapshot) string {
 }
 
 func (p *player) upscaleMenu() {
-	b := iconButtonText("超分", func() string {
+	b := p.iconButtonText("超分", func() string {
 		if v := p.snap.Get().Upscale; v.Valid() && v != playback.UpscaleOff {
 			return tierName(string(v))
 		}
 		return "超分"
 	})
 	b.Disabled(func() bool { pb := p.open.Get(); return pb == nil || !pb.Capabilities().Shaders })
-	p.menu(b, 166, func(shut func()) {
+	p.choiceMenu(b, func(show presentMenu) {
+		snap := p.snap.Peek()
+		var items []*mygo.MenuItem
 		for _, name := range tiers() {
 			v := playback.Upscale(name)
-			option(tierName(name), func() bool { return p.snap.Get().Upscale == v }, func() {
+			item := p.radioItem(tierName(name), snap.Upscale == v, func() {
 				p.playTier = v
 				p.do(func(ctx context.Context, pb *app.Playback) error { return pb.SetUpscale(ctx, v) })
-				shut()
-			}, nil)
+			})
+			if item.Checked {
+				item.Subtitle = lowered(snap)
+			}
+			items = append(items, item)
 		}
-		ui.Show(func() bool { return lowered(p.snap.Get()) != "" }, func() {
-			ui.Text(func() string { return lowered(p.snap.Get()) }).Style(s.FontSize(12), s.TextColor(muted), s.Padding(6, 10))
-		})
+		show(items)
 	})
 }

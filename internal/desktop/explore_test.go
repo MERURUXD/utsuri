@@ -620,9 +620,7 @@ func TestExploreYears(t *testing.T) {
 	r.open(schedule.Week{})
 	year := quarterAt(time.Now()).year - 2
 	r.press("年份")
-	r.wait(fmt.Sprintf("%d 年", year))
-	r.rest()
-	r.press(fmt.Sprintf("%d 年", year))
+	r.chooseMenu(fmt.Sprintf("%d 年", year))
 	r.wait(fmt.Sprintf(">=%d-10-01", year))
 	r.wait(fmt.Sprintf("%d 年秋季", year-1))
 	if r.named(seasonLabel(0)) {

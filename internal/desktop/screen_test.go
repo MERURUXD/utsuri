@@ -497,17 +497,26 @@ func TestPlayerMenuExcludesSeekPreview(t *testing.T) {
 	bar := r.at("播放位置")
 	cross := ui.Point{X: bar.X + bar.W*0.88, Y: bar.Y + bar.H/2}
 	for _, menu := range []string{"选集", "字幕和音轨", "弹幕", "倍速"} {
-		r.press(menu)
+		native := menu == "字幕和音轨" || menu == "倍速"
+		if native {
+			r.openPopup(menu)
+		} else {
+			r.press(menu)
+		}
 		r.Advance(menuTime)
 		r.MoveTo(cross)
 		r.Advance(enterTime)
 		if p.hold.Peek() != 1 || r.HasText("往后") {
 			t.Errorf("moving across the timeline to %s did not leave the menu clear", menu)
 		}
-		r.Key(0, ui.KeyEscape)
+		if native {
+			r.closePopup()
+		} else {
+			r.Key(0, ui.KeyEscape)
+		}
 		r.Advance(menuTime)
 		if p.hold.Peek() != 0 || p.leaving {
-			t.Fatalf("Escape did not dismiss just %s", menu)
+			t.Fatalf("unexpected state after dismissing %s", menu)
 		}
 	}
 	r.MoveTo(r.middle("播放位置"))
@@ -569,40 +578,64 @@ func TestPlayerChoiceMenuKeys(t *testing.T) {
 	r.until("tracks", func() bool { return p.playing() && len(p.tracks.Peek().tracks) == 4 })
 	r.Advance(time.Second)
 
-	key := func(k ui.Key, label string) {
-		t.Helper()
-		r.Key(0, k)
-		if !r.Focused(label) {
-			t.Fatalf("expected focus on %q after %v", label, k)
-		}
-	}
 	for _, menu := range []struct{ name, current, next string }{
 		{"倍速", "1×", "1.25×"}, {"超分", "关闭", "省电"}, {"字幕和音轨", "简体", "繁体"},
 	} {
-		r.press(menu.name)
-		r.Advance(menuTime)
-		key(ui.KeyTab, menu.current)
-		key(ui.KeyDown, menu.next)
-		key(ui.KeyLeft, menu.current)
-		key(ui.KeyRight, menu.next)
-		if v, ok := r.AccessByRole(ui.RoleRadio, menu.current); !ok || !v.Checked {
-			t.Fatalf("arrows changed the selection in %s", menu.name)
+		if err := r.Focus(menu.name); err != nil {
+			t.Fatal(err)
 		}
-		if menu.name == "字幕和音轨" {
-			key(ui.KeyTab, "添加字幕文件…")
-			key(ui.KeyDown, "添加字幕文件…")
-			key(ui.KeyTab, "字幕提前")
-			key(ui.KeyRight, "字幕延后")
-			key(ui.KeyTab, "日语")
-			key(ui.KeyUp, "英语")
+		for _, key := range []ui.Key{ui.KeyDown, ui.KeyUp, ui.KeyEnter, ui.KeySpace} {
+			r.Key(0, key)
+			r.until(menu.name+" menu", func() bool { return r.popup.close != nil })
+			if !r.popupItem(menu.current).Checked || r.popupItem(menu.next).Checked {
+				t.Fatalf("opening %s with %v changed the selection", menu.name, key)
+			}
+			r.Advance(10 * time.Second)
+			if !p.controls() || p.hold.Peek() != 1 {
+				t.Fatalf("controls disappeared under %s", menu.name)
+			}
+			if _, ok := r.AccessByRole(ui.RoleTooltip, ""); ok {
+				t.Fatalf("tooltip remained over %s after %v", menu.name, key)
+			}
+			// A window can also receive a key while the system is tracking
+			// the menu. It must not seek, change volume or leave playback.
+			r.Key(0, ui.KeyRight)
+			r.Key(0, ui.KeyDown)
+			r.Key(0, ui.KeyEscape)
+			if p.leaving {
+				t.Fatalf("Escape reached playback under %s", menu.name)
+			}
+			r.closePopup()
+			if p.hold.Peek() != 0 || p.leaving || !r.Focused(menu.name) {
+				t.Fatalf("lost focus after dismissing %s", menu.name)
+			}
 		}
-		key(ui.KeyEscape, menu.name)
-		if p.hold.Peek() != 0 || p.leaving {
-			t.Fatalf("Escape did not dismiss just %s", menu.name)
-		}
-		r.Advance(menuTime)
 	}
 	checkPlayerMenuCommands(r, m)
+}
+
+func TestPlayerMenuCancelKey(t *testing.T) {
+	for _, echoed := range []bool{true, false} {
+		r, p := danmakuPlayer(t, "")
+		r.SetTitleBar(ui.TitleBar{Height: 52, Left: 74, ControlsLeft: 14, Bottom: 33})
+		wakePlayerControls(r)
+		r.openPopup("字幕和音轨")
+		r.closePopup()
+		if echoed {
+			// Tracking can finish before the same Escape reaches the window.
+			r.Advance(45 * time.Millisecond)
+			r.Key(0, ui.KeyEscape)
+			if p.leaving || !r.Focused("字幕和音轨") {
+				t.Fatal("cancelling the menu also left playback or lost focus")
+			}
+		} else {
+			r.Advance(time.Second)
+		}
+		r.Key(0, ui.KeyEscape)
+		if !p.leaving {
+			t.Fatalf("lost a separate Escape after menu dismissal (echoed=%t)", echoed)
+		}
+	}
 }
 
 func TestPlayerEmptyMenuKeys(t *testing.T) {

@@ -15,12 +15,11 @@ var duoSearch = duotone("search")
 type exploreSizes struct {
 	top, strip, name, year float32
 	tags, chip, above      float32
-	menuW, menuH           float32
 }
 
 var (
-	wideExplore  = exploreSizes{top: pageTop, strip: 60, name: 26, year: 14, tags: 16, chip: 14, above: 20, menuW: 148, menuH: 336}
-	smallExplore = exploreSizes{top: pageTop - 4, strip: 48, name: 22, year: 12, tags: 12, chip: 13, above: 16, menuW: 128, menuH: 264}
+	wideExplore  = exploreSizes{top: pageTop, strip: 60, name: 26, year: 14, tags: 16, chip: 14, above: 20}
+	smallExplore = exploreSizes{top: pageTop - 4, strip: 48, name: 22, year: 12, tags: 12, chip: 13, above: 16}
 )
 
 const bleed = 12 // around the covers, for what grows past them
@@ -119,8 +118,7 @@ func (p *explorePage) strip(g exploreSizes, in func(time.Duration) s.Attr) {
 				})
 			})
 		})
-		open := ui.NewSignal(false)
-		b := ui.ButtonBase().Label("年份").HasPopup(ui.PopupMenu).Expanded(open).OnClick(func() { open.Set(!open.Peek()) })
+		b := ui.ButtonBase().Label("年份")
 		over := hovering(b)
 		b.Style(width, s.Height(g.strip), s.NoShrink(true), s.Radius(stripRadius)).Children(func() {
 			underlay(over, func() bool { return false }, stripRadius)
@@ -129,34 +127,20 @@ func (p *explorePage) strip(g exploreSizes, in func(time.Duration) s.Attr) {
 				glyph(iconChevronDown, 16, over)
 			})
 		})
-		floating(b, open, ui.Placement{Align: s.End}, g.menuW, func() { p.years(g, open, pick) })
-	})
-}
-
-// years leads to the newest season of a year. Its four stand together with the
-// one before them.
-func (p *explorePage) years(g exploreSizes, open *ui.Signal[bool], pick func(quarter)) {
-	ui.ScrollView().Role(ui.RoleRadioGroup).Label("年份列表").FocusGroup(ui.Vertical).Style(s.MaxHeight(g.menuH), s.Width(s.Fill)).Children(func() {
-		for y := p.now.year; y >= firstYear; y-- {
-			on := func() bool { return !p.searching() && p.season.Get().year == y }
-			ui.ButtonBase().Role(ui.RoleRadio).Checked(on).Label(fmt.Sprintf("%d 年", y)).OnClick(func() {
-				open.Set(false)
-				q := quarter{y, 3}
-				if y == p.now.year {
-					q = p.now
-				}
-				p.first.Set(q)
-				pick(q)
-			}).Style(s.Width(s.Fill), s.Height(36), s.NoShrink(true), s.Radius(8), s.Padding(0, 12), s.Justify(s.Start), fadeColors, s.Hover(s.Background(wash)), s.Checked(s.Background(picked), s.TextColor(accent))).Children(func() {
-				ui.Text(strconv.Itoa(y)).Style(s.FontSize(14), s.FontWeight(func() s.Weight {
-					if on() {
-						return s.Semibold
+		b.Menu(func(m *ui.Menu) {
+			for y := p.now.year; y >= firstYear; y-- {
+				on := p.asked.Peek() == "" && p.season.Peek().year == y
+				m.Item(fmt.Sprintf("%d 年", y)).Radio(on).OnClick(func() {
+					// Jump to the newest season of the chosen year.
+					q := quarter{y, 3}
+					if y == p.now.year {
+						q = p.now
 					}
-					return s.Medium
-				}), s.FontFeatures("tnum"), s.Grow(1), s.TextAlign(s.Start))
-				ui.Show(on, func() { glyph(iconChecked, 16) })
-			})
-		}
+					p.first.Set(q)
+					pick(q)
+				})
+			}
+		})
 	})
 }
 

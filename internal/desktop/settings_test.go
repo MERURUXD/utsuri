@@ -166,3 +166,33 @@ func TestSettingsTabsClearWindowControls(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsSystemMenu(t *testing.T) {
+	r := newRig(t)
+	w := ui.NewTester(r.desk.SettingsView, 560, 620)
+	defer w.Close()
+	if err := w.Click("播放"); err != nil {
+		t.Fatal(err)
+	}
+	w.Advance(time.Second)
+	const label = "下一集倒计时"
+	if err := w.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ChooseMenuItem("15 秒"); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := w.AccessByRole(ui.RolePopUpButton, label); !ok || v.Value != "15 秒" || r.prefs.Get().NextDelay != 15 {
+		t.Fatalf("lost selected delay: %+v", v)
+	}
+	if err := w.Click("自动播放下一集"); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := w.AccessByRole(ui.RolePopUpButton, label); !ok || !v.Disabled {
+		t.Fatalf("countdown still available: %+v", v)
+	}
+	w.Click(label)
+	if w.SystemMenu() != nil {
+		t.Fatal("disabled menu opened")
+	}
+}

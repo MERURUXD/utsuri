@@ -454,13 +454,17 @@ func TestDownloadSettings(t *testing.T) {
 	r.desk.PickFolder = func() string { return folder }
 	w := ui.NewTester(r.desk.SettingsView, 560, 820)
 	defer w.Close()
-	for _, name := range []string{"下载位置", "完成后继续做种", "1 MB/s", "不限"} {
+	for _, name := range []string{"下载位置", "完成后继续做种", "上传限速"} {
 		if err := w.Click(name); err != nil {
 			t.Fatal(err, w.Texts())
 		}
 		w.Advance(300 * time.Millisecond)
 		drainDownloads(r)
 	}
+	if err := w.ChooseMenuItem("不限"); err != nil {
+		t.Fatal(err, w.Menu())
+	}
+	drainDownloads(r)
 	if r.prefs.Get().DownloadFolder != folder || len(r.desk.shelf.Peek().roots) != 1 || f.limits != (domain.DownloadLimits{Active: 3, Seed: true}) {
 		t.Fatal(r.prefs.Get().DownloadFolder, f.limits)
 	}

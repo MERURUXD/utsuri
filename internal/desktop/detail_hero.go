@@ -1053,7 +1053,7 @@ func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth
 			} else {
 				heroButton("在 Bangumi 查看", iconExternal, !compact, open).Disabled(unavailable).Style(s.MarginRight(8))
 			}
-			iconButton("更多", iconMore, 44, nil).PopoverMenuButton(func(menu *ui.Menu) { d.collectionItems(menu, current) })
+			iconButton("更多", iconMore, 44, nil).Menu(func(menu *ui.Menu) { d.collectionItems(menu, current) })
 		})
 		d.heroStatusLine(view.Peek(), episodeResume{}, compact, false)
 	})
@@ -1102,7 +1102,7 @@ func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int
 		if all {
 			watchLabel = "全部标记为未看"
 		}
-		iconButton("更多", iconMore, 44, nil).PopoverMenuButton(func(menu *ui.Menu) {
+		iconButton("更多", iconMore, 44, nil).Menu(func(menu *ui.Menu) {
 			d.seasonCollectionMenu(menu, v, tab.Peek())
 			menu.Item(watchLabel).Disabled(c.Episodes == 0).OnClick(func() { d.watchAll(c.Series.ID, !all) })
 			menu.Item("从第 1 集重看").Disabled(c.Playable == 0).OnClick(func() { d.playFirst(v) })

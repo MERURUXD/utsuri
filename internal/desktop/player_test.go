@@ -581,8 +581,7 @@ func TestPlayerRetryStartOver(t *testing.T) {
 				saveProgress(t, r, app.PlayRequest{EpisodeID: eps[1].Episode.ID}, tc.start)
 			}
 			r.press("更多")
-			r.Advance(menuTime)
-			r.press("从头播放")
+			r.chooseMenu("从头播放")
 			m := nextMock(r)
 			p := r.desk.player.Peek()
 			r.until("first item from the start", func() bool { return p.playing() && p.snap.Peek().Item.Start == 0 })

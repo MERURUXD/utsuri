@@ -36,6 +36,7 @@ type Host struct {
 	Logger   *slog.Logger
 
 	Screen           func() Screen // of the engine opened last
+	PopupMenu        func(items []*mygo.MenuItem, at ui.Point, closed func())
 	PickFolder       func() string // "" when the user cancels
 	PickSubtitle     func() string
 	Reveal           func(path string)

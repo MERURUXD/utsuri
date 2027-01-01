@@ -59,8 +59,7 @@ func TestMetadataConsent(t *testing.T) {
 	r.see("第 3 集")
 	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.press("更多")
-	r.see("重命名…")
-	if r.HasText("选择对应条目…") || r.HasText("重新获取资料") || calls.Load() != 0 {
+	if !r.menuHas("重命名…") || r.menuHas("选择对应条目…") || r.menuHas("重新获取资料") || calls.Load() != 0 {
 		t.Fatal("metadata active before consent")
 	}
 }
@@ -146,8 +145,7 @@ func TestMetadataPicker(t *testing.T) {
 		drainDownloads(r)
 		r.rest()
 		r.press("更多")
-		r.see("更换对应条目…")
-		r.press("更换对应条目…")
+		r.chooseMenu("更换对应条目…")
 		r.see("当前条目")
 		r.rest()
 	}

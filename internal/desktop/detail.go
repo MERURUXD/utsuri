@@ -7,8 +7,10 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -566,35 +568,44 @@ func shortAirDate(raw string) string {
 }
 
 func (d *desk) versions(e domain.EpisodeView, key any, compact func() bool) {
-	open := ui.NewSignal(false)
 	label := fmt.Sprintf("%d 个版本", len(e.Assets))
 	b := button(func() string {
 		if compact != nil && compact() {
 			return fmt.Sprintf("%d 版", len(e.Assets))
 		}
 		return label
-	}, dressing{dress: secondary, size: small32, trail: iconChevronDown}, func() {
-		open.Set(!open.Peek())
-	}).Label(label).Description(episodeName(e.Episode)).HasPopup(ui.PopupMenu).Style(s.Padding(0, 8, 0, 12), s.Gap(4), s.FontSize(12))
-	now := local(e)
-	floating(b, open, ui.Placement{Align: s.End}, 420, func() {
+	}, dressing{dress: secondary, size: small32, trail: iconChevronDown}, nil).
+		Label(label).Description(episodeName(e.Episode)).Style(s.Padding(0, 8, 0, 12), s.Gap(4), s.FontSize(12))
+	d.popupButton(b, func(show presentMenu) {
+		now := local(e)
+		var items []*mygo.MenuItem
 		for _, a := range e.Assets {
-			d.version(a, func() bool { return now != nil && now.Asset.ID == a.Asset.ID }, func() {
-				open.Set(false)
+			who, info, status := d.versionInfo(a)
+			item := d.radioItem(who, now != nil && now.Asset.ID == a.Asset.ID, func() {
 				d.play(app.PlayRequest{EpisodeID: e.Episode.ID, AssetID: a.Asset.ID}, key)
 			})
+			item.Disabled = a.Path == ""
+			item.Subtitle = strings.Trim(info+" · "+status, " ·")
+			items = append(items, item)
 		}
+		show(items)
 	})
 }
 
+func (d *desk) versionInfo(a domain.AssetView) (who, info, status string) {
+	who = cmp.Or(a.Asset.Release.Group, a.Asset.OriginalName)
+	info = release(a.Asset.Release, a.Asset.Info)
+	status = languages(a.Asset.Release.SubtitleLangs)
+	if a.Path == "" {
+		status = d.shelf.Peek().assetProblem(a.Asset.ID)
+	}
+	return
+}
+
 func (d *desk) version(a domain.AssetView, on func() bool, do func()) {
-	who := cmp.Or(a.Asset.Release.Group, a.Asset.OriginalName)
+	who, info, text := d.versionInfo(a)
 	option(who, on, do, func() {
-		ui.Text(release(a.Asset.Release, a.Asset.Info)).Style(small, s.NoShrink(true))
-		text := languages(a.Asset.Release.SubtitleLangs)
-		if a.Path == "" {
-			text = d.shelf.Peek().assetProblem(a.Asset.ID)
-		}
+		ui.Text(info).Style(small, s.NoShrink(true))
 		ui.Text(text).Style(s.FontSize(12), s.FontWeight(s.Medium), s.NoShrink(true), s.TextColor(ink))
 	}).Disabled(a.Path == "")
 }

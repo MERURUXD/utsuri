@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"utsuri/internal/app"
 	"utsuri/internal/domain"
 	"utsuri/internal/schedule"
@@ -43,14 +41,11 @@ func TestCollectionWall(t *testing.T) {
 		t.Fatal(r.Texts())
 	}
 	r.press("海报大小、排序、媒体库文件夹")
-	r.rest()
-	r.press("显示搁置和抛弃")
+	r.chooseMenu("显示搁置和抛弃")
 	r.rest()
 	if !r.shows("全部 3") || !r.shows("星海 8，搁置") || !r.shows("星海 9，抛弃") {
 		t.Fatal(r.Texts())
 	}
-	r.Key(0, ui.KeyEscape)
-	r.rest()
 	r.press("星海 7，想看")
 	r.see("在 Bangumi 查看")
 	r.desk.requests.Wait()
@@ -133,8 +128,7 @@ func TestCollectionExploreAndListedDetail(t *testing.T) {
 		t.Fatal("local favorite without a series")
 	}
 	r.press("更多")
-	r.rest()
-	r.press("在看")
+	r.chooseMenu("在看")
 	r.until("doing saved", func() bool { return r.desk.collectedAs(82) == domain.Doing })
 }
 
@@ -156,13 +150,15 @@ func TestListedCollectionUsesDetailsThatArriveWhileMenuIsOpen(t *testing.T) {
 	r.see("正在获取剧集…")
 	r.rest()
 	r.press("更多")
-	r.see("想看")
+	if !r.menuHas("想看") {
+		t.Fatal(r.Menu())
+	}
 	close(info)
 	r.until("updated title", func() bool {
 		return r.desk.details[listed(7)].meta.Subject.Title == "春风吹过山谷"
 	})
 	r.rest()
-	r.press("想看")
+	r.chooseMenu("想看")
 	r.until("saved", func() bool { return r.desk.collectedAs(7) == domain.Wish })
 	if got := r.desk.shelf.Peek().titles[0].Subject(); got.Title != "春风吹过山谷" || got.Original != "風" {
 		t.Fatalf("saved the initial listing instead of the loaded subject: %+v", got)

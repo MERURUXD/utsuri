@@ -163,8 +163,7 @@ func TestHomeChoosesThenPlays(t *testing.T) {
 
 	r.pick("海雾与口琴，第 1 集")
 	r.press("更多")
-	r.Advance(menuTime)
-	r.press("从头播放")
+	r.chooseMenu("从头播放")
 	m = nextMock(r)
 	r.until("the episode from its start", func() bool {
 		opens := m.State().Opens
@@ -178,8 +177,7 @@ func TestHomeChoosesThenPlays(t *testing.T) {
 
 	// Marked as watched, the series goes on with its next episode in place.
 	r.press("更多")
-	r.Advance(menuTime)
-	r.press("标记为看过")
+	r.chooseMenu("标记为看过")
 	r.see("播放下一集")
 	r.until("the next episode", func() bool { return r.chosen() == "海雾与口琴，第 2 集" })
 	if got := seriesByTitle(t, r.app, "海雾与口琴").Watched; got != 1 {
@@ -319,8 +317,7 @@ func TestHomeKeepsTheChosenSeries(t *testing.T) {
 
 	// With its last episode watched it leaves, and the one after it follows.
 	r.press("更多")
-	r.Advance(menuTime)
-	r.press("标记为看过")
+	r.chooseMenu("标记为看过")
 	r.until("the neighbor", func() bool { return r.chosen() == "mystery_clip.mkv，待确认" })
 	if _, ok := r.AccessNamed(garden); ok {
 		t.Error("the series is still in the row")

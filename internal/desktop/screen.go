@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -441,16 +442,8 @@ func (p *player) timeline() {
 	})
 }
 
-func menuIcon(label string, icon *mark) ui.Element {
-	return iconButton(label, icon, large44.height(), nil)
-}
-
-// Speed and upscaling each offer one set of choices. Other panels
-// keep separate Tab stops for their groups and settings.
-func (p *player) menu(b ui.Element, width float32, fn func(shut func())) {
-	p.menuPanel(b, width, func(shut func()) {
-		playerMenuGroup().Children(func() { fn(shut) })
-	})
+func (p *player) menuIcon(label string, icon *mark) ui.Element {
+	return p.menuTip(iconButton(label, icon, large44.height(), nil), label)
 }
 
 func (p *player) menuPanel(b ui.Element, width float32, fn func(shut func())) {
@@ -496,16 +489,19 @@ func (p *player) menuPanel(b ui.Element, width float32, fn func(shut func())) {
 }
 
 func (p *player) speedMenu() {
-	b := iconButtonText("倍速", func() string { return number(math.Round(p.snap.Get().Speed*100)/100) + "×" })
-	p.menu(b, 152, func(shut func()) {
+	b := p.iconButtonText("倍速", func() string { return number(math.Round(p.snap.Get().Speed*100)/100) + "×" })
+	p.choiceMenu(b, func(show presentMenu) {
+		speed := p.snap.Peek().Speed
+		var items []*mygo.MenuItem
 		for _, v := range speeds {
-			option(number(v)+"×", func() bool { return math.Abs(p.snap.Get().Speed-v) < 0.001 }, func() { p.speed(v); shut() }, nil)
+			items = append(items, p.radioItem(number(v)+"×", math.Abs(speed-v) < 0.001, func() { p.speed(v) }))
 		}
+		show(items)
 	})
 }
 
-func iconButtonText(label string, text func() string) ui.Element {
-	return ui.ButtonBase().Label(label).Tooltip(label).Style(fadeColors, s.NoShrink(true), s.Height(40), s.MinWidth(48), s.Padding(0, 12), s.Radius(20),
+func (p *player) iconButtonText(label string, text func() string) ui.Element {
+	return p.menuTip(ui.ButtonBase().Label(label), label).Style(fadeColors, s.NoShrink(true), s.Height(40), s.MinWidth(48), s.Padding(0, 12), s.Radius(20),
 		s.Disabled(s.Opacity(0.45)), s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown))).Children(func() {
 		ui.Text(text).ContentTransition(digit).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.FontFeatures("tnum"), s.NoWrap(true))
 	})
@@ -537,106 +533,104 @@ func playerDivider() {
 	ui.Box().Style(s.Height(1), s.Margin(8, 12), s.NoShrink(true), s.Background(hairline))
 }
 
-func trackChoice(name string, external bool, on func() bool, do func()) {
-	if external {
-		name += "（外挂）"
-	}
-	row := playerRow(name, do).Role(ui.RoleRadio)
-	if on != nil {
-		row.Checked(on)
-	}
-	row.Children(func() {
-		label := ui.Text(name).Style(body, s.Grow(1), s.MinWidth(0), s.TextAlign(s.Start), cut)
-		if external {
-			label.TruncateMiddle()
-		}
-		if on != nil {
-			ui.Show(on, func() { glyph(iconChecked, 18).Style(s.TextColor(accent)) })
-		}
-	})
-}
-
-// Selection has its own binding. Keep focus when only the check mark moves,
-// but rebuild the actions when even a same-named sidecar changes path.
-func sameTrackChoices(a, b *streams) bool {
-	return slices.Equal(a.files, b.files) && slices.EqualFunc(a.tracks, b.tracks, func(x, y playback.Track) bool {
-		x.Selected, y.Selected = false, false
-		return x == y
-	})
-}
-
 func (p *player) trackMenu() {
-	b := menuIcon("字幕和音轨", iconSubtitles).Disabled(func() bool { return p.snap.Get().State == playback.StateOpening })
-	p.menuPanel(b, 376, func(shut func()) {
+	b := p.menuIcon("字幕和音轨", iconSubtitles)
+	p.choiceMenu(b, func(show presentMenu) {
+		// A native menu is a snapshot. Include sidecars added since the
+		// last playback event, without scanning the folder on the UI thread.
+		p.wake()
 		g := p.snap.Peek().Generation
-		p.listTracks(g)
-		ui.DynamicOnFunc(p.tracks.Get, func(v *streams) {
-			tracks := v.tracks
-			off := func(k playback.TrackKind) bool {
-				return !slices.ContainsFunc(p.tracks.Get().tracks, func(t playback.Track) bool { return t.Kind == k && t.Selected })
+		p.listTracks(g, func() {
+			if p.showTransport() && p.hold.Peek() == 0 {
+				show(p.trackItems(g))
 			}
-			list := func(k playback.TrackKind) {
-				for _, t := range tracks {
-					if t.Kind != k {
-						continue
-					}
-					trackChoice(trackName(t), t.External, func() bool {
-						return slices.ContainsFunc(p.tracks.Get().tracks, func(v playback.Track) bool { return v.Kind == k && v.ID == t.ID && v.Selected })
-					}, func() { p.choose(g, k, t.ID) })
-				}
-			}
-			heading("字幕")
-			playerChoices("字幕", func() {
-				list(playback.TrackSubtitle)
-				for _, sub := range v.files {
-					if slices.ContainsFunc(tracks, func(t playback.Track) bool { return t.External && t.Title == sub.Title }) {
-						continue
-					}
-					name := language(sub.Language)
-					if name == "" {
-						name = filepath.Base(sub.Path)
-					}
-					trackChoice(name, true, nil, func() { p.addSubtitle(g, sub.Path, sub.Title, sub.Language) })
-				}
-				trackChoice("关闭", false, func() bool { return off(playback.TrackSubtitle) }, func() { p.choose(g, playback.TrackSubtitle, "") })
-			})
-			menuAction("添加字幕文件…", iconPlus, func() {
-				if path := p.PickSubtitle(); path != "" && p.current(g) {
-					p.addSubtitle(g, path, filepath.Base(path), "")
-				}
-			})
-			ui.Row().FocusGroup(ui.Horizontal|ui.Vertical).Style(s.Height(44), s.Padding(0, 12), s.Gap(4), s.NoShrink(true)).Children(func() {
-				ui.Text("字幕延迟").Style(body, s.Grow(1))
-				p.nudge(g, "字幕提前", "−", -100*time.Millisecond)
-				ui.Text(func() string { return fmt.Sprintf("%.1f 秒", p.delay.Get().Seconds()) }).ContentTransition(digit).Style(s.MinWidth(72), s.NoWrap(true), s.TextAlign(s.Center), s.FontFeatures("tnum"))
-				p.nudge(g, "字幕延后", "+", 100*time.Millisecond)
-			})
-			if slices.ContainsFunc(tracks, func(t playback.Track) bool { return t.Kind == playback.TrackAudio }) {
-				playerDivider()
-				heading("音轨")
-				playerChoices("音轨", func() { list(playback.TrackAudio) })
-			}
-		}, sameTrackChoices)
+		})
 	})
 }
 
-func (p *player) nudge(g playback.Generation, label, sign string, by time.Duration) {
-	ui.ButtonBase().Label(label).Tooltip(label).OnClick(func() {
-		v := p.delay.Peek() + by
-		p.delay.Set(v)
-		p.doFor(g, func(ctx context.Context, pb *app.Playback) error { return pb.SetSubtitleDelay(ctx, v) })
-	}).Style(s.Size(s.Px(small32.height())), s.Radius(small32.height()/2), s.Background(picked), s.FontSize(16), s.FontWeight(s.Semibold),
-		fadeColors, s.Hover(s.Background(raisedUp)), s.Pressed(s.Background(washDown))).Children(func() { ui.Text(sign) })
+func (p *player) trackItems(g playback.Generation) []*mygo.MenuItem {
+	v := p.tracks.Peek()
+	items := []*mygo.MenuItem{{Label: "字幕", Disabled: true}}
+	list := func(k playback.TrackKind) {
+		for _, t := range v.tracks {
+			if t.Kind != k {
+				continue
+			}
+			label := trackName(t)
+			if t.External {
+				label += "（外挂）"
+			}
+			items = append(items, p.radioItem(label, t.Selected, func() {
+				p.choose(g, k, t.ID)
+			}))
+		}
+	}
+	list(playback.TrackSubtitle)
+	for _, sub := range v.files {
+		if slices.ContainsFunc(v.tracks, func(t playback.Track) bool { return t.External && t.Title == sub.Title }) {
+			continue
+		}
+		name := language(sub.Language)
+		if name == "" {
+			name = filepath.Base(sub.Path)
+		}
+		items = append(items, p.radioItem(name+"（外挂）", false, func() {
+			if p.current(g) && slices.Contains(p.tracks.Peek().files, sub) {
+				p.addSubtitle(g, sub.Path, sub.Title, sub.Language)
+			}
+		}))
+	}
+	off := !slices.ContainsFunc(v.tracks, func(t playback.Track) bool {
+		return t.Kind == playback.TrackSubtitle && t.Selected
+	})
+	items = append(items, p.radioItem("关闭", off, func() { p.choose(g, playback.TrackSubtitle, "") }),
+		p.menuItem("添加字幕文件…", func() {
+			if !p.current(g) {
+				return
+			}
+			if path := p.PickSubtitle(); path != "" && p.current(g) {
+				p.addSubtitle(g, path, filepath.Base(path), "")
+			}
+		}))
+	items = append(items, mygo.Separator())
+	items = append(items, p.delayItems(g)...)
+	if slices.ContainsFunc(v.tracks, func(t playback.Track) bool { return t.Kind == playback.TrackAudio }) {
+		items = append(items, mygo.Separator(), &mygo.MenuItem{Label: "音轨", Disabled: true})
+		list(playback.TrackAudio)
+	}
+	return items
+}
+
+func (p *player) delayItems(g playback.Generation) []*mygo.MenuItem {
+	delay := func() string { return fmt.Sprintf("字幕延迟　%.1f 秒", p.delay.Peek().Seconds()) }
+	value := &mygo.MenuItem{Label: delay(), Disabled: true}
+	nudge := func(label string, by time.Duration) *mygo.MenuItem {
+		item := p.menuItem(label, func() {
+			if !p.current(g) {
+				return
+			}
+			v := p.delay.Peek() + by
+			p.delay.Set(v)
+			value.SetLabel(delay())
+			p.doFor(g, func(ctx context.Context, pb *app.Playback) error { return pb.SetSubtitleDelay(ctx, v) })
+		})
+		item.KeepOpen = true
+		return item
+	}
+	return []*mygo.MenuItem{value, nudge("字幕提前", -100*time.Millisecond), nudge("字幕延后", 100*time.Millisecond)}
 }
 
 func (p *player) choose(g playback.Generation, k playback.TrackKind, id playback.TrackID) {
+	if !p.current(g) {
+		return
+	}
 	p.doFor(g, func(ctx context.Context, pb *app.Playback) error { return pb.SelectTrack(ctx, k, id) })
-	p.listTracks(g)
+	p.listTracks(g, nil)
 }
 
 func (p *player) addSubtitle(g playback.Generation, path, title, lang string) {
 	p.doFor(g, func(ctx context.Context, pb *app.Playback) error { return pb.AddSubtitle(ctx, path, title, lang, true) })
-	p.listTracks(g)
+	p.listTracks(g, nil)
 }
 
 // Arrows move focus within a group. Only Enter or Space activates a row.
@@ -649,7 +643,7 @@ func playerChoices(label string, rows func()) {
 }
 
 func (p *player) listMenu() {
-	p.menuPanel(menuIcon("选集", iconList), 400, func(shut func()) {
+	p.menuPanel(p.menuIcon("选集", iconList), 400, func(shut func()) {
 		g := p.snap.Peek().Generation
 		ui.DynamicOn(p.bill.Get, func(b *billing) {
 			if b == nil || b.series == nil {

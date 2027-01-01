@@ -75,7 +75,8 @@ func customRig(t *testing.T, files map[string]string, wrap func(app.Catalog) app
 		t.Fatal(err)
 	}
 	r.desk = New(Host{
-		App: r.app, Settings: prefs, Logger: log, Schedule: schedule.New(dir, http.DefaultClient),
+		PopupMenu: r.showPopup,
+		App:       r.app, Settings: prefs, Logger: log, Schedule: schedule.New(dir, http.DefaultClient),
 		Screen: func() Screen { return nil }, PickFolder: func() string { return "" }, PickSubtitle: func() string { return "" },
 		Reveal: func(string) {}, ToggleFullScreen: func() {}, OpenSettings: func() {}, ShowMain: func() {},
 	})
@@ -188,8 +189,7 @@ func TestRenameSeriesAndCancel(t *testing.T) {
 	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.rest()
 	r.press("更多")
-	r.see("重命名…")
-	r.press("重命名…")
+	r.chooseMenu("重命名…")
 	r.see("重命名")
 	// Render in light and dark to verify themes.
 	r.SetDark(false)
@@ -232,8 +232,7 @@ func TestMergeSeriesWithTrailAndHistory(t *testing.T) {
 
 	// Open merge from series page's 更多 menu.
 	r.press("更多")
-	r.see("合并到其他番剧…")
-	r.press("合并到其他番剧…")
+	r.chooseMenu("合并到其他番剧…")
 	r.see("合并到其他番剧")
 
 	// Source series must be excluded from the destination list.
@@ -658,6 +657,14 @@ func TestPendingPageUsesSharedForm(t *testing.T) {
 	r.press("1 个文件待确认")
 	r.see("mystery.mkv")
 	r.see("可能是“mystery”，未识别集数") // it fills the form when it comes
+
+	r.press("类型")
+	r.chooseMenu("特别篇")
+	if v, ok := r.AccessByRole(ui.RolePopUpButton, "类型"); !ok || v.Value != "特别篇" {
+		t.Fatalf("missing selected episode kind: %+v", v)
+	}
+	r.press("类型")
+	r.chooseMenu("正片")
 
 	// Empty submission validates and shows feedback.
 	r.press("确认")

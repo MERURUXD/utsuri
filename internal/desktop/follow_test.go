@@ -369,9 +369,9 @@ func TestFollowCreateEditCancelAndGroupReset(t *testing.T) {
 
 	// Pick 720p and 繁体 on 甲组, then switch to 乙组 which lacks both -> resets to 不限.
 	fr.press("清晰度")
-	fr.press("720p")
+	fr.chooseMenu("720p")
 	fr.press("字幕")
-	fr.press("繁体")
+	fr.chooseMenu("繁体")
 	if !fr.HasText("720p") || !fr.HasText("繁体") {
 		t.Fatalf("choices not selected: %q", fr.Texts())
 	}
@@ -383,9 +383,9 @@ func TestFollowCreateEditCancelAndGroupReset(t *testing.T) {
 
 	// Pick 1080p and 简体 on 乙组, switch back to 甲组 -> kept because 甲组 has both.
 	fr.press("清晰度")
-	fr.press("1080p")
+	fr.chooseMenu("1080p")
 	fr.press("字幕")
-	fr.press("简体")
+	fr.chooseMenu("简体")
 	fr.press("甲组")
 	fr.Advance(50 * time.Millisecond)
 	if !fr.HasText("1080p") || !fr.HasText("简体") {
@@ -620,29 +620,25 @@ func TestFollowStatusesAndMenuOnDownloadsPage(t *testing.T) {
 
 	// Menu actions on 一暂停: 立即检查, 继续, 暂停, 编辑…, 取消追更.
 	fr.press("一暂停 更多")
-	fr.rest()
-	fr.press("立即检查")
+	fr.chooseMenu("立即检查")
 	drainDownloads(fr.rig)
 	if !slices.Equal(checked, []int{1}) {
 		t.Fatalf("checked = %v", checked)
 	}
 	fr.press("一暂停 更多")
-	fr.rest()
-	fr.press("继续")
+	fr.chooseMenu("继续")
 	drainDownloads(fr.rig)
 	if fr.store.snapshot()[0].Paused {
 		t.Fatal("expected unpaused")
 	}
 	fr.press("一暂停 更多")
-	fr.rest()
-	fr.press("暂停")
+	fr.chooseMenu("暂停")
 	drainDownloads(fr.rig)
 	if !fr.store.snapshot()[0].Paused {
 		t.Fatal("expected paused")
 	}
 	fr.press("一暂停 更多")
-	fr.rest()
-	fr.press("编辑…")
+	fr.chooseMenu("编辑…")
 	drainDownloads(fr.rig)
 	if !fr.HasText("保存") {
 		t.Fatalf("expected edit dialog from menu: %q", fr.Texts())
@@ -650,8 +646,7 @@ func TestFollowStatusesAndMenuOnDownloadsPage(t *testing.T) {
 	fr.press("取消")
 	fr.rest()
 	fr.press("一暂停 更多")
-	fr.rest()
-	fr.press("取消追更")
+	fr.chooseMenu("取消追更")
 	drainDownloads(fr.rig)
 	if slices.ContainsFunc(fr.store.snapshot(), func(f domain.Follow) bool { return f.Subject.ID == 1 }) {
 		t.Fatal("expected follow 1 deleted")

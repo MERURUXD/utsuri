@@ -461,11 +461,11 @@ func (d *desk) showFollow(sub domain.Subject) {
 				ui.Row().Style(s.Gap(24), s.NoShrink(true)).Children(func() {
 					ui.Row().Style(fieldStyle).Children(func() {
 						ui.Text("清晰度").Style(small, s.NoShrink(true))
-						ui.SelectNamed(resolution, resOpts, followResolutionName).Label("清晰度").Style(selectStyle).Disabled(m.busy.Get)
+						selectMenu(resolution, resOpts, followResolutionName).Label("清晰度").Style(selectStyle).Disabled(m.busy.Get)
 					})
 					ui.Row().Style(fieldStyle).Children(func() {
 						ui.Text("字幕").Style(small, s.NoShrink(true))
-						ui.SelectNamed(lang, langOpts, followLangName).Label("字幕").Style(selectStyle).Disabled(m.busy.Get)
+						selectMenu(lang, langOpts, followLangName).Label("字幕").Style(selectStyle).Disabled(m.busy.Get)
 					})
 				})
 				releaseRadioGroup("开始集数", func() {
@@ -660,7 +660,7 @@ func (d *desk) followRow(row *ui.Store[domain.Follow]) {
 			}
 			ui.Text(st.text).Style(s.FontSize(13), s.FontFeatures("tnum"), s.TextColor(color), s.NoShrink(true))
 		})
-		iconButton(func() string { return row.Get().Subject.Title + " 更多" }, iconMore, 32, nil).PopoverMenuButton(func(m *ui.Menu) {
+		iconButton(func() string { return row.Get().Subject.Title + " 更多" }, iconMore, 32, nil).Menu(func(m *ui.Menu) {
 			f := row.Peek()
 			m.Item("立即检查").OnClick(func() {
 				d.try("check follow", func(ctx context.Context) error {

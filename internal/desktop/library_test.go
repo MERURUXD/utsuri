@@ -373,18 +373,25 @@ func TestLibraryMenuButton(t *testing.T) {
 	r := wallRig(t, []wallShow{{name: "甲", ago: 1}, {name: "乙", ago: 1}})
 	wide := r.at("甲，未看").W
 	r.press("海报大小、排序、媒体库文件夹")
-	r.rest()
-	r.press("番名")
+	r.chooseMenu("番名")
 	r.until("the order", func() bool { return r.desk.sort.Peek() == domain.SortTitle })
+	r.press("海报大小、排序、媒体库文件夹")
+	if i := slices.Index(r.Menu(), "番名"); i < 0 || !r.SystemMenu().Items[i].Checked {
+		t.Fatal("sort did not stay selected", r.Menu())
+	}
+	r.chooseMenu("海报大小…")
+	r.rest()
+	if !r.Focused("海报大小") {
+		t.Fatal("poster size slider did not take focus")
+	}
+	r.Key(0, ui.KeyEnd)
 	r.Key(0, ui.KeyEscape)
-	r.desk.set(func(v *settings.Settings) { v.PosterWidth = 280 })
 	r.rest()
 	if got := r.at("甲，未看").W; got <= wide {
 		t.Errorf("larger posters are %v wide, not more than %v", got, wide)
 	}
 	r.press("海报大小、排序、媒体库文件夹")
-	r.rest()
-	r.press("媒体库文件夹")
+	r.chooseMenu("媒体库文件夹")
 	r.see("重新扫描")
 }
 

@@ -251,7 +251,7 @@ func (p *player) apply(u playback.Update) {
 	}
 	p.updateMedia(u, prev)
 	if u.Kind == playback.UpdateTracks || u.Kind == playback.UpdateState && (s.State == playback.StatePlaying || s.State == playback.StatePaused) {
-		p.listTracks(s.Generation)
+		p.listTracks(s.Generation, nil)
 	}
 	if u.Kind == playback.UpdateState {
 		p.wake()
@@ -322,16 +322,22 @@ func (b *billing) findNext(list []playback.Item, index int) {
 	}
 }
 
-func (p *player) listTracks(g playback.Generation) {
+func (p *player) listTracks(g playback.Generation, ready func()) {
 	p.do(func(ctx context.Context, pb *app.Playback) error {
 		ts, err := pb.For(g).Tracks(ctx)
-		if err != nil {
+		if err != nil && ready == nil {
 			return nil // a file on its way in or out has none
 		}
 		subs, _ := pb.Sidecars()
 		p.c.Post(func() {
-			if p.current(g) {
-				p.tracks.Set(&streams{ts, subs})
+			if !p.current(g) {
+				return
+			}
+			// Even when the track query failed, the file picker and
+			// external subtitle files are still useful.
+			p.tracks.Set(&streams{ts, subs})
+			if ready != nil {
+				ready()
 			}
 		})
 		return nil

@@ -366,12 +366,12 @@ func TestDetailSeasonsExtrasCardsAndFolding(t *testing.T) {
 		t.Fatalf("current season has a fill: %v on %v", in, out)
 	}
 
-	// Open versions popover.
+	// Open the versions menu.
 	drainDownloads(r) // a load that ends late rebuilds the page and closes the menu
 	r.rest()
-	r.press("2 个版本")
-	r.see("另一字幕组")
-	r.Key(0, ui.KeyEscape)
+	r.openPopup("2 个版本")
+	r.popupItem("另一字幕组")
+	r.closePopup()
 
 	// Context menu on local episode.
 	r.rest()

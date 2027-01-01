@@ -181,22 +181,20 @@ func TestPlayerSpeedMenu(t *testing.T) {
 	_, m := startMedia(r, h)
 	r.rest()
 
-	r.press("倍速")
-	r.Advance(menuTime)
-	if row, ok := r.AccessNamed("1×"); !ok || !row.Checked {
+	r.openPopup("倍速")
+	if row := r.popupItem("1×"); !row.Checked {
 		t.Fatalf("default speed 1× not checked: %+v", row)
 	}
 
-	r.press("1.5×")
+	r.choosePopup("1.5×")
 	r.until("speed set to 1.5", func() bool { return m.State().Speed == 1.5 })
 	r.see("1.5×")
 
-	r.press("倍速")
-	r.Advance(menuTime)
-	if row, ok := r.AccessNamed("1.5×"); !ok || !row.Checked {
+	r.openPopup("倍速")
+	if row := r.popupItem("1.5×"); !row.Checked {
 		t.Fatalf("selected speed 1.5× not checked: %+v", row)
 	}
-	r.press("0.75×")
+	r.choosePopup("0.75×")
 	r.until("speed set to 0.75", func() bool { return m.State().Speed == 0.75 })
 }
 

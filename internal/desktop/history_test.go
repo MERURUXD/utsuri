@@ -297,8 +297,7 @@ func TestHistoryFindsStillsOfWhatShows(t *testing.T) {
 func (h *historyRig) confirmClear() {
 	h.Helper()
 	h.press("更多")
-	h.see("清空观看历史…")
-	h.press("清空观看历史…")
+	h.chooseMenu("清空观看历史…")
 	h.see("清空观看历史？")
 	h.rest()
 	h.press("清空")

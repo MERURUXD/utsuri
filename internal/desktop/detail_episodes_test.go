@@ -106,18 +106,13 @@ func TestDetailEpisodeControls(t *testing.T) {
 			}
 			w.Key(0, ui.KeyEnter)
 			w.Advance(time.Second)
-			if !w.HasText("云朵组") || !w.HasText("星河组") {
-				t.Fatal("Enter did not open versions")
+			if !r.popupItem("云朵组").Checked || !r.popupItem("星河组").Disabled {
+				t.Fatal("version selection or availability lost")
 			}
-			if !slices.ContainsFunc(w.AccessAll(), func(a ui.AccessInfo) bool {
-				return a.Role == ui.RoleRadio && strings.Contains(a.Name, "星河组") && a.Disabled
-			}) {
-				t.Error("missing version was not exposed as disabled")
-			}
-			w.Key(0, ui.KeyEscape)
+			r.closePopup()
 			w.Advance(time.Second)
 			if !w.Focused("2 个版本") {
-				t.Error("Escape did not restore version focus")
+				t.Error("closing the menu lost version focus")
 			}
 			w.Key(0, ui.KeyTab)
 			if a, ok := w.AccessNamed("第 2 集"); !ok || !a.Focused || !a.Disabled || a.Description != "文件缺失" {
