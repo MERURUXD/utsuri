@@ -782,6 +782,7 @@ func measureIntro(c *ui.Context, v *detail, hasBackdrop, small, compact bool, su
 
 func (d *desk) seriesHeroText(view *ui.Signal[*detail], art *ui.Signal[*domain.Artwork], bp *ui.Signal[backdropLook], wordmark *ui.Signal[*chosenLogo], tab *ui.Signal[int], dlg *editDialog, choose func()) {
 	c := ui.Current()
+	sources := d.seasonDanmakuMenu(view, tab)
 	initial := view.Peek()
 	listed := initial != nil && initial.entry != nil
 	expanded, clamped := ui.NewSignal(false), ui.NewSignal(true)
@@ -918,7 +919,7 @@ func (d *desk) seriesHeroText(view *ui.Signal[*detail], art *ui.Signal[*domain.A
 		})
 		actionWidth := func() s.Length { return s.Px(layout.Get().titleW) }
 		if listed {
-			ui.DynamicOn(smallPage, func(compact bool) { d.listedActions(view, compact, actionWidth) })
+			ui.DynamicOn(smallPage, func(compact bool) { d.listedActions(view, compact, actionWidth, sources) })
 			return
 		}
 		type actions struct {
@@ -932,7 +933,7 @@ func (d *desk) seriesHeroText(view *ui.Signal[*detail], art *ui.Signal[*domain.A
 			}
 			resume := d.nextResume(v)
 			ui.Column().Style(s.Gap(12), s.Align(s.Start), s.Width(actionWidth)).Children(func() {
-				d.heroButtons(v, resume.at > 0, k.small, tab, dlg, choose)
+				d.heroButtons(v, resume.at > 0, k.small, tab, dlg, choose, sources)
 				d.heroStatusLine(v, resume, k.small, k.dark)
 			})
 
@@ -1055,7 +1056,7 @@ func seriesKindWord(k domain.SeriesKind) string {
 
 // The subject ID stays the same for the page. Read its latest title and
 // aliases when the user acts, even if the control predates the response.
-func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth func() s.Length) {
+func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth func() s.Length, sources func(*ui.Menu)) {
 	current := func() domain.Subject { return view.Peek().meta.Subject }
 	open := func() { d.visitSubject(current().URL) }
 	unavailable := func() bool { return !ui.SafeToOpen(view.Get().meta.Subject.URL) }
@@ -1070,13 +1071,17 @@ func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth
 			} else {
 				heroButton("在 Bangumi 查看", iconExternal, !compact, open).Disabled(unavailable).Style(s.MarginRight(8))
 			}
-			iconButton("更多", iconMore, barHeight, nil).Menu(func(menu *ui.Menu) { d.collectionItems(menu, current) })
+			iconButton("更多", iconMore, barHeight, nil).Menu(func(menu *ui.Menu) {
+				d.collectionItems(menu, current)
+				menu.Separator()
+				sources(menu)
+			})
 		})
 		d.heroStatusLine(view.Peek(), episodeResume{}, compact, false)
 	})
 }
 
-func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int], dlg *editDialog, choose func()) {
+func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int], dlg *editDialog, choose func(), sources func(*ui.Menu)) {
 	c := v.card
 	sub := v.meta.Subject
 	if sub.ID > 0 {
@@ -1129,6 +1134,7 @@ func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int
 					break
 				}
 			}
+			sources(menu)
 			d.metadataMenu(menu, v, choose)
 			menu.Separator()
 			menu.Item("重命名…").OnClick(func() { dlg.openRename(c.Series) })

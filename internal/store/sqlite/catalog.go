@@ -144,8 +144,12 @@ func readView(r row) (domain.EpisodeView, error) {
 	return v, nil
 }
 
+func episodeRows(ctx context.Context, tx *sql.Tx, owner int64, where string, args ...any) ([]domain.EpisodeView, error) {
+	return collect(ctx, tx, readView, "SELECT "+episodeCols+`,t.number,t.title,coalesce(b.watched,w.watched,0),coalesce(w.count,0),coalesce(w.origin,''),`+watchTimeSQL+`,coalesce(b.at,w.updated_at)`+episodeFrom+where+episodeOrder, append([]any{owner}, args...)...)
+}
+
 func views(ctx context.Context, tx *sql.Tx, owner int64, where string, args ...any) ([]domain.EpisodeView, error) {
-	eps, err := collect(ctx, tx, readView, "SELECT "+episodeCols+`,t.number,t.title,coalesce(b.watched,w.watched,0),coalesce(w.count,0),coalesce(w.origin,''),`+watchTimeSQL+`,coalesce(b.at,w.updated_at)`+episodeFrom+where+episodeOrder, append([]any{owner}, args...)...)
+	eps, err := episodeRows(ctx, tx, owner, where, args...)
 	if err != nil || len(eps) == 0 {
 		return eps, err
 	}

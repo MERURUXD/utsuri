@@ -428,3 +428,26 @@ func (m Map) SeasonNumber(subject, episode int) float64 {
 	}
 	return 0
 }
+
+// UniqueNumber checks an outside list whose numbering convention is unknown.
+// A season number can also be the local number of another episode in a part.
+func (m Map) UniqueNumber(p Place, n float64) bool {
+	i, ok := m.byID[target{p.Subject, p.Episode.ID}]
+	if !ok || i < 0 || p.Doubt || n <= 0 {
+		return false
+	}
+	e := m.entries[i]
+	if e.place.Number != n && e.season != n && e.place.Whole != n {
+		return false
+	}
+	// A later episode may be in the declared total before it is listed.
+	if e.place.Number < n && n <= e.place.count {
+		return false
+	}
+	for j, e := range m.entries {
+		if e.place.Subject == p.Subject && j != i && (e.place.Number == n || e.season == n || e.place.Whole == n) {
+			return false
+		}
+	}
+	return true
+}

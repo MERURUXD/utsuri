@@ -64,6 +64,8 @@ func newDanmakuFixture(t *testing.T) *danmakuFixture {
 			f.onRequest(r.URL.Path)
 		}
 		switch r.URL.Path {
+		case "/api/v2/bangumi/bgmtv/1":
+			return `{"success":true,"bangumi":null}`
 		case "/api/v2/match":
 			return f.match
 		case "/api/v2/comment/5":
@@ -151,6 +153,91 @@ func TestDanmakuNoFallbackAfterFilteringOrShift(t *testing.T) {
 	}
 }
 
+func TestDanmakuSavedBilibiliAfterFailedSubject(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"limited", 429, ""},
+		{"unavailable", 503, ""},
+		{"empty comments", 200, `{"comments":[]}`},
+		{"failed comments", 200, "bad"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDanmakuFixture(t)
+			before := f.save(t, domain.Bilibili, domain.OriginAuto)
+			f.d.Danmaku.HTTP = &http.Client{Transport: subjectHTTP(func(r *http.Request) (int, string) {
+				f.calls = append(f.calls, r.URL.Path)
+				if r.URL.Path == "/api/v2/bangumi/bgmtv/1" {
+					return tc.status, starSubject
+				}
+				return 200, tc.body
+			})}
+			v, err := f.Danmaku(t.Context(), f.path, DanmakuOptions{})
+			followOK(t, err)
+			want := []string{"/api/v2/bangumi/bgmtv/1"}
+			if tc.status == 200 {
+				want = append(want, "/api/v2/comment/10000000001")
+			}
+			if v.Link != before || f.linked(t) != before || v.CanUpgrade || len(v.Comments) != 1 ||
+				!slices.Equal(f.calls, append(want, "/101.xml")) {
+				t.Fatal(v, f.calls)
+			}
+		})
+	}
+}
+
+func TestDanmakuSameNumberDifferentServices(t *testing.T) {
+	f := newDanmakuFixture(t)
+	f.match = `{"matches":[{"episodeId":101},{"episodeId":101}]}`
+	f.d.Bilibili.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) string {
+		if r.URL.Path == "/pgc/review/user" {
+			return `{"code":0,"result":{"media":{"season_id":1}}}`
+		}
+		return `{"code":0,"result":{"season_id":1,"episodes":[{"cid":101,"title":"1"}]}}`
+	})}
+	got, err := f.Danmaku(t.Context(), f.path, DanmakuOptions{})
+	followOK(t, err)
+	c := got.Candidates
+	if len(c) != 2 || c[0].Service != domain.Dandanplay || c[1].Service != domain.Bilibili || c[0].ID != 101 || c[1].ID != 101 {
+		t.Fatal(c)
+	}
+}
+
+func TestDanmakuDuplicateBilibiliFeed(t *testing.T) {
+	f := newDanmakuFixture(t)
+	f.d.Danmaku = nil
+	extra := ""
+	f.d.Bilibili.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) string {
+		f.calls = append(f.calls, r.URL.Path)
+		switch r.URL.Path {
+		case "/pgc/review/user":
+			return `{"code":0,"result":{"media":{"season_id":1}}}`
+		case "/pgc/view/web/season":
+			return `{"code":0,"result":{"season_id":1,"episodes":[{"cid":101,"title":"1","duration":1440000},{"cid":101,"title":"01","duration":1440000}` + extra + `]}}`
+		case "/101.xml":
+			return biliComments
+		}
+		t.Fatal(r.URL)
+		return ""
+	})}
+	got, err := f.Danmaku(t.Context(), f.path, DanmakuOptions{})
+	followOK(t, err)
+	if got.Link.EpisodeID != 101 || got.Link != f.linked(t) || !slices.Equal(f.calls, []string{"/pgc/review/user", "/pgc/view/web/season", "/101.xml"}) {
+		t.Fatal(got, f.calls)
+	}
+	followOK(t, f.UnlinkDanmaku(t.Context(), f.path))
+	for _, row := range []string{`,{"cid":101,"title":"2","duration":1440000}`, `,{"cid":101,"title":"1","duration":90000}`} {
+		extra, f.calls = row, nil
+		got, err := f.Danmaku(t.Context(), f.path, DanmakuOptions{})
+		followOK(t, err)
+		if got.Source != DanmakuNone || len(got.Candidates) != 1 || f.linked(t).EpisodeID != 0 || len(f.calls) != 2 {
+			t.Fatal(got, f.calls)
+		}
+	}
+}
+
 func TestDanmakuDoesNotReplaceChoiceOnFailure(t *testing.T) {
 	f := newDanmakuFixture(t)
 	for _, origin := range []domain.Origin{domain.OriginAuto, domain.OriginManual} {
@@ -175,20 +262,38 @@ func TestDanmakuCanceledBeforeFallback(t *testing.T) {
 		}
 	}
 	_, err := f.Danmaku(ctx, f.path, DanmakuOptions{})
-	if !errors.Is(err, context.Canceled) || f.linked(t).EpisodeID != 0 || len(f.calls) != 2 {
+	if !errors.Is(err, context.Canceled) || f.linked(t).EpisodeID != 0 || len(f.calls) != 3 {
 		t.Fatalf("%v %+v %v", err, f.linked(t), f.calls)
 	}
+}
+
+// A successful legacy hit keeps the same feed and records the exact
+// placement the background lookup is allowed to replace.
+func (f *danmakuFixture) beginUpgrade(t *testing.T, o DanmakuOptions) Danmaku {
+	t.Helper()
+	ctx := t.Context()
+	want := f.save(t, domain.Bilibili, domain.OriginAuto)
+	owned, err := f.episodesOfAsset(ctx, f.id)
+	followOK(t, err)
+	want.LocalEpisode, want.Subject, want.SubjectEpisode = owned[0].ID, 1, 11
+	current, err := f.Danmaku(ctx, f.path, o)
+	followOK(t, err)
+	choice, err := f.DanmakuSeason(ctx, want.Subject)
+	followOK(t, err)
+	want.MappingRevision = choice.MappingRevision
+	if !current.CanUpgrade || current.Link != want || f.linked(t) != want ||
+		!slices.Equal(f.calls, []string{"/api/v2/bangumi/bgmtv/1", "/101.xml"}) {
+		t.Fatalf("a mapping miss should defer the file lookup: %+v %v", current, f.calls)
+	}
+	f.calls = nil
+	return current
 }
 
 func TestDanmakuUpgradeForNextPlayback(t *testing.T) {
 	ctx := t.Context()
 	f := newDanmakuFixture(t)
-	before := f.save(t, domain.Bilibili, domain.OriginAuto)
-	current, err := f.Danmaku(ctx, f.path, DanmakuOptions{})
-	followOK(t, err)
-	if !current.CanUpgrade || current.Link != before || !slices.Equal(f.calls, []string{"/101.xml"}) {
-		t.Fatalf("existing link blocked on primary: %+v %v", current, f.calls)
-	}
+	current := f.beginUpgrade(t, DanmakuOptions{})
+	before := current.Link
 	for _, tc := range []struct {
 		match, comments string
 		fails           bool
@@ -224,7 +329,7 @@ func TestDanmakuLateUpgrade(t *testing.T) {
 			f := newDanmakuFixture(t)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			before := f.save(t, domain.Bilibili, domain.OriginAuto)
+			before := f.beginUpgrade(t, DanmakuOptions{}).Link
 			want := before
 			f.onRequest = func(path string) {
 				if path != "/api/v2/comment/5" {
@@ -305,7 +410,7 @@ func TestDanmakuUnusableBilibiliTriesPrimaryOnce(t *testing.T) {
 			before := f.save(t, domain.Bilibili, domain.OriginAuto)
 			f.backup, f.primary = tc.backup, tc.primary
 			got, err := f.Danmaku(t.Context(), f.path, DanmakuOptions{})
-			if (err != nil) != tc.wantError || got.CanUpgrade || !slices.Equal(f.calls, []string{"/101.xml", "/api/v2/match", "/api/v2/comment/5"}) {
+			if (err != nil) != tc.wantError || got.CanUpgrade || !slices.Equal(f.calls, []string{"/api/v2/bangumi/bgmtv/1", "/101.xml", "/api/v2/match", "/api/v2/comment/5"}) {
 				t.Fatalf("result %+v, error %v, calls %v", got, err, f.calls)
 			}
 			if tc.primary == dandanComments {
@@ -325,7 +430,7 @@ func TestDanmakuSavedBilibiliStopsAfterUncertainPrimary(t *testing.T) {
 	f.backup, f.match = "broken", `{"matches":[{"episodeId":5}]}`
 	v, err := f.Danmaku(t.Context(), f.path, DanmakuOptions{})
 	followOK(t, err)
-	if v.CanUpgrade || len(v.Candidates) != 1 || f.linked(t) != before || !slices.Equal(f.calls, []string{"/101.xml", "/api/v2/match"}) {
+	if v.CanUpgrade || len(v.Candidates) != 1 || f.linked(t) != before || !slices.Equal(f.calls, []string{"/api/v2/bangumi/bgmtv/1", "/101.xml", "/api/v2/match"}) {
 		t.Fatalf("uncertain primary: %+v %v", v, f.calls)
 	}
 }
@@ -341,17 +446,71 @@ func TestDanmakuSavedBilibiliStopsOnCancellation(t *testing.T) {
 		}
 	}
 	v, err := f.Danmaku(ctx, f.path, DanmakuOptions{})
-	if !errors.Is(err, context.Canceled) || v.CanUpgrade || f.linked(t) != before || !slices.Equal(f.calls, []string{"/101.xml"}) {
+	if !errors.Is(err, context.Canceled) || v.CanUpgrade || f.linked(t) != before || !slices.Equal(f.calls, []string{"/api/v2/bangumi/bgmtv/1", "/101.xml"}) {
 		t.Fatalf("canceled backup: %+v %v %v", v, err, f.calls)
 	}
 }
 
 func TestDanmakuSavedBilibiliUsesRawComments(t *testing.T) {
 	f := newDanmakuFixture(t)
-	before := f.save(t, domain.Bilibili, domain.OriginAuto)
-	v, err := f.Danmaku(t.Context(), f.path, DanmakuOptions{Filter: danmaku.Filter{Block: []string{"backup"}}})
-	followOK(t, err)
-	if !v.CanUpgrade || len(v.Comments) != 0 || v.Total != 1 || v.Link != before || !slices.Equal(f.calls, []string{"/101.xml"}) {
+	v := f.beginUpgrade(t, DanmakuOptions{Filter: danmaku.Filter{Block: []string{"backup"}}})
+	if len(v.Comments) != 0 || v.Total != 1 {
 		t.Fatalf("filtered backup: %+v %v", v, f.calls)
+	}
+}
+
+func TestDanmakuSubjectBeatsSavedBilibiliOnFirstPlay(t *testing.T) {
+	for _, legacy := range []bool{true, false} {
+		f := seasonDanmakuFixture(t)
+		ctx := t.Context()
+		if legacy {
+			f.save(t, domain.Bilibili, domain.OriginAuto)
+		} else {
+			client := f.d.Danmaku
+			f.d.Danmaku = nil
+			first, err := f.Danmaku(ctx, f.path, DanmakuOptions{})
+			followOK(t, err)
+			if first.Link.Service != domain.Bilibili || first.Link.Subject != 1 {
+				t.Fatal(first.Link)
+			}
+			f.d.Danmaku = client
+			f.calls = nil
+		}
+		got, err := New(f.d).Danmaku(ctx, f.path, DanmakuOptions{})
+		followOK(t, err)
+		if got.Link != f.linked(t) || got.Link.Service != domain.Dandanplay || got.Link.EpisodeID != 10000000001 ||
+			got.CanUpgrade || !slices.Equal(f.calls, []string{"/api/v2/bangumi/bgmtv/1", "/api/v2/comment/10000000001"}) {
+			t.Fatal(legacy, got.Link, f.calls)
+		}
+	}
+}
+
+func TestDanmakuBilibiliDefersFileOnly(t *testing.T) {
+	for _, mapped := range []bool{true, false} {
+		f := newDanmakuFixture(t)
+		ctx := t.Context()
+		var want []string
+		before := f.save(t, domain.Bilibili, domain.OriginAuto)
+		owned, err := f.episodesOfAsset(ctx, f.id)
+		followOK(t, err)
+		before.LocalEpisode = owned[0].ID
+		if mapped {
+			before.Subject, before.SubjectEpisode = 1, 11
+			want = append(want, "/api/v2/bangumi/bgmtv/1")
+		} else {
+			_, err = f.SaveMetadata(ctx, domain.Metadata{SeriesID: owned[0].SeriesID, Origin: domain.OriginAuto}, "", nil)
+			followOK(t, err)
+		}
+		v, err := f.Danmaku(ctx, f.path, DanmakuOptions{})
+		followOK(t, err)
+		want = append(want, "/101.xml")
+		if !v.CanUpgrade || v.Link != before || !slices.Equal(f.calls, want) {
+			t.Fatal(v.Link, f.calls)
+		}
+		followOK(t, f.UpgradeDanmaku(ctx, f.path, v.Link))
+		want = append(want, "/api/v2/match", "/api/v2/comment/5")
+		if f.linked(t).EpisodeID != 5 || !slices.Equal(f.calls, want) {
+			t.Fatal(f.linked(t), f.calls)
+		}
 	}
 }

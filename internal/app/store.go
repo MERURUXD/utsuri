@@ -77,8 +77,18 @@ type Catalog interface {
 	SaveDanmakuLink(ctx context.Context, l domain.DanmakuLink) error                // an automatic link never replaces a manual one
 	// SaveAutoDanmakuLink writes only if the entire link still equals expected
 	// (zero means absent). A changed or manual link returns false without error.
+	// EpisodeID zero retires the expected link under the same checks.
 	SaveAutoDanmakuLink(ctx context.Context, link, expected domain.DanmakuLink) (bool, error)
 	DeleteDanmakuLink(ctx context.Context, id domain.AssetID) error
+	DanmakuSeason(ctx context.Context, subject int) (domain.DanmakuSeason, error)
+	// SaveDanmakuSeason compares and advances the revision in the same
+	// transaction that invalidates automatic links for this subject.
+	SaveDanmakuSeason(ctx context.Context, choice domain.DanmakuSeason) (bool, error)
+	// RecordDanmakuMapping invalidates dandanplay's automatic links only if
+	// neither the binding nor the observed mapping has changed in the meantime.
+	RecordDanmakuMapping(ctx context.Context, before, next domain.DanmakuSeason, expected domain.DanmakuLink) (bool, error)
+	// DanmakuParts returns works and feeds already used by other subjects in this series.
+	DanmakuParts(ctx context.Context, local domain.Episode, subject int) (works map[int]int64, claimed map[int64]bool, err error)
 	ExternalIDs(ctx context.Context, kind domain.EntityKind, id int64) ([]domain.ExternalID, error)
 	SetExternalID(ctx context.Context, x domain.ExternalID) error
 }

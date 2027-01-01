@@ -22,13 +22,9 @@ const (
 // matchBilibili is sure only of an episode whose season is known, from its
 // Bangumi subject or from what the user chose for another episode, and which
 // is alone there with its number and has about the same length.
-func (a *App) matchBilibili(ctx context.Context, v domain.AssetView, refresh bool) (danmakuMatch, error) {
-	if v.Asset.ID == 0 {
+func (a *App) matchBilibili(ctx context.Context, v domain.AssetView, t danmakuTarget, refresh bool) (danmakuMatch, error) {
+	if t.view.Episode.ID == 0 || t.view.Episode.Kind.Extra() {
 		return danmakuMatch{}, nil
-	}
-	t, ok, err := a.danmakuTarget(ctx, v.Asset.ID)
-	if err != nil || !ok || t.view.Episode.Kind.Extra() {
-		return danmakuMatch{}, err
 	}
 	works, sure, err := a.bilibiliWorks(ctx, t)
 	if err != nil {
@@ -49,7 +45,7 @@ func (a *App) matchBilibili(ctx context.Context, v domain.AssetView, refresh boo
 			out.guesses = append(out.guesses, e.Episode)
 		}
 		length := v.Asset.Info.Duration
-		if sure && t.view.Episode.Kind == domain.EpisodeRegular && len(found) == 1 &&
+		if sure && t.view.Episode.Kind == domain.EpisodeRegular && oneBilibiliFeed(list, found) && t.uniqueNumber(found[0].Number) &&
 			length > 0 && found[0].Length > 0 && (length-found[0].Length).Abs() <= lengthSlack {
 			return danmakuMatch{chosen: found[0].Episode, sure: true}, nil
 		}
@@ -57,14 +53,31 @@ func (a *App) matchBilibili(ctx context.Context, v domain.AssetView, refresh boo
 	return out, nil
 }
 
+// Duplicate rows may spell the same number differently. A CID listed
+// with a different number or length anywhere in the season is ambiguous.
+func oneBilibiliFeed(list, found []danmaku.SeasonEpisode) bool {
+	if len(found) == 0 {
+		return false
+	}
+	first := found[0]
+	for _, e := range found[1:] {
+		if e.ID != first.ID {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(list, func(e danmaku.SeasonEpisode) bool {
+		return e.ID == first.ID && (e.Number != first.Number || e.Length != first.Length)
+	})
+}
+
 // bilibiliWorks finds the season of an episode. When sure is false they are
 // seasons of the same title.
 func (a *App) bilibiliWorks(ctx context.Context, t danmakuTarget) (works []danmaku.Work, sure bool, err error) {
-	chosen, err := a.linkedDanmakuWork(ctx, domain.Bilibili, t)
+	id, _, err := a.linkedDanmakuWork(ctx, domain.Bilibili, t)
 	if err != nil {
 		return nil, false, err
 	}
-	if id, _ := strconv.ParseInt(chosen, 10, 64); id > 0 {
+	if id > 0 {
 		return []danmaku.Work{{Season: id}}, true, nil
 	}
 	var titles []string

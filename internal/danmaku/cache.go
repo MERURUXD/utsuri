@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"utsuri/internal/domain"
@@ -27,8 +28,52 @@ var errEmptyComments = errors.New("no usable comments")
 
 // cache keeps answers in a directory, "" keeps none.
 type cache struct {
-	dir string
-	now func() time.Time
+	dir        string
+	now        func() time.Time
+	writes     *cacheWrites
+	allowStale func() bool
+}
+
+// Only overlapping requests need ordering. A failed refresh must not
+// disqualify an earlier answer that is still on its way.
+type cacheWrites struct {
+	mu     sync.Mutex
+	active map[string]*writeOrder
+}
+
+type writeOrder struct {
+	started, finished, saved uint64
+}
+
+func (w *cacheWrites) begin(file string) uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.active == nil {
+		w.active = make(map[string]*writeOrder)
+	}
+	order := w.active[file]
+	if order == nil {
+		order = new(writeOrder)
+		w.active[file] = order
+	}
+	order.started++
+	return order.started
+}
+
+func (w *cacheWrites) superseded(file string, seq uint64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return seq < w.active[file].saved
+}
+
+func (w *cacheWrites) end(file string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	order := w.active[file]
+	order.finished++
+	if order.finished == order.started {
+		delete(w.active, file)
+	}
 }
 
 // get answers from the cache when it can. A stale answer is better than none
@@ -42,9 +87,18 @@ func (c cache) get(ctx context.Context, key string, refresh bool, fetch func() (
 		sum := sha256.Sum256([]byte(key))
 		file = filepath.Join(c.dir, hex.EncodeToString(sum[:])+".json.gz")
 	}
-	old, at := load(file)
-	if age := c.now().Sub(at); old != nil && !refresh && age >= 0 && age < freshFor && use(old) == nil {
-		return at, nil
+	var old []byte
+	var at time.Time
+	if !refresh {
+		old, at = load(file)
+		if age := c.now().Sub(at); old != nil && age >= 0 && age < freshFor && use(old) == nil {
+			return at, nil
+		}
+	}
+	var seq uint64
+	if file != "" {
+		seq = c.writes.begin(file)
+		defer c.writes.end(file)
 	}
 	data, err := fetch()
 	if err == nil {
@@ -55,11 +109,15 @@ func (c cache) get(ctx context.Context, key string, refresh bool, fetch func() (
 	}
 	if err == nil {
 		now := c.now()
-		c.save(ctx, file, data, now)
+		c.save(ctx, file, data, now, seq)
 		return now, nil
 	}
-	if old != nil && !refresh && use(old) == nil {
-		return at, nil
+	// A removed feed can have a new ID. Let the caller recheck its mapping
+	// instead of hiding an explicit not-found response behind stale comments.
+	if old != nil && domain.CodeOf(err) != domain.CodeNotFound && use(old) == nil {
+		if c.allowStale == nil || c.allowStale() {
+			return at, nil
+		}
 	}
 	if errors.Is(err, errEmptyComments) {
 		return c.now(), nil
@@ -93,8 +151,8 @@ func load(file string) ([]byte, time.Time) {
 
 // save is best effort: without a cache everything still works. The rename keeps
 // a half-written answer from ever being read.
-func (c cache) save(ctx context.Context, file string, data []byte, at time.Time) {
-	if file == "" || os.MkdirAll(c.dir, 0700) != nil {
+func (c cache) save(ctx context.Context, file string, data []byte, at time.Time, seq uint64) {
+	if file == "" || c.writes.superseded(file, seq) || os.MkdirAll(c.dir, 0700) != nil {
 		return
 	}
 	f, err := os.CreateTemp(c.dir, "*.tmp")
@@ -107,7 +165,18 @@ func (c cache) save(ctx context.Context, file string, data []byte, at time.Time)
 	if err = errors.Join(err, z.Close(), f.Close()); err != nil {
 		return
 	}
-	if ctx.Err() == nil && os.Chtimes(f.Name(), at, at) == nil && os.Rename(f.Name(), file) == nil {
+	if os.Chtimes(f.Name(), at, at) != nil {
+		return
+	}
+	// A newer answer may have been saved while we compressed this one.
+	c.writes.mu.Lock()
+	order := c.writes.active[file]
+	saved := seq > order.saved && ctx.Err() == nil && os.Rename(f.Name(), file) == nil
+	if saved {
+		order.saved = seq
+	}
+	c.writes.mu.Unlock()
+	if saved {
 		c.prune()
 	}
 }

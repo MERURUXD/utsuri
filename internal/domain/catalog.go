@@ -204,7 +204,31 @@ type DanmakuLink struct {
 	AssetID   AssetID
 	Service   DanmakuService
 	EpisodeID int64 // on the service, 0 when there is no link
+	WorkID    int64 // on the service, 0 for older or unknown choices
 	Title     string
 	Shift     time.Duration // positive values delay the comments
 	Origin    Origin
+	// Automatic links remember which Bangumi episode and choice they were
+	// made for. Zero for manual links and links saved before season choices.
+	LocalEpisode    EpisodeID // zero for files without a single episode
+	Subject         int
+	SubjectEpisode  int
+	SeasonRevision  int64
+	MappingRevision int64
+	MatchNumber     int64 // regular dandanplay number used for a lookup, 0 for a file match
+	SharedWork      bool  // the number was chosen across multiple subjects
+}
+
+// DanmakuSeason is the user's choice of dandanplay work for one Bangumi
+// subject. A season split into several subjects can have different choices.
+type DanmakuSeason struct {
+	Subject  int
+	WorkID   int64 // zero resumes automatic matching
+	Title    string
+	Revision int64 // increases even when returning to automatic matching
+	// Refreshes must not make an open picker's manual edit stale.
+	MappingRevision int64
+	RefreshRevision int64  // also orders successful refreshes that confirm the prior mapping
+	MappedWorkID    int64  // last work returned for this subject, not a manual binding
+	MappingKey      string // regular episode numbers, feed IDs and service seasons
 }

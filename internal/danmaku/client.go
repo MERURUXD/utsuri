@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"utsuri/internal/domain"
@@ -42,13 +43,17 @@ type Client struct {
 	Base          string           // defaults to the public service
 	HTTP          *http.Client     // defaults to a client with a timeout
 	Now           func() time.Time // defaults to time.Now
+
+	mu      sync.Mutex
+	blocked time.Time // the service's Retry-After, shared by all lookups
+	writes  cacheWrites
 }
 
 // Episode is a comment library on a service.
 type Episode struct {
 	Service domain.DanmakuService
 	ID      int64
-	Work    int64 // the Bilibili season it is from, else 0
+	Work    int64 // the Bilibili season or dandanplay work, 0 if unknown
 	Anime   string
 	Title   string
 	Shift   time.Duration // how much later comments appear in the matched file
@@ -70,6 +75,7 @@ func (c *Client) now() time.Time {
 
 type episode struct {
 	ID    int64   `json:"episodeId"`
+	Work  int64   `json:"animeId"`
 	Anime string  `json:"animeTitle"`
 	Title string  `json:"episodeTitle"`
 	Shift float64 `json:"shift"`
@@ -102,7 +108,7 @@ func (c *Client) Match(ctx context.Context, f File, refresh bool) (list []Episod
 	}
 	for _, m := range v.Matches {
 		if m.ID > 0 {
-			list = append(list, Episode{Service: domain.Dandanplay, ID: m.ID, Anime: m.Anime, Title: m.Title, Shift: time.Duration(m.Shift * float64(time.Second))})
+			list = append(list, Episode{Service: domain.Dandanplay, ID: m.ID, Work: max(0, m.Work), Anime: m.Anime, Title: m.Title, Shift: time.Duration(m.Shift * float64(time.Second))})
 		}
 	}
 	return list, v.Exact && len(list) == 1, nil
@@ -139,6 +145,7 @@ func (c *Client) Search(ctx context.Context, title, number string) ([]Episode, e
 	}
 	var v struct {
 		Animes []struct {
+			ID       int64     `json:"animeId"`
 			Title    string    `json:"animeTitle"`
 			Episodes []episode `json:"episodes"`
 		} `json:"animes"`
@@ -150,7 +157,7 @@ func (c *Client) Search(ctx context.Context, title, number string) ([]Episode, e
 	for _, a := range v.Animes {
 		for _, e := range a.Episodes {
 			if e.ID > 0 {
-				list = append(list, Episode{Service: domain.Dandanplay, ID: e.ID, Anime: a.Title, Title: e.Title})
+				list = append(list, Episode{Service: domain.Dandanplay, ID: e.ID, Work: a.ID, Anime: a.Title, Title: e.Title})
 			}
 		}
 	}
@@ -199,7 +206,13 @@ func (dst *commentList) UnmarshalJSON(data []byte) error {
 
 func (c *Client) call(ctx context.Context, method, path string, q url.Values, body []byte, refresh bool, into any) (time.Time, error) {
 	key := fmt.Sprintf("%s\n%s\n%s\n%s\n%s", c.base(), method, path, q.Encode(), body)
-	return cache{c.Dir, c.now}.get(ctx, key, refresh, func() ([]byte, error) {
+	store := cache{dir: c.Dir, now: c.now, writes: &c.writes}
+	if reply, ok := into.(*bangumiReply); ok {
+		// A stale negative mapping would turn an outage into permission
+		// to try matching by file instead.
+		store.allowStale = func() bool { return reply.show != nil }
+	}
+	return store.get(ctx, key, refresh, func() ([]byte, error) {
 		return c.fetch(ctx, method, path, q, body)
 	}, func(data []byte) error {
 		var status struct {
@@ -231,6 +244,12 @@ func (c *Client) base() string {
 func (c *Client) fetch(ctx context.Context, method, path string, q url.Values, body []byte) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, failure("dandanplay", err)
+	}
+	c.mu.Lock()
+	blocked := c.blocked
+	c.mu.Unlock()
+	if c.now().Before(blocked) {
+		return nil, domain.E(domain.CodeUnavailable, "dandanplay", ErrLimited)
 	}
 	address := c.base() + path
 	if len(q) > 0 {
@@ -281,16 +300,14 @@ func (c *Client) fetch(ctx context.Context, method, path string, q url.Values, b
 		if msg != "" {
 			detail += " " + msg
 		}
-		switch resp.StatusCode {
-		case http.StatusTooManyRequests:
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden && isLimitMessage(msg):
+			c.retryAfter(resp.Header.Get("Retry-After"))
 			return nil, domain.E(domain.CodeUnavailable, "dandanplay", fmt.Errorf("%w: %s", ErrLimited, detail))
-		case http.StatusUnauthorized:
+		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 			return nil, domain.E(domain.CodeUnavailable, "dandanplay", fmt.Errorf("%w: %s", ErrUnauthorized, detail))
-		case http.StatusForbidden:
-			if isLimitMessage(msg) {
-				return nil, domain.E(domain.CodeUnavailable, "dandanplay", fmt.Errorf("%w: %s", ErrLimited, detail))
-			}
-			return nil, domain.E(domain.CodeUnavailable, "dandanplay", fmt.Errorf("%w: %s", ErrUnauthorized, detail))
+		case resp.StatusCode == http.StatusNotFound:
+			return nil, domain.E(domain.CodeNotFound, "dandanplay", errors.New(detail))
 		default:
 			return nil, domain.E(domain.CodeUnavailable, "dandanplay", errors.New(detail))
 		}
@@ -303,6 +320,21 @@ func (c *Client) fetch(ctx context.Context, method, path string, q url.Values, b
 		return nil, domain.E(domain.CodeUnavailable, "dandanplay: read", err)
 	}
 	return data, nil
+}
+
+func (c *Client) retryAfter(value string) {
+	now := c.now()
+	until := now.Add(time.Minute)
+	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
+		until = now.Add(time.Duration(seconds) * time.Second)
+	} else if t, err := http.ParseTime(value); err == nil && t.After(now) {
+		until = t
+	}
+	c.mu.Lock()
+	if until.After(c.blocked) {
+		c.blocked = until
+	}
+	c.mu.Unlock()
 }
 
 func isLimitMessage(msg string) bool {

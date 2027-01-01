@@ -70,7 +70,7 @@ func TestClient(t *testing.T) {
 			if sum := md5.Sum([]byte("video")); v.FileHash != hex.EncodeToString(sum[:]) {
 				t.Error(v.FileHash)
 			}
-			return response(http.StatusOK, `{"success":true,"errorCode":0,"isMatched":true,"matches":[{"episodeId":123450001,"animeTitle":"番","episodeTitle":"第1话","shift":-1.5}]}`), nil
+			return response(http.StatusOK, `{"success":true,"errorCode":0,"isMatched":true,"matches":[{"animeId":42,"episodeId":123450001,"animeTitle":"番","episodeTitle":"第1话","shift":-1.5}]}`), nil
 		case "/api/v2/comment/123450001":
 			// Fixed values: sha256("id" + "1735660800" + path + "secret").
 			if got := r.Header.Get("X-Signature"); r.Header.Get("X-Timestamp") == "1735660800" && got != "GDwmmyUF2QREyjSR5HonmWGmSQxULCHF1TO4d2ChKfE=" {
@@ -103,7 +103,7 @@ func TestClient(t *testing.T) {
 	check(t, os.WriteFile(path, []byte("video"), 0600))
 	list, exact, err := c.Match(ctx, File{path, 90 * time.Second}, false)
 	check(t, err)
-	if !exact || len(list) != 1 || list[0] != (Episode{domain.Dandanplay, 123450001, 0, "番", "第1话", -1500 * time.Millisecond}) {
+	if !exact || len(list) != 1 || list[0] != (Episode{domain.Dandanplay, 123450001, 42, "番", "第1话", -1500 * time.Millisecond}) {
 		t.Fatal(list, exact)
 	}
 	got, at, err := c.Comments(ctx, 123450001, false)

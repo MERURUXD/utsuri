@@ -146,3 +146,89 @@ func TestDanmakuDoesNotFollowDoubtfulNumber(t *testing.T) {
 		t.Fatal("a doubtful number established a work")
 	}
 }
+
+func TestDanmakuFollowKeepsSelectedWorkID(t *testing.T) {
+	ctx := t.Context()
+	a, _ := seasonApp(t)
+	id := addShow(t, a, "星海", [2]int{1, 1}, [2]int{1, 2})
+	eps, err := a.Episodes(ctx, id)
+	followOK(t, err)
+	var paths []string
+	work := `{"bangumi":{"animeId":42,"animeTitle":"新标题","episodes":[{"episodeId":422,"episodeNumber":"2"}]}}`
+	client := &danmaku.Client{HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) string {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/api/v2/bangumi/42":
+			return work
+		case "/api/v2/search/episodes":
+			if r.URL.Query().Has("episode") {
+				return `{"animes":[{"animeId":74,"animeTitle":"星海","episodes":[{"episodeId":742,"episodeTitle":"第2话"}]}]}`
+			}
+			return `{"animes":[{"animeId":42,"animeTitle":"星海","episodes":[{"episodeId":421,"episodeTitle":"第1话"}]}]}`
+		}
+		t.Fatal(r.URL)
+		return ""
+	})}}
+	a.d.Danmaku = client
+	list, err := a.SearchDanmaku(ctx, "星海", "")
+	followOK(t, err)
+	if len(list) != 1 || list[0].Work != 42 {
+		t.Fatal(list)
+	}
+	followOK(t, a.LinkDanmaku(ctx, eps[0].Assets[0].Path, list[0]))
+	after := New(a.d)
+	for _, want := range []int64{422, 0} {
+		paths = nil
+		e, ok, err := after.followDanmaku(ctx, eps[1].Assets[0].Asset.ID, client)
+		followOK(t, err)
+		if ok != (want != 0) || e.ID != want || !slices.Equal(paths, []string{"/api/v2/bangumi/42"}) {
+			t.Fatal(e, ok, paths)
+		}
+		work = `{"bangumi":null}`
+	}
+}
+
+func TestDanmakuTitleCannotResolveMixedSeasons(t *testing.T) {
+	ctx := t.Context()
+	f := newDanmakuFixture(t)
+	id := addShow(t, f.App, "星海", [2]int{0, 2})
+	eps, err := f.Episodes(ctx, id)
+	followOK(t, err)
+	followOK(t, f.LinkDanmaku(ctx, eps[1].Assets[0].Path, DanmakuEpisode{ID: 52, Anime: "星海", Title: "第2话"}))
+	match := `{"isMatched":false,"matches":[]}`
+	f.d.Danmaku.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) string {
+		f.calls = append(f.calls, r.URL.Path)
+		switch r.URL.Path {
+		case "/api/v2/bangumi/bgmtv/1":
+			return `{"bangumi":{"animeId":42,"episodes":[{"episodeId":51,"episodeNumber":1,"seasonId":8},{"episodeId":62,"episodeNumber":2,"seasonId":9}]}}`
+		case "/api/v2/match":
+			return match
+		case "/api/v2/search/episodes":
+			return `{"animes":[{"animeTitle":"星海","episodes":[{"episodeId":51,"episodeTitle":"第1话"}]}]}`
+		case "/api/v2/comment/51", "/api/v2/comment/5":
+			return dandanComments
+		}
+		t.Fatal(r.URL)
+		return ""
+	})}
+	bili := f.d.Bilibili
+	f.d.Bilibili = nil
+	got, err := f.Danmaku(ctx, f.path, DanmakuOptions{})
+	followOK(t, err)
+	if got.Source != DanmakuNone || len(got.Candidates) != 1 || got.Candidates[0].ID != 51 ||
+		!slices.Equal(f.calls, []string{"/api/v2/bangumi/bgmtv/1", "/api/v2/match"}) {
+		t.Fatal(got, f.calls)
+	}
+	f.d.Bilibili, f.calls = bili, nil
+	current := f.beginUpgrade(t, DanmakuOptions{})
+	followOK(t, f.UpgradeDanmaku(ctx, f.path, current.Link))
+	if f.linked(t) != current.Link || !slices.Equal(f.calls, []string{"/api/v2/match"}) {
+		t.Fatal(f.linked(t), f.calls)
+	}
+	match, f.calls = dandanMatch, nil
+	current = f.beginUpgrade(t, DanmakuOptions{})
+	followOK(t, f.UpgradeDanmaku(ctx, f.path, current.Link))
+	if f.linked(t).EpisodeID != 5 || !slices.Equal(f.calls, []string{"/api/v2/match", "/api/v2/comment/5"}) {
+		t.Fatal(f.linked(t), f.calls)
+	}
+}

@@ -46,6 +46,7 @@ type Bilibili struct {
 
 	mu      sync.Mutex
 	blocked time.Time
+	writes  cacheWrites
 }
 
 // Work is a season on Bilibili, under any one of its numbers.
@@ -286,7 +287,8 @@ func (b *Bilibili) refused(detail string) error {
 }
 
 func (b *Bilibili) get(ctx context.Context, url string, refresh bool, use func([]byte) error) (time.Time, error) {
-	return cache{b.Dir, b.now}.get(ctx, url, refresh, func() ([]byte, error) { return b.fetch(ctx, url) }, use)
+	store := cache{dir: b.Dir, now: b.now, writes: &b.writes}
+	return store.get(ctx, url, refresh, func() ([]byte, error) { return b.fetch(ctx, url) }, use)
 }
 
 func (b *Bilibili) fetch(ctx context.Context, url string) ([]byte, error) {

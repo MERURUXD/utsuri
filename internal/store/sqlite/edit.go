@@ -304,7 +304,9 @@ func (s *Store) DanmakuLink(ctx context.Context, id domain.AssetID) (domain.Danm
 func danmakuLink(ctx context.Context, db database, id domain.AssetID) (domain.DanmakuLink, error) {
 	l := domain.DanmakuLink{AssetID: id}
 	var shift int64
-	err := db.QueryRowContext(ctx, "SELECT service,episode_id,title,shift,origin FROM danmaku_links WHERE asset_id=?", id).Scan(&l.Service, &l.EpisodeID, &l.Title, &shift, &l.Origin)
+	err := db.QueryRowContext(ctx, `SELECT service,episode_id,title,shift,origin,work_id,local_episode,subject_id,subject_episode,season_revision,mapping_revision,match_number,shared_work
+		FROM danmaku_links WHERE asset_id=?`, id).Scan(&l.Service, &l.EpisodeID, &l.Title, &shift, &l.Origin,
+		&l.WorkID, &l.LocalEpisode, &l.Subject, &l.SubjectEpisode, &l.SeasonRevision, &l.MappingRevision, &l.MatchNumber, &l.SharedWork)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.DanmakuLink{}, nil
 	}
@@ -317,25 +319,46 @@ func (s *Store) SaveDanmakuLink(ctx context.Context, l domain.DanmakuLink) error
 }
 
 func saveDanmakuLink(ctx context.Context, db database, l domain.DanmakuLink) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO danmaku_links(asset_id,service,episode_id,title,shift,origin) VALUES(?,?,?,?,?,?)
-		ON CONFLICT DO UPDATE SET service=excluded.service,episode_id=excluded.episode_id,title=excluded.title,shift=excluded.shift,origin=excluded.origin
-		WHERE excluded.origin='manual' OR origin='auto'`, l.AssetID, cmp.Or(l.Service, domain.Dandanplay), l.EpisodeID, l.Title, l.Shift.Milliseconds(), l.Origin)
+	_, err := db.ExecContext(ctx, `INSERT INTO danmaku_links(asset_id,service,episode_id,title,shift,origin,work_id,local_episode,subject_id,subject_episode,season_revision,mapping_revision,match_number,shared_work)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET service=excluded.service,episode_id=excluded.episode_id,title=excluded.title,
+		shift=excluded.shift,origin=excluded.origin,work_id=excluded.work_id,local_episode=excluded.local_episode,
+		subject_id=excluded.subject_id,subject_episode=excluded.subject_episode,season_revision=excluded.season_revision,
+		mapping_revision=excluded.mapping_revision,match_number=excluded.match_number,shared_work=excluded.shared_work
+		WHERE excluded.origin='manual' OR origin='auto'`, l.AssetID, cmp.Or(l.Service, domain.Dandanplay), l.EpisodeID, l.Title, l.Shift.Milliseconds(), l.Origin,
+		l.WorkID, l.LocalEpisode, l.Subject, l.SubjectEpisode, l.SeasonRevision, l.MappingRevision, l.MatchNumber, l.SharedWork)
 	return fail(err)
 }
 
 // SaveAutoDanmakuLink compares under the same immediate transaction as the
 // write so that an unlink cannot fall between the check and an upsert.
 func (s *Store) SaveAutoDanmakuLink(ctx context.Context, link, expected domain.DanmakuLink) (bool, error) {
-	if link.Origin != domain.OriginAuto {
+	if link.Origin != domain.OriginAuto || link.EpisodeID == 0 && expected.EpisodeID == 0 {
 		return false, domain.E(domain.CodeInvalidArgument, "automatic danmaku link", nil)
 	}
+	link.Service = cmp.Or(link.Service, domain.Dandanplay)
 	saved := false
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		current, err := danmakuLink(ctx, tx, link.AssetID)
 		if err != nil || current != expected || current.Origin == domain.OriginManual {
 			return err
 		}
+		if link.Subject > 0 {
+			choice, err := danmakuSeason(ctx, tx, link.Subject)
+			if err != nil || choice.Revision != link.SeasonRevision || choice.MappingRevision != link.MappingRevision {
+				return err
+			}
+			if link.Service == domain.Dandanplay && link.WorkID > 0 && choice.WorkID > 0 && link.WorkID != choice.WorkID {
+				return nil
+			}
+		}
+		if ok, err := sameDanmakuPlacement(ctx, tx, link); err != nil || !ok {
+			return err
+		}
 		saved = true
+		if link.EpisodeID == 0 {
+			_, err := tx.ExecContext(ctx, "DELETE FROM danmaku_links WHERE asset_id=?", link.AssetID)
+			return err
+		}
 		return saveDanmakuLink(ctx, tx, link)
 	})
 	return saved && err == nil, err
