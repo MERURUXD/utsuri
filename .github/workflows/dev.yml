@@ -1,0 +1,88 @@
+name: Utsuri Dev
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Let a publication finish. Pending builds can be superseded by newer main.
+concurrency:
+  group: utsuri-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'MERURUXD/utsuri' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - &prerequisites
+        name: Prepare test media tools and identify Xcode
+        id: tools
+        run: |
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          echo "xcode=$(xcodebuild -version | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - &runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist/runtime
+          key: playback-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-${{ hashFiles('scripts/runtime.sh', 'scripts/runtime.lock') }}
+      - name: Check the app with the bundled player
+        run: scripts/release.sh verify
+
+  package:
+    needs: verify
+    runs-on: macos-26
+    timeout-minutes: 65
+    environment: dev
+    steps:
+      - *checkout
+      - *go
+      - *prerequisites
+      - *runtime
+      - name: Package and sign the dev update
+        id: package
+        env:
+          UTSURI_DEV_UPDATE_PUBLIC_KEY: ${{ vars.UTSURI_DEV_UPDATE_PUBLIC_KEY }}
+          UTSURI_DEV_UPDATE_KEY: ${{ secrets.UTSURI_DEV_UPDATE_KEY }}
+        run: scripts/release.sh dev
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-release
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            ${{ steps.package.outputs.directory }}/utsuri-*
+            ${{ steps.package.outputs.directory }}/update-darwin-arm64.json
+            ${{ steps.package.outputs.directory }}/update-key.sha256
+            ${{ steps.package.outputs.directory }}/SHA256SUMS
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dev-release
+          path: ${{ runner.temp }}/dev-release
+      - name: Update the rolling prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/publish_dev.py "$RUNNER_TEMP/dev-release"
