@@ -4,6 +4,14 @@
 
 有 macOS 桌面端和命令行，两者都只调用 `internal/app`。
 
+## 安装与更新
+
+首版面向 Apple 芯片的 Mac，需要 macOS 14 或更新版本。发布后可从 [GitHub Releases](https://github.com/MERURUXD/utsuri/releases) 下载 `arm64.dmg`，将 Utsuri 拖入可写的「应用程序」文件夹，再从那里打开。安装包自带 libmpv、ffprobe 和所需的动态库，播放和扫描都不需要 Homebrew。
+
+在「Utsuri → 检查更新…」或「设置 → 通用 → 软件更新」查看新版本和更新内容。默认只手动检查。可以单独开启自动检查，再选择是否自动下载安装。安装完成后可以立即重启，也可以等下次打开。应用会验证更新包的签名。从只读磁盘映像运行、使用开发版或早期未接入更新的版本时，请手动安装。
+
+未经过 Apple 公证的版本可能被 macOS 阻止打开。请确认来源和校验值，不要关闭系统安全保护。更新签名只能验证后续更新，不能替代首次下载时的身份验证。
+
 ## 现在能做什么
 
 - 扫描文件夹，识别常见字幕组命名、`Season 2` 目录、合集、OVA、剧场版；拿不准的放进"待确认"，不乱猜。
@@ -34,12 +42,13 @@
 | 查找下载资源 | 蜜柑计划、Anime Garden | 番名、Bangumi 条目编号，以及你输入的搜索词 |
 | 追更 | Bangumi、蜜柑计划、Anime Garden | 追更番剧的条目编号与番名（仅在应用打开时检查） |
 | BT 下载 | 其他下载者、Tracker 和 DHT 网络 | 你的 IP 地址和正在下载的资源；下载时也会上传 |
+| 软件更新 | GitHub Releases | 检查时请求当前平台和架构的版本清单，下载时请求对应版本的完整包或差分包 |
 
 登录 Bangumi 后默认开启双向同步，可以在设置中关闭。登录前的本机记录须经你确认才会补传。退出账号会隐藏该账号的在线收藏，待上传的修改留给原账号。本地文件、播放位置、观看次数和播放历史不会上传。
 
 看完一集会将未收藏或想看的作品标为在看。可以关闭自动收藏。新建收藏默认私密，已有收藏沿用原来的公开范围。更新进度可能在 Bangumi 生成动态。只有在正片总数明确、全部已播出并已看完时，才会自动标为看过。
 
-## 准备
+## 从源码运行
 
 需要 macOS（Apple 芯片）与 Go 1.27。其他平台目前只确认能编译。
 
@@ -55,7 +64,7 @@ CGO_ENABLED=0 go build -o bin/utsuri ./cmd/utsuri
 ./bin/utsuri doctor
 ```
 
-## 桌面端
+### 桌面端
 
 构建 macOS 播放栏需要 Xcode 26 或更新版本。MyGo 打包时会一起编译 AppKit 控件和系统玻璃。
 
@@ -89,6 +98,27 @@ scripts/check.sh
 ```
 
 弹弹play 弹幕和 Bangumi 登录需要开发者密钥，没有密钥的构建不提供这两项，其余功能不受影响。密钥不在仓库里，自己构建时可以用环境变量提供：`UTSURI_DANDANPLAY_ID`、`UTSURI_DANDANPLAY_SECRET`、`UTSURI_BANGUMI_ID`、`UTSURI_BANGUMI_SECRET`。
+
+## macOS 打包与发布
+
+在仓库根目录运行。构建机需要 Apple 芯片、Xcode 26 或更新版本、Go 1.27、Python 3、jq 和生成测试片段用的 ffmpeg，创建草稿还需要已登录的 GitHub CLI。首次构建按 [runtime.lock](scripts/runtime.lock) 下载并校验源码，在临时目录编译播放依赖。后续使用 `dist/runtime/` 下与构建脚本、源码和 Xcode 版本对应的缓存。草稿流程使用随包的 libmpv 和 ffprobe 运行完整测试。
+
+### 本地演练
+
+```bash
+scripts/release.sh preview 0.1.0
+```
+
+可以从尚未提交的已跟踪文件构建。脚本使用一次性更新密钥和 ad hoc 签名，结果放在新建的 `dist/preview-v0.1.0.*` 目录。直接打开其中的 `Rehearsal.app`，检查更新、安装并重启，即可验证从预览版升级到 0.1.0。保留同目录的清单和压缩包。预览版只读取本地更新，默认使用独立的 `utsuri-preview` 资料目录。不要分发预览产物。
+
+### 正式版本
+
+1. 首次发布前运行一次 `scripts/release.sh keygen`，备份 `~/.config/utsuri/update-keys/` 中的 Ed25519 密钥对。可用 `UTSURI_UPDATE_KEYS` 指定仓库外的绝对目录。后续版本必须使用原密钥，丢失时已安装的客户端需要手动重装。请勿把私钥放入仓库或发布附件。
+2. 准备非空的 Markdown 更新说明，文件内容从正文开始。提交所有变更后运行 `scripts/release.sh build 0.1.0 /path/to/notes.md` 做本地构建。版本号使用递增的 `X.Y.Z`，同时用于应用、磁盘映像和更新清单。脚本只在临时目录中生成构建配置。
+3. 确认允许创建草稿后，在与 GitHub 上 main 相同的提交运行 `scripts/release.sh draft 0.1.0 /path/to/notes.md`。脚本会检查版本和更新公钥指纹，运行完整测试，重新构建并上传到 GitHub 草稿。已有同名标签或草稿会中止操作。上传中断时先检查草稿中已有的文件。
+4. 核对目标提交、说明和附件，确认无误后在 GitHub 发布为最新稳定版，标签为 `v0.1.0`。保留 DMG、更新归档、差分包（如有）、`update-darwin-arm64.json`、播放依赖源码包、`update-key.sha256` 和 `SHA256SUMS`。在下载目录运行 `shasum -a 256 -c SHA256SUMS` 核对附件。已发布的版本有问题时，用更高版本号发布修复。
+
+默认使用免费的 ad hoc 签名。需要 Apple 签名与公证时，在运行 `build` 或 `draft` 前同时设置 `UTSURI_SIGN_IDENTITY`（完整的 `Developer ID Application` 身份）和 `UTSURI_NOTARY_PROFILE`（已配置的 notarytool 钥匙串配置名称）。开发用的 Apple Development 证书不适用于这一步。
 
 ## 命令行
 
@@ -128,4 +158,4 @@ go test -tags mpv ./...
 
 ## 许可证
 
-代码以 [Apache License 2.0](LICENSE) 发布，取自其他项目的部分见 [NOTICE](NOTICE)。仓库不含 libmpv；Homebrew 的 mpv 是 GPL 构建，把它打包进应用时要遵守 GPL。
+Utsuri 的代码以 [Apache License 2.0](LICENSE) 发布。涉及的第三方程序、库和素材各自保留原许可，见 [NOTICE](NOTICE)。安装包中可在 `Contents/Resources/licenses` 查看许可。随包的 libmpv 和 FFmpeg 采用 LGPL 构建，源码及构建脚本在同一版本的 `utsuri-<版本>-playback-sources.tar`。解包后运行 `sources/runtime.sh 新目录` 可离线重建，产物对应 `Contents/Resources/playback`。自行替换应用内文件会改变签名，需要重新签名。

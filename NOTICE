@@ -24,19 +24,31 @@ Each of the desktop directories carries its licenses and notices.
 Software used at run time
 -------------------------
 
-libmpv is loaded dynamically and is not part of this repository. Homebrew
-builds mpv under GPL-2.0-or-later, so an app that ships that build falls under
-the GPL. An LGPL build needs the Meson option -Dgpl=false and compatible
-dependencies.
+Utsuri uses libmpv (https://mpv.io/) and FFmpeg (https://ffmpeg.org/),
+including ffprobe. The macOS release builds them as shared libraries and a
+separate executable under the GNU Lesser General Public License 2.1 or later.
+scripts/runtime.sh builds mpv without GPL-only components and FFmpeg without
+GPL or nonfree components. It applies the upstream macOS build fix for mpv
+(https://github.com/mpv-player/mpv/commit/f32e7ef1e8cd31378a3fb171ed1fa887f8df501f).
+Do not substitute the Homebrew GPL build for distribution.
 
-ffprobe and ffmpeg are separate programs that Utsuri runs. FFmpeg is
-LGPL-2.1-or-later by default, GPL when configured with --enable-gpl, and may
-not be redistributed when configured with --enable-nonfree.
+The runtime also uses libplacebo, dav1d, libass, FriBidi, HarfBuzz, FreeType
+and libunibreak. Portions of this software are copyright © 2024 The FreeType
+Project (https://freetype.org/). All rights reserved.
 
-Go modules are listed in go.mod. Each carries its license in its own source.
-The BitTorrent engine, github.com/anacrolix/torrent, and some of the modules it
-needs are under the Mozilla Public License 2.0. They are used unmodified; whoever
-passes on a build must say where their source is, which is the address above.
+The application includes licenses in Contents/Resources/licenses/playback.
+The same release at https://github.com/MERURUXD/utsuri/releases provides
+utsuri-<version>-playback-sources.tar with the corresponding sources, checksums
+and build script. Extract it and run sources/runtime.sh with a new output
+directory to rebuild Contents/Resources/playback. Users may replace these
+libraries and debug their modifications. Re-sign the app after modifying it.
+
+Go modules are listed in go.mod. The release includes their notices and
+versions in Contents/Resources/licenses/go and modules.txt. The BitTorrent
+engine, github.com/anacrolix/torrent, and some of its dependencies are
+unmodified modules under the Mozilla Public License 2.0. Source links for
+each version are in modules.txt. The corresponding source archives are at
+https://proxy.golang.org/<escaped-module-path>/@v/<version>.zip.
 
 internal/danmaku/bilibili.tsv is taken from bangumi-data
 (https://github.com/bangumi-data/bangumi-data) under CC BY 4.0

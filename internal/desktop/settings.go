@@ -263,7 +263,7 @@ func (d *desk) appearance() {
 	}).Label("外观").FocusGroup(ui.Horizontal|ui.Vertical).Style(s.Direction(s.Horizontal), s.Gap(12), s.Padding(12, rowInset))
 }
 
-func (d *desk) general(*ui.Context) {
+func (d *desk) general(c *ui.Context) {
 	group("外观", d.appearance, d.accents, d.flag("从封面取色", "", func(v *settings.Settings) *bool { return &v.AccentFromCover }))
 	group("媒体库",
 		d.link("媒体库文件夹", func() string {
@@ -321,6 +321,40 @@ func (d *desk) general(*ui.Context) {
 			ui.Text("This product uses the TMDB API but is not endorsed or certified by TMDB.").Style(small, s.Padding(0, groupInset))
 		}
 	})
+	if u := d.Updates; u != nil {
+		u.settings(c)
+	}
+}
+
+// SoftwareUpdates belongs to the host. Its update window can also change
+// preferences, so settings mirrors them only while the tab is visible.
+type SoftwareUpdates struct {
+	Version, Source                           string
+	Check                                     func()
+	AutomaticChecks, AutomaticDownloads       func() bool
+	SetAutomaticChecks, SetAutomaticDownloads func(bool)
+	OnChange                                  func(func()) func()
+}
+
+func (u *SoftwareUpdates) settings(c *ui.Context) {
+	checks := ui.NewSignal(u.AutomaticChecks())
+	downloads := ui.NewSignal(u.AutomaticDownloads())
+	ui.OnCleanup(u.OnChange(func() {
+		c.Post(func() {
+			checks.Set(u.AutomaticChecks())
+			downloads.Set(u.AutomaticDownloads())
+		})
+	}))
+	group("软件更新",
+		line("Utsuri "+u.Version, u.Source, func() {
+			button("检查更新…", dressing{dress: secondary, size: small32}, u.Check).Description(u.Source)
+		}),
+		line("自动检查更新", "", func() {
+			toggle(checks, "自动检查更新").Description(u.Source).OnChange(func() { u.SetAutomaticChecks(checks.Peek()) })
+		}),
+		line("自动下载并安装", "下次启动时生效", func() {
+			toggle(downloads, "自动下载并安装").Description("下次启动时生效").OnChange(func() { u.SetAutomaticDownloads(downloads.Peek()) })
+		}, checks.Get))
 }
 
 func (d *desk) watching(*ui.Context) {

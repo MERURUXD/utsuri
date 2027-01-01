@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
 	"utsuri/internal/app"
@@ -53,6 +54,11 @@ func configureApp(data string) {
 func run() (err error) {
 	data := flag.String("data", "", "directory for the library, settings and cache")
 	flag.Parse()
+	if preview == "1" {
+		if err := preparePreview(data); err != nil {
+			return err
+		}
+	}
 	configureApp(*data)
 	id, secret := bangumiKeys()
 	// On Windows and Linux a protocol link starts another process.
@@ -89,7 +95,8 @@ func run() (err error) {
 		return err
 	}
 	var screens screens
-	deps := app.Deps{Catalog: db, Store: db, Prober: probe.NewFFprobe(tool("ffprobe")), Logger: log, Engine: func() (playback.Backend, error) {
+	ffprobe := tool("ffprobe")
+	deps := app.Deps{Catalog: db, Store: db, Prober: probe.NewFFprobe(ffprobe), Logger: log, Engine: func() (playback.Backend, error) {
 		b, err := mpv.Open(mpv.Options{Video: mpv.VideoSurface, HardwareDecoding: true, SubtitleScale: float64(prefs.Get().SubtitleScale) / 100})
 		if err != nil {
 			return nil, err
@@ -98,7 +105,7 @@ func run() (err error) {
 		return b, nil
 	}}
 	scanner := &library.Scanner{Store: db, Parse: parser.ParseFolder, Prober: deps.Prober}
-	if tool("ffprobe") == "" {
+	if ffprobe == "" {
 		log.Warn("ffprobe is missing, durations stay unknown until a file plays")
 		scanner.Prober = nil
 	}
@@ -128,6 +135,7 @@ func run() (err error) {
 	w := &windows{log: log}
 	w.desk = desktop.New(desktop.Host{
 		App: app.New(deps), Settings: prefs, Logger: log,
+		Updates:      configureUpdates(log),
 		OpenBrowser:  mygo.Shell.OpenExternal,
 		Schedule:     schedule.New(*data, &http.Client{Timeout: 20 * time.Second}),
 		PopupMenu:    w.popupMenu,
@@ -171,8 +179,19 @@ func (vault) Delete(key string) error            { return mygo.Secrets.Delete(ke
 
 // tool finds a program. Apps opened from the Finder have no shell's PATH.
 func tool(name string) string {
-	if exe, err := os.Executable(); err == nil {
-		if p := filepath.Join(filepath.Dir(exe), name); runs(p) {
+	exe, _ := os.Executable()
+	return findTool(exe, name)
+}
+
+func findTool(exe, name string) string {
+	if exe != "" {
+		dir := filepath.Dir(exe)
+		if filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
+			if p := filepath.Join(dir, "..", "Resources", "playback", name); runs(p) {
+				return p
+			}
+		}
+		if p := filepath.Join(dir, name); runs(p) {
 			return p
 		}
 	}
@@ -231,6 +250,12 @@ func (w *windows) open() {
 			w.prefs.Close()
 		}
 	})
+	if version := mygo.Updater.RolledBack(); version != "" {
+		w.log.Warn("rolled back software update", "version", version)
+		mygo.Dialog.Message(mygo.MessageOptions{
+			Parent: w.main, Message: "新版未能启动，已恢复到上一版", Buttons: []string{"好"},
+		})
+	}
 }
 
 // Run the native tracking loop outside the input handler so the window
@@ -286,7 +311,7 @@ func (w *windows) menu() *mygo.Menu {
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "Utsuri", Submenu: []*mygo.MenuItem{
-			{Role: mygo.RoleAbout, Label: "关于 Utsuri"}, mygo.Separator(),
+			{Role: mygo.RoleAbout, Label: "关于 Utsuri"}, updater.MenuItem(), mygo.Separator(),
 			item("设置…", "CmdOrCtrl+,", w.settings), mygo.Separator(),
 			{Role: mygo.RoleHide, Label: "隐藏 Utsuri"}, {Role: mygo.RoleHideOthers, Label: "隐藏其他"}, {Role: mygo.RoleUnhide, Label: "全部显示"}, mygo.Separator(),
 			{Role: mygo.RoleQuit, Label: "退出 Utsuri"},

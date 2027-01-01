@@ -103,6 +103,11 @@ func setLocale(h uintptr, category int32) error {
 }
 
 func candidates(path string) []string {
+	exe, _ := os.Executable()
+	return libraryPaths(path, exe, runtime.GOOS)
+}
+
+func libraryPaths(path, exe, platform string) []string {
 	if path != "" {
 		return []string{path}
 	}
@@ -111,7 +116,7 @@ func candidates(path string) []string {
 		paths = append(paths, v)
 	}
 	names := []string{"libmpv.so.2", "libmpv.so"}
-	switch runtime.GOOS {
+	switch platform {
 	case "darwin":
 		names = []string{"libmpv.2.dylib", "libmpv.dylib"}
 	case "windows":
@@ -122,12 +127,15 @@ func candidates(path string) []string {
 			paths = append(paths, filepath.Join(dir, n))
 		}
 	}
-	if exe, err := os.Executable(); err == nil {
+	if exe != "" {
 		dir := filepath.Dir(exe)
+		if platform == "darwin" && filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
+			add(filepath.Join(dir, "..", "Resources", "playback"))
+		}
 		add(filepath.Join(dir, "..", "Frameworks"))
 		add(dir)
 	}
-	if runtime.GOOS == "darwin" {
+	if platform == "darwin" {
 		add("/opt/homebrew/lib")
 		add("/usr/local/lib")
 	}
@@ -204,6 +212,17 @@ func (b *Backend) check(code int32, op string) error {
 		return domain.E(domain.CodeOpenFailed, op, errors.New(b.a.message(code)))
 	}
 	return nil
+}
+
+func (b *Backend) setOption(name, value string) error {
+	code := b.a.option(b.h, name, value)
+	// A build without scripting omits these switches altogether. There is
+	// then nothing to turn off. Still reject a failure to set a known one.
+	const optionNotFound = -5 // MPV_ERROR_OPTION_NOT_FOUND
+	if code == optionNotFound && value == "no" && (name == "osc" || name == "ytdl" || name == "load-scripts") {
+		return nil
+	}
+	return b.check(code, name)
 }
 
 func vector(args []string) ([]*byte, error) {

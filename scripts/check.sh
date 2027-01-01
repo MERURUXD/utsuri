@@ -156,6 +156,9 @@ collect_step "go vet ./..." "$vet_pid" "$vet_log" 0
 collect_step "go vet -tags mpv ./..." "$vet_mpv_pid" "$vet_mpv_log" 0
 
 if [ "$(uname -s)" = Darwin ]; then
+	bash -n scripts/runtime.sh
+	bash -n scripts/release.sh
+	printf 'PASS macOS packaging scripts (syntax)\n'
 	swift_log="$tmp_dir/swift.log"
 	swift test --package-path cmd/utsuri-desktop/swift --scratch-path "$tmp_dir/swift" >"$swift_log" 2>&1 &
 	swift_pid=$!
