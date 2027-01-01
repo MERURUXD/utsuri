@@ -78,8 +78,7 @@ type player struct {
 	bar     *ui.Signal[bool]          // whether the controls show
 	hold    *ui.Signal[int]           // open menus, which keep them
 
-	want     time.Duration
-	seeking  bool // a seek waits in work
+	sent     time.Duration // target in flight, while aim holds the latest request
 	rest     func()
 	tick     func()
 	entered  bool // full screen, by itself
@@ -226,14 +225,21 @@ func (p *player) apply(u playback.Update) {
 	p.updateDanmaku(u)
 	p.snap.Set(s)
 	if s.Generation != prev.Generation {
-		p.seeking = false
 		p.aim.Set(-1)
 		p.bill.Set(nil)
 		p.tracks.Set(&streams{})
 		p.delay.Set(0)
 		p.identify(s)
-	} else if !s.Seeking && !p.seeking {
+	} else if s.State != playback.StatePlaying && s.State != playback.StatePaused {
 		p.aim.Set(-1)
+	} else if u.Kind == playback.UpdateSeeked && prev.Seeking {
+		// The session can finish before the command queue returns from
+		// SeekTo. Only the ordered updates know when to drop the preview.
+		if to := p.aim.Peek(); to >= 0 && to != p.sent && s.Err == nil {
+			p.sendSeek(to)
+		} else {
+			p.aim.Set(-1)
+		}
 	}
 	// A shutdown can replace an ending even without opening another file.
 	if s.State != playback.StateEnded && p.end.Peek() != endNone {
@@ -352,10 +358,10 @@ func (p *player) do(fn func(context.Context, *app.Playback) error) {
 
 // The queue can be a file ahead of the window. Only session-wide commands
 // (generation zero) may follow it to the new file.
-func (p *player) doFor(g playback.Generation, fn func(context.Context, *app.Playback) error) {
+func (p *player) doFor(g playback.Generation, fn func(context.Context, *app.Playback) error) bool {
 	pb := p.open.Peek()
 	if pb == nil {
-		return
+		return false
 	}
 	select {
 	case p.work <- func(ctx context.Context) {
@@ -371,7 +377,9 @@ func (p *player) doFor(g playback.Generation, fn func(context.Context, *app.Play
 			})
 		}
 	}:
+		return true
 	default:
+		return false
 	}
 }
 
@@ -428,35 +436,32 @@ func (p *player) seek(v time.Duration) {
 	if s.State != playback.StatePlaying && s.State != playback.StatePaused {
 		return
 	}
-	p.want = max(0, min(v, s.Duration))
-	p.aim.Set(p.want)
+	pending := p.aim.Peek() >= 0
+	to := max(0, min(v, s.Duration))
+	p.aim.Set(to)
 	p.wake()
-	if p.seeking {
-		return
+	if !pending {
+		p.sendSeek(to)
 	}
-	p.seeking = true
-	p.send()
 }
 
-func (p *player) send() {
-	to, g := p.want, p.snap.Peek().Generation
-	p.doFor(g, func(ctx context.Context, pb *app.Playback) error {
+func (p *player) sendSeek(to time.Duration) {
+	g := p.snap.Peek().Generation
+	p.sent = to
+	queued := p.doFor(g, func(ctx context.Context, pb *app.Playback) error {
 		err := pb.SeekTo(ctx, to, playback.SeekExact)
-		p.c.Post(func() {
-			if !p.current(g) {
-				return
-			}
-			if err == nil && p.want != to {
-				p.send()
-				return
-			}
-			p.seeking = false
-			if err != nil {
-				p.aim.Set(-1)
-			}
-		})
+		if err != nil {
+			p.c.Post(func() {
+				if p.current(g) {
+					p.aim.Set(-1)
+				}
+			})
+		}
 		return err
 	})
+	if !queued {
+		p.aim.Set(-1)
+	}
 }
 
 func (p *player) step(way float64) {

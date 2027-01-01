@@ -105,6 +105,34 @@ func TestNativeTransportPlayback(t *testing.T) {
 	}
 }
 
+func TestNativeTransportSeekCompletesBeforeCommandReturns(t *testing.T) {
+	r, p, m, b := barPlayer(t)
+	// Hold the command queue and deliver the seek through the session
+	// directly. Its updates can reach the window before the command returns.
+	release := holdPlayerCommands(p)
+	defer release()
+	mid := m.Duration / 2
+	b.press(BarSeek, int64(mid))
+	r.Frame()
+	if err := p.open.Peek().SeekTo(t.Context(), mid, playback.SeekExact); err != nil {
+		t.Fatal(err)
+	}
+	r.until("seek completed", func() bool { return b.actual == mid })
+	nearEnd := m.Duration - 4*time.Second
+	if err := m.Emit(t.Context(), playback.Event{Generation: b.state.Generation, Kind: playback.EventPosition, Position: nearEnd}); err != nil {
+		t.Fatal(err)
+	}
+	r.until("playback advanced", func() bool { return b.actual == nearEnd })
+	if b.position != nearEnd {
+		t.Errorf("timeline still shows %s at %s", b.position, nearEnd)
+	}
+	b.press(BarForward, 0)
+	r.Frame()
+	if b.position != m.Duration {
+		t.Fatalf("stepped to %s from %s, want %s", b.position, nearEnd, m.Duration)
+	}
+}
+
 func TestNativeTransportMenus(t *testing.T) {
 	r, p, m, b := barPlayer(t)
 	for _, menu := range []struct {
