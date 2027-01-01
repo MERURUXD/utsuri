@@ -15,6 +15,32 @@ import (
 	"utsuri/internal/desktop"
 )
 
+func TestChannelData(t *testing.T) {
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, home)
+	}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for channel, want := range map[string]string{
+		"":        "",
+		"preview": filepath.Join(config, "utsuri-preview"),
+		"dev":     filepath.Join(config, "utsuri-dev"),
+	} {
+		if got, err := channelData("", channel); err != nil || got != want {
+			t.Errorf("%q: path %q, %v, want %q", channel, got, err, want)
+		}
+		if got, err := channelData(home, channel); err != nil || got != home {
+			t.Errorf("%q ignored -data: %q, %v", channel, got, err)
+		}
+	}
+	if mygo.CompareUpdateVersions("0.1.0-dev.10", "0.1.0-dev.9") <= 0 {
+		t.Fatal("dev releases would not advance numerically")
+	}
+}
+
 func TestUpdaterDefaults(t *testing.T) {
 	// A plugin is registered once per process. Exercise two real launches
 	// without sharing its singleton or touching the user's preferences.

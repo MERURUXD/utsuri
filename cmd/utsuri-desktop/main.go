@@ -44,7 +44,11 @@ func main() {
 }
 
 func configureApp(data string) {
-	mygo.App.SetName("Utsuri")
+	name := "Utsuri"
+	if releaseChannel == "dev" {
+		name = "Utsuri Dev"
+	}
+	mygo.App.SetName(name)
 	if data != "" {
 		// MyGo restores and saves window-state.json under PathUserData.
 		mygo.App.SetPath(mygo.PathUserData, data)
@@ -54,8 +58,12 @@ func configureApp(data string) {
 func run() (err error) {
 	data := flag.String("data", "", "directory for the library, settings and cache")
 	flag.Parse()
-	if preview == "1" {
-		if err := preparePreview(data); err != nil {
+	*data, err = channelData(*data, releaseChannel)
+	if err != nil {
+		return err
+	}
+	if releaseChannel == "preview" {
+		if err := preparePreview(); err != nil {
 			return err
 		}
 	}

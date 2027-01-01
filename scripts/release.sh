@@ -1,11 +1,11 @@
 #!/bin/bash
-# Local Apple silicon release. Only "draft" writes to GitHub. Publishing the
-# draft (and thus exposing it to installed apps) is a separate owner action.
+# Only "draft" writes to GitHub. The dev workflow publishes its verified
+# build separately, without giving this script a GitHub write token.
 set -euo pipefail
 
 fail() { echo "$*" >&2; exit 1; }
 usage() {
-	echo "usage: scripts/release.sh preview [X.Y.Z] | keygen | {build|draft} X.Y.Z NOTES_FILE" >&2
+	echo "usage: scripts/release.sh preview [X.Y.Z] | keygen | verify | dev | {build|draft} X.Y.Z NOTES_FILE" >&2
 	exit 2
 }
 
@@ -13,9 +13,12 @@ repo=MERURUXD/utsuri
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 keys=${UTSURI_UPDATE_KEYS:-"$HOME/.config/utsuri/update-keys"}
 mode=${1:-}
+# Keep the signing secret out of child environments, including build tools.
+dev_key=${UTSURI_DEV_UPDATE_KEY:-}
+unset UTSURI_DEV_UPDATE_KEY
 case "$mode" in
 	preview) [[ $# -le 2 ]] || usage ;;
-	keygen) [[ $# == 1 ]] || usage ;;
+	keygen|verify|dev) [[ $# == 1 ]] || usage ;;
 	build|draft) [[ $# == 3 && -s "$3" ]] || usage ;;
 	*) usage ;;
 esac
@@ -33,7 +36,15 @@ if [[ $mode == build || $mode == draft ]]; then
 	grep -q '[^[:space:]]' "$work/notes" || fail "Empty release notes"
 fi
 cd "$root"
-if [[ $mode != preview ]]; then
+if [[ $mode == dev ]]; then
+	keys=${UTSURI_DEV_UPDATE_KEYS:-"$HOME/.config/utsuri/dev-update-keys"}
+	if [[ -n $dev_key ]]; then
+		keys=$work/dev-keys
+		mkdir -m 700 "$keys"
+		printf '%s\n' "${UTSURI_DEV_UPDATE_PUBLIC_KEY:?Missing dev public key}" > "$keys/mygo-update.pub"
+	fi
+fi
+if [[ $mode != preview && $mode != verify ]]; then
 	[[ "$keys" == /* ]] || fail "Choose an absolute key directory outside the repository"
 	keys=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$keys")
 	[[ "$keys/" != "$root/"* ]] || fail "Keep update keys outside the repository"
@@ -47,31 +58,46 @@ version=${2:-$(jq -r .version cmd/utsuri-desktop/mygo.json)}
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || usage
 tag=v$version
 commit=$(git rev-parse HEAD)
+name=Utsuri
+slug=utsuri
 identity=-
 profile=
 mkdir "$work/repo"
+if [[ $mode == dev ]]; then
+	[[ $(git rev-parse --is-shallow-repository) == false ]] || fail "Dev versions require the full main history"
+	version=$version-dev.$(git rev-list --count "$commit")
+	tag=dev
+	name='Utsuri Dev'
+	slug=utsuri-dev
+	export MYGO_LDFLAGS='-X main.releaseChannel=dev'
+	printf '[查看本次更新](https://github.com/%s/commit/%s)\n' "$repo" "$commit" > "$work/notes"
+fi
 if [[ $mode == preview ]]; then
 	# Use the current contents of tracked files, never local configuration.
 	git ls-files -z | tar -cf - --null -T - | tar -xf - -C "$work/repo"
 	keys=$work/preview-keys
 	mygo keygen -o "$keys" >/dev/null
 	echo "本地打包测试" > "$work/notes"
-	export MYGO_LDFLAGS='-X main.preview=1'
+	export MYGO_LDFLAGS='-X main.releaseChannel=preview'
 else
 	status=$(git status --porcelain)
 	[[ -z $status ]] || fail "Commit the changes before a release build"
-	[[ -s "$keys/mygo-update.pub" && -s "$keys/mygo-update.key" ]] ||
-		fail "Missing update keys. Restore the original pair or run keygen for the first release only."
-	identity=${UTSURI_SIGN_IDENTITY:--}
-	profile=${UTSURI_NOTARY_PROFILE:-}
+	if [[ $mode == build || $mode == draft ]]; then
+		identity=${UTSURI_SIGN_IDENTITY:--}
+		profile=${UTSURI_NOTARY_PROFILE:-}
+	fi
 	if [[ $identity != - || -n $profile ]]; then
 		[[ $identity == 'Developer ID Application: '* && -n $profile ]] ||
 			fail "Supply both a Developer ID Application identity and a notary keychain profile"
 	fi
 	git archive "$commit" | tar -xf - -C "$work/repo"
 fi
-public=$(cat "$keys/mygo-update.pub")
-fingerprint=$(printf '%s' "$public" | shasum -a 256 | cut -d' ' -f1)
+if [[ $mode != verify ]]; then
+	[[ -s "$keys/mygo-update.pub" && ( -s "$keys/mygo-update.key" || ( $mode == dev && -n $dev_key ) ) ]] ||
+		fail "Missing update keys. Restore the original pair or run keygen for the first release only."
+	public=$(cat "$keys/mygo-update.pub")
+	fingerprint=$(printf '%s' "$public" | shasum -a 256 | cut -d' ' -f1)
+fi
 if [[ $mode == draft ]]; then
 	check_target() {
 		local existing
@@ -115,8 +141,10 @@ for recipe in runtime.sh runtime.lock; do
 	tar -xOf "$runtime/playback-sources.tar" "sources/$recipe" | cmp "scripts/$recipe" - ||
 		fail "Mismatched playback sources: $runtime"
 done
-if [[ $mode == draft ]]; then
-	UTSURI_LIBMPV="$runtime/playback/libmpv.2.dylib" PATH="$runtime/playback:$PATH" scripts/check.sh
+if [[ $mode == draft || $mode == verify ]]; then
+	# Hosted Mac runners have three cores. Keep the full race suite enabled.
+	GOFLAGS=-timeout=30m UTSURI_LIBMPV="$runtime/playback/libmpv.2.dylib" PATH="$runtime/playback:$PATH" scripts/check.sh
+	[[ $mode != verify ]] || exit 0
 fi
 licenses=$resources/licenses
 mkdir -p "$resources/playback" "$licenses/playback"
@@ -149,10 +177,19 @@ jq --arg repo "$repo" --arg public "$public" --arg key "$keys/mygo-update.key" \
 	--arg profile "$profile" --arg mode "$mode" '
 	.updates = {github:$repo, publicKey:$public, privateKey:$key} |
 	if $mode == "preview" then .identifier += ".preview" | .updates.deltas = 0 | del(.urlSchemes) else . end |
+	if $mode == "dev" then
+		.name = "Utsuri Dev" | .identifier += ".dev" | del(.urlSchemes, .updates.github) |
+		.updates.url = ("https://github.com/" + $repo + "/releases/download/dev") | .updates.deltas = 1
+	else . end |
 	if $profile != "" then .macos.notarize = {keychainProfile:$profile} else . end
 ' mygo.json > "$work/config"
 mv "$work/config" mygo.json
+if [[ $mode == dev && -n $dev_key ]]; then
+	(umask 077; printf '%s\n' "$dev_key" > "$work/dev-keys/mygo-update.key")
+	unset dev_key
+fi
 mygo build -platform darwin/arm64 -version "$version" -sign "$identity" -o "$work/out"
+rm -f "$work/dev-keys/mygo-update.key"
 if [[ $mode == preview ]]; then
 	# The older app trusts the same throwaway key and reads the new archive
 	# beside it. This exercises the regular update window without a release.
@@ -162,18 +199,19 @@ if [[ $mode == preview ]]; then
 fi
 
 cd "$work/out/darwin-arm64"
-dmg=utsuri-$version-arm64.dmg
-archive=utsuri-$version-darwin-arm64.tar.gz
+dmg=$slug-$version-arm64.dmg
+archive=$slug-$version-darwin-arm64.tar.gz
 manifest=update-darwin-arm64.json
 sources=utsuri-$version-playback-sources.tar
-codesign --verify --deep --strict Utsuri.app
+bundle="$name.app"
+codesign --verify --deep --strict "$bundle"
 hdiutil verify "$dmg"
-Utsuri.app/Contents/Resources/playback/ffprobe -version >/dev/null
+"$bundle/Contents/Resources/playback/ffprobe" -version >/dev/null
 # Use the actual bundled libraries, including the desktop's lookup order.
 # A passing probe against a fallback Homebrew library would hide a broken DMG.
 check=$work/check.app/Contents
 mkdir -p "$check/MacOS"
-ln -s "$PWD/Utsuri.app/Contents/Resources" "$check/Resources"
+ln -s "$PWD/$bundle/Contents/Resources" "$check/Resources"
 (cd "$work/repo" && go build -o "$check/MacOS/utsuri" ./cmd/utsuri)
 player=$check/Resources/playback
 UTSURI_LIBMPV= PATH="$player:$PATH" "$check/MacOS/utsuri" --lang en --db "$work/check.db" --json doctor |
@@ -181,10 +219,16 @@ UTSURI_LIBMPV= PATH="$player:$PATH" "$check/MacOS/utsuri" --lang en --db "$work/
 	.libmpv == ($dir + "/libmpv.2.dylib") and .ffprobe == ($dir + "/ffprobe") and .test == "Passed"
 ' >/dev/null || fail "Bundled playback test failed"
 if [[ -n $profile ]]; then
-	xcrun stapler validate Utsuri.app
+	xcrun stapler validate "$bundle"
 	xcrun stapler validate "$dmg"
 fi
-[[ $(plutil -extract CFBundleShortVersionString raw Utsuri.app/Contents/Info.plist) == "$version" ]] || fail "Wrong bundle version"
+[[ $(plutil -extract CFBundleShortVersionString raw "$bundle/Contents/Info.plist") == "$version" ]] || fail "Wrong bundle version"
+if [[ $mode == dev ]]; then
+	[[ $(plutil -extract CFBundleIdentifier raw "$bundle/Contents/Info.plist") == app.utsuri.desktop.dev ]] || fail "Wrong dev identity"
+	# Keep the installer link stable. The updater needs immutable archive URLs.
+	mv "$dmg" utsuri-dev-arm64.dmg
+	dmg=utsuri-dev-arm64.dmg
+fi
 jq -e --arg v "$version" --arg url "https://github.com/$repo/releases/download/$tag/$archive" \
 	--argjson size "$(stat -f %z "$archive")" '
 	.version == $v and .url == $url and .size == $size and
@@ -192,8 +236,8 @@ jq -e --arg v "$version" --arg url "https://github.com/$repo/releases/download/$
 ' "$manifest" >/dev/null || fail "Invalid update manifest"
 mkdir "$work/extracted"
 tar -xzf "$archive" -C "$work/extracted"
-diff -qr Utsuri.app "$work/extracted/Utsuri.app"
-[[ -x "$work/extracted/Utsuri.app/Contents/Resources/playback/ffprobe" ]] || fail "Update lost the ffprobe executable bit"
+diff -qr "$bundle" "$work/extracted/$bundle"
+[[ -x "$work/extracted/$bundle/Contents/Resources/playback/ffprobe" ]] || fail "Update lost the ffprobe executable bit"
 cp "$runtime/playback-sources.tar" "$sources"
 echo "$fingerprint" > update-key.sha256
 shopt -s nullglob
@@ -201,14 +245,17 @@ assets=("$dmg" "$archive" "$sources" *.delta "$manifest" update-key.sha256)
 shasum -a 256 "${assets[@]}" > SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 
-result=$(mktemp -d "$root/dist/$mode-$tag.XXXXXXXX")
+result=$(mktemp -d "$root/dist/$mode-v$version.XXXXXXXX")
 cp "${assets[@]}" SHA256SUMS "$result/"
-ditto Utsuri.app "$result/Utsuri.app"
+ditto "$bundle" "$result/$bundle"
 if [[ $mode == preview ]]; then
 	ditto "$work/older/darwin-arm64/Utsuri.app" "$result/Rehearsal.app"
 	codesign --verify --deep --strict "$result/Rehearsal.app"
 fi
 echo "Verified $result"
+if [[ $mode == dev && -n ${GITHUB_OUTPUT:-} ]]; then
+	echo "directory=$result" >> "$GITHUB_OUTPUT"
+fi
 if [[ $mode == draft ]]; then
 	# Never clobber existing assets. A failed upload leaves a private draft.
 	check_target

@@ -18,7 +18,7 @@ func updateOptions(log *slog.Logger) updater.Options {
 				UpToDate:           "已是最新版本",
 				UpToDateMessage:    "%[1]s %[2]s",
 				UnavailableMessage: "无法在当前位置更新 %[1]s，请从 GitHub 下载新版",
-				DevelopmentBuild:   "开发版不支持应用内更新",
+				DevelopmentBuild:   "从源码运行时无法更新",
 				Error:              "更新失败",
 				CheckError:         "无法检查更新，请稍后重试",
 				InstallError:       "无法安装更新，请稍后重试",
@@ -48,7 +48,7 @@ func configureUpdates(log *slog.Logger) *desktop.SoftwareUpdates {
 		return nil
 	}
 	source := "来自 GitHub，需要联网"
-	if preview == "1" {
+	if releaseChannel == "preview" {
 		source = "预览版，只检查本地更新包"
 	}
 	return &desktop.SoftwareUpdates{

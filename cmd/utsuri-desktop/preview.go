@@ -10,18 +10,24 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// Set at link time only by release.sh preview. The throwaway key cannot
-// authenticate public releases, so both sides of a rehearsal stay local.
-var preview string
+// Set at link time by release.sh. A dev install must never migrate a
+// stable library, even if a later dev update fails to start.
+var releaseChannel string
 
-func preparePreview(data *string) error {
-	if *data == "" {
-		config, err := os.UserConfigDir()
-		if err != nil {
-			return err
-		}
-		*data = filepath.Join(config, "utsuri-preview")
+func channelData(data, channel string) (string, error) {
+	if data != "" || (channel != "dev" && channel != "preview") {
+		return data, nil
 	}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(config, "utsuri-"+channel), nil
+}
+
+// The throwaway key cannot authenticate public releases, so both sides
+// of a rehearsal stay local. Dev uses its packaged GitHub feed.
+func preparePreview() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
