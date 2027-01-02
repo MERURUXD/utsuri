@@ -54,9 +54,9 @@ func (d *desk) seasonDownloadButton(v *detail, index int) {
 	case 0:
 		return
 	case 1:
-		iconButton("下载", iconDownload, 44, func() { d.showDownloadChoices(v.downloadPart(parts[0]), 0) })
+		heroIcon("下载", iconDownload, func() { d.showDownloadChoices(v.downloadPart(parts[0]), 0) })
 	default:
-		iconButton("下载", iconDownload, barHeight, nil).Menu(func(m *ui.Menu) {
+		heroMenu("下载", iconDownload, func(m *ui.Menu) {
 			for i, sub := range parts {
 				label := fmt.Sprintf("第 %d 部分 · %s", i+1, sub.Title)
 				m.Item(label).OnClick(func() { d.showDownloadChoices(v.downloadPart(sub), 0) })

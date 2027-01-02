@@ -489,16 +489,11 @@ func seriesScroll(id domain.SeriesID) string { return "series/" + strconv.Format
 
 // heart answers a press by swelling for a moment.
 func (d *desk) heart(v domain.Series) {
-	tip := "喜欢"
+	tip, icon := "喜欢", iconHeart
 	if v.Favorite {
-		tip = "取消喜欢"
+		tip, icon = "取消喜欢", iconHeartFull
 	}
-	iconButton(tip, func() *mark {
-		if v.Favorite {
-			return iconHeartFull
-		}
-		return iconHeart
-	}, 44, func() { d.favorite(v) }).Style(s.When(v.Favorite, s.TextColor(accent)), ui.Animate(&ui.Transition{Pose: true, Colors: true, Animation: ui.Animation{Duration: 420e6, Ease: ui.CubicBezier(0.34, 1.56, 0.64, 1)}}), s.Pressed(s.Scale(1.25)))
+	heroIcon(tip, icon, func() { d.favorite(v) })
 }
 
 func (d *desk) playFirst(v *detail) {

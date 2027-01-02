@@ -103,6 +103,18 @@ func systemSymbol(icon *mark) string {
 		return "arrow.clockwise"
 	case iconExplore:
 		return "safari"
+	case iconTrash:
+		return "trash"
+	case iconMore:
+		return "ellipsis"
+	case iconHeart:
+		return "heart"
+	case iconHeartFull:
+		return "heart.fill"
+	case iconFollow:
+		return "bookmark"
+	case iconFollowed:
+		return "bookmark.fill"
 	case iconList:
 		return "list.bullet"
 	case iconPlus:
@@ -221,18 +233,25 @@ func squeezed(by float32) s.Attr {
 func roundButton[V ui.StringValue](label V, v any, side float32, o dressing, do func()) ui.Element {
 	if icon, ok := v.(*mark); ok && do != nil && side >= 32 && o.open == nil {
 		if symbol := systemSymbol(icon); symbol != "" && systemControlsAvailable() {
-			return systemButton(label, do, controls.ButtonOptions{Look: controls.Glass, Symbol: symbol, IconOnly: true, Large: side >= 44}).Style(s.Width(side), s.Height(side))
+			opt := controls.ButtonOptions{Look: controls.Glass, Symbol: symbol, IconOnly: true, Large: side >= 44}
+			return systemButton(label, do, opt).Style(roundFrame(side))
 		}
 	}
 	return drawnRoundButton(label, v, side, o, do)
 }
+
+// NativeViewAbove clips AppKit's rectangular glass bezel only with an explicit radius.
+func roundFrame(side float32) s.Attr {
+	return s.Of(s.Width(side), s.Height(side), s.Radius(side/2))
+}
+
 func drawnRoundButton[V ui.StringValue](label V, v any, side float32, o dressing, do func()) ui.Element {
 	b := ui.ButtonBase().Label(label).Tooltip(label)
 	over := hovering(b)
 	if do != nil {
 		b.OnClick(do)
 	}
-	b.Style(s.Width(side), s.Height(side), s.Radius(side/2))
+	b.Style(roundFrame(side))
 	wear(b, o, over, 0.04)
 	pic := max(16, side*0.46)
 	if side < 32 {
@@ -257,6 +276,31 @@ func drawnRoundButton[V ui.StringValue](label V, v any, side float32, o dressing
 			}))
 		}
 	})
+}
+
+// Use one size for the whole action row, including its menu triggers.
+func heroAction[V ui.StringValue](label V, icon *mark, primaryAction bool, do func()) ui.Element {
+	look := controls.Glass
+	if primaryAction {
+		look = controls.ProminentGlass
+	}
+	return systemButton(label, do, controls.ButtonOptions{Look: look, Symbol: systemSymbol(icon), Large: true}).
+		Style(s.Height(barHeight), s.Radius(barHeight/2))
+}
+
+func heroIcon(label string, icon *mark, do func()) ui.Element {
+	return roundButton(label, icon, barHeight, dressing{dress: glassy}, do)
+}
+
+func heroMenu(label string, icon *mark, build func(*ui.Menu)) {
+	if !systemControlsAvailable() {
+		heroIcon(label, icon, nil).Menu(build)
+		return
+	}
+	// AppKit receives the press instead of the MyGo menu anchor.
+	open := ui.NewSignal(false)
+	heroIcon(label, icon, func() { open.Set(!open.Peek()) }).Label(label).
+		PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Open: open})
 }
 
 func heroButton[V ui.StringValue](label V, v *mark, big bool, do func()) ui.Element {

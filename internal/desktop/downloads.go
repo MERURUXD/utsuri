@@ -311,7 +311,7 @@ func (d *desk) downloadActions(row *ui.Store[domain.Download], title func() stri
 			}
 			d.Reveal(path)
 		}).Description(title)
-		iconButton("删除", iconTrash, 32, func() { d.removeDownload(row.Peek()) }).Description(title).Style(s.Hover(s.TextColor(danger)))
+		iconButton("删除", iconTrash, 32, func() { d.removeDownload(row.Peek()) }).Description(title)
 	})
 }
 
