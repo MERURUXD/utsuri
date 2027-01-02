@@ -52,22 +52,23 @@ func diffuse(p *ui.Painter, r ui.Rect, radius float32) {
 	blur.PaintMaterial(p, r, [4]float32{})
 }
 
-// Filters keeps the season and genre controls readable as covers run
-// behind them. The last few points reveal the unfiltered picture.
-func Filters(p *ui.Painter, r ui.Rect, tint style.Color, feather, strength float32) {
-	if solidEdge(p) || strength <= 0 || r.H <= feather || r.W <= 0 {
+// Scrim fades what scrolls under a title bar into the page, without blur. It
+// stays nearly opaque down to solid, where the text stands. Without
+// transparency it ends there.
+func Scrim(p *ui.Painter, r ui.Rect, solid, strength float32) {
+	if strength <= 0 || r.H <= solid || r.W <= 0 {
 		return
 	}
-	edge := 1 - feather/r.H
 	bg := p.Theme().Background
-	// The blur mask uses only the endpoints, not intermediate color stops.
-	blur := glass.Blur{Radius: 22 * strength, Mask: &ui.LinearGradient{
-		Angle: 180, From: bg, To: style.Transparent, Start: edge * .88, End: 1,
-	}}
-	blur.PaintMaterial(p, r, [4]float32{})
+	if solidEdge(p) {
+		r.H = solid
+		p.Fill(r, bg, 0)
+		return
+	}
+	at := solid / r.H
 	p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: tint.Alpha(.74 * strength), At: 0},
-		{Color: tint.Mix(bg, .5).Alpha(.81 * strength), At: .50 * edge},
-		{Color: bg.Alpha(.81 * strength), At: edge}, {Color: bg.Alpha(0), At: 1},
+		{Color: bg.Alpha(.98 * strength), At: 0}, {Color: bg.Alpha(.94 * strength), At: at * .8},
+		{Color: bg.Alpha(.78 * strength), At: at}, {Color: bg.Alpha(.26 * strength), At: at + (1-at)*.55},
+		{Color: bg.Alpha(0), At: 1},
 	}}, 0)
 }

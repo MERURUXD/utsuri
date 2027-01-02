@@ -470,7 +470,8 @@ func TestExploreScrollResetsOnlyOnReplacement(t *testing.T) {
 		t.Fatal("did not reach the second page")
 	}
 	for _, back := range []int{1, 0, 1} {
-		r.press(seasonLabel(back))
+		// The seasons are out of view here, so choose without a click.
+		r.desk.explore.season.Set(quarterAt(time.Now()).add(-back))
 		r.Advance(80 * time.Millisecond)
 		card, ok := r.AccessNamed(last)
 		if !ok || card.Bounds != before || scroll.Y() != y || card.Disabled != (back != 0) {

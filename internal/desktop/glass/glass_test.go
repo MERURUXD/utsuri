@@ -58,22 +58,42 @@ func TestScrollingEdgesRevealTheArtworkGradually(t *testing.T) {
 	}
 }
 
-func TestFiltersSoftenTheMovingWallBehindText(t *testing.T) {
+func TestScrimHidesCoversBehindTheTitleThenFades(t *testing.T) {
+	const solid, end = 52, 96
 	r := ui.NewTester(func() {
-		ui.Box().Style(style.Width(200), style.Height(160)).Draw(func(p *ui.Painter, b ui.Rect) {
+		ui.Box().Style(style.Width(200), style.Height(120)).Draw(func(p *ui.Painter, b ui.Rect) {
 			p.Fill(b, style.RGB(240, 240, 240), 0)
-			p.Fill(ui.Rect{X: 100, W: 100, H: 160}, style.RGB(10, 10, 10), 0)
-			Filters(p, b, style.RGB(18, 18, 18), 20, 1)
+			p.Fill(ui.Rect{X: 100, W: 100, H: 120}, style.RGB(10, 10, 10), 0)
+			Scrim(p, ui.Rect{W: 200, H: end}, solid, 1)
 		})
-	}, 200, 160)
+	}, 200, 120)
 	defer r.Close()
-	r.SetDark(true)
-	im := r.Image()
-	for _, y := range []int{16, 66, 126} {
-		bright, dark := int(im.RGBAAt(40, y).R), int(im.RGBAAt(160, y).R)
-		edge := int(im.RGBAAt(98, y).R) - int(im.RGBAAt(101, y).R)
-		if bright-dark < 24 || edge > (bright-dark)/3 {
-			t.Errorf("y=%d: contrast at the cover edge %d, across covers %d", y, edge, bright-dark)
+	for _, dark := range []bool{false, true} {
+		r.SetPreferences(ui.Preferences{})
+		r.SetDark(dark)
+		im := r.Image()
+		between := func(y int) int { return int(im.RGBAAt(40, y).R) - int(im.RGBAAt(160, y).R) }
+		for _, y := range []int{1, 20, 40} { // the lines of the title
+			if v := between(y); v > 20 {
+				t.Errorf("dark %v, y=%d: covers still differ by %d behind the title", dark, y, v)
+			}
+		}
+		last := between(40)
+		for y := 41; y < end; y++ {
+			v := between(y)
+			if v < last-1 || v > last+14 {
+				t.Fatalf("dark %v, y=%d: an edge from %d to %d", dark, y, last, v)
+			}
+			last = v
+		}
+		if v := between(end); v != 230 {
+			t.Errorf("dark %v: covers below the fade differ by %d", dark, v)
+		}
+		for _, pref := range []ui.Preferences{{ReduceTransparency: true}, {HighContrast: true}} {
+			r.SetPreferences(pref)
+			if im = r.Image(); between(solid-1) != 0 || between(solid) != 230 {
+				t.Errorf("dark %v, %+v: not solid to the end of the bar", dark, pref)
+			}
 		}
 	}
 }

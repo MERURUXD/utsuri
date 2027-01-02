@@ -368,7 +368,7 @@ func (d *desk) veil() float32 {
 	case pageSchedule:
 		return over("schedule", 8)
 	case pageExplore:
-		return 0 // only what is below the seasons scrolls
+		return 0 // it has a fade of its own there
 	case pageSeries:
 		return over(seriesScroll(r.series), 90)
 	}
@@ -420,6 +420,7 @@ func (d *desk) bar() {
 			})
 		})
 		ui.Text(func() string { return d.title(d.at.Get()) }).Style(h3, s.FontSize(19), s.LetterSpacing(-.3), s.NoShrink(true))
+		ui.Show(func() bool { return d.at.Get().page == pageExplore && d.exploring() }, d.exploreNarrowed)
 		ui.Spacer()
 		ui.DynamicOn(d.place, d.tools)
 		ui.DynamicOn(func() bool { return d.at.Get().page == pageExplore && d.exploring() }, func(on bool) {

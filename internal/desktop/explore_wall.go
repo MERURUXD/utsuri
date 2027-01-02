@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -19,13 +20,20 @@ type exploreSizes struct {
 	tags, chip, above      float32
 }
 
+// Covers fade into the ground behind the title bar: hardly visible down to
+// barSolid, clear from barFade.
+const (
+	barSolid = barTop + barHeight + 8
+	barFade  = barSolid + 44
+)
+
 var (
 	wideExplore  = exploreSizes{top: pageTop, strip: 60, name: 26, year: 14, tags: 16, chip: 14, above: 20}
 	smallExplore = exploreSizes{top: pageTop - 4, strip: 48, name: 22, year: 12, tags: 12, chip: 13, above: 16}
 )
 
-func (p *explorePage) sizes() exploreSizes {
-	if p.room() < smallRoom {
+func (d *desk) exploreSizes() exploreSizes {
+	if d.room() < smallRoom {
 		return smallExplore
 	}
 	return wideExplore
@@ -49,41 +57,80 @@ func (p *explorePage) page() {
 	})
 	p.showBackdrop(tint)
 	enters := !p.entered
-	ui.DynamicOn(p.sizes, func(g exploreSizes) {
+	ui.DynamicOn(p.exploreSizes, func(g exploreSizes) {
 		in := func(delay time.Duration) s.Attr {
 			if enters {
 				return arriving(0, 8, delay)
 			}
 			return s.Of()
 		}
-		ui.Column().Style(cover, s.PaddingLeft(p.left), s.X(p.drift)).Children(func() {
-			header := ui.Column().Style(s.ZIndex(1), s.NoShrink(true), s.PaddingTop(g.top))
-			// The wall scrolls behind the filters. Gaps between controls
-			// should take the press too, without becoming tab stops.
-			header.OnPress(func(bool) {})
-			header.Children(func() {
-				p.strip(g, in)
-				p.choices(g, in(4*cellStep))
+		ui.Box().Style(cover, s.Left(func() s.Length { return s.Px(p.left() - edge) }), s.X(p.drift)).Children(func() {
+			p.wall(g, in)
+			scrim := ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(barFade))
+			// Complete just as the names of the seasons reach the controls of the
+			// bar, so that they do not pale while they are still to be used.
+			reach := g.top + (g.strip-g.name)/2 - barTop - barHeight
+			strength := ui.NewMemo(func() float32 { return max(0, min(1, p.scroll(scrollExplore).Y()/reach)) })
+			live(scrim, func() { strength.Get() }, func(q *ui.Painter, r ui.Rect) {
+				glass.Scrim(q, r, barSolid, strength.Peek())
 			})
-			size := header.Size()
-			overlap := func() float32 {
-				v := p.c.Preferences()
-				if v.ReduceTransparency || v.HighContrast {
-					return 0
-				}
-				return size.Get().Height
-			}
-			inset := func() float32 { return g.above + overlap() }
-			ui.Box().Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.MarginLeft(-edge), s.MarginTop(func() float32 { return -overlap() })).Children(func() {
-				p.wall(inset)
-				fade := ui.Box().PassThrough(true).AccessHidden(true).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(inset))
-				strength := ui.NewMemo(func() float32 { return min(1, p.scroll(scrollExplore).Y()/g.above) })
-				live(fade, func() { tint.Get(); strength.Get() }, func(q *ui.Painter, r ui.Rect) {
-					glass.Filters(q, r, tint.Peek(), g.above, strength.Peek())
-				})
-			})
+			p.topButton()
 		})
 		enters = false
+	})
+}
+
+// exploreTop goes back to where the seasons and tags are.
+func (d *desk) exploreTop() {
+	scroll := d.scroll(scrollExplore)
+	if ui.Untrack(d.c.Preferences).ReduceMotion {
+		scroll.ScrollTo(0, 0)
+		return
+	}
+	scroll.ScrollTo(0, 0, ui.Animation{Duration: openTime, Ease: glide})
+}
+
+// topButton waits until there is a window's worth of covers to go back over.
+func (p *explorePage) topButton() {
+	away := ui.NewMemo(func() bool { return p.scroll(scrollExplore).Y() > p.c.Size().Get().Height })
+	ui.Show(away.Get, func() {
+		up := func(size float32, _ func() bool) ui.Element { return glyph(iconChevronDown, size).Style(s.Rotate(180)) }
+		ui.Box().Style(s.Position(s.Absolute), s.Right(edge), s.Bottom(edge), fade).Children(func() {
+			roundButton("回到顶部", up, 44, dressing{dress: glassy}, p.exploreTop)
+		})
+	})
+}
+
+// narrowed says in the title bar what the covers were narrowed down to. The
+// words of a search stay in their own field.
+func (d *desk) narrowed() string {
+	x := d.explore
+	var out []string
+	if q := x.season.Get(); x.asked.Get() == "" {
+		out = append(out, fmt.Sprintf("%d 年%s", q.year, q.season()))
+	}
+	if tags := x.tags.Get().names(); len(tags) > 0 {
+		out = append(out, strings.Join(tags, "、"))
+	}
+	if d.rank.Get() == byScore {
+		out = append(out, "按评分")
+	}
+	return strings.Join(out, " · ")
+}
+
+// exploreNarrowed stands beside the title once the seasons are out of view.
+func (d *desk) exploreNarrowed() {
+	label := ui.NewMemo(d.narrowed)
+	gone := ui.NewMemo(func() bool {
+		g := d.exploreSizes()
+		return label.Get() != "" && d.scroll(scrollExplore).Y() > g.top+g.strip-barSolid
+	})
+	ui.Show(gone.Get, func() {
+		b := ui.ButtonBase().Label(func() string { return label.Get() + "，回到顶部" }).OnClick(d.exploreTop)
+		b.Style(s.Height(28), s.MinWidth(0), s.Shrink(1), s.Padding(0, 9), s.Radius(8), s.TextColor(soft), fade,
+			s.Hover(s.Background(wash)), s.Pressed(s.Background(washDown))).Children(func() {
+			ui.Text(label.Get).Style(cut, s.MinWidth(0), s.FontSize(13), s.FontWeight(s.Medium), s.FontFeatures("tnum")).TooltipTruncated()
+		})
 	})
 }
 
@@ -253,8 +300,8 @@ func (p *explorePage) choices(g exploreSizes, in s.Attr) {
 	})
 }
 
-// wall is the part of the page that a choice changes.
-func (p *explorePage) wall(inset func() float32) {
+// wall scrolls the seasons and tags away together with the covers.
+func (p *explorePage) wall(g exploreSizes, in func(time.Duration) s.Attr) {
 	type part struct {
 		phase phase
 		turn  int
@@ -266,10 +313,22 @@ func (p *explorePage) wall(inset func() float32) {
 		return state == phaseWaiting || state == phaseShape || p.holding()
 	}
 	scroll := ui.ScrollView().TrackScroll(p.scroll(scrollExplore)).Busy(waiting).Style(
-		cover, s.Padding(0, 0, 40, edge), s.PaddingTop(inset),
+		cover, s.Padding(g.top, 0, 40, edge),
 	)
-	ui.Watch(inset, func(top, _ float32) { scroll.ScrollbarInsets(s.Pad(top, 0, 0)) })
+	scroll.ScrollbarInsets(s.Pad(barSolid, 0, 0))
 	scroll.Children(func() {
+		header := ui.Column().Style(s.NoShrink(true), s.ZIndex(1), s.PaddingBottom(g.above), s.Width(func() s.Length { return s.Px(p.room()) }))
+		header.Children(func() {
+			p.strip(g, in)
+			p.choices(g, in(4*cellStep))
+		})
+		// Tab would reveal a control only up to the edge of the scroll view,
+		// behind the title bar.
+		ui.Watch(header.FocusWithin, func(focused, _ bool) {
+			if focused && p.c.KeyDown(ui.KeyTab) {
+				p.scroll(scrollExplore).ScrollTo(0, 0)
+			}
+		})
 		ui.Column().Style(s.Width(func() s.Length { return s.Px(p.room()) })).Children(func() {
 			ui.DynamicOn(func() part {
 				v := part{phase: p.phase()}
@@ -317,7 +376,7 @@ func (p *explorePage) wall(inset func() float32) {
 						})
 					}})
 				default:
-					p.series(on, v.bare, inset)
+					p.series(on, v.bare)
 				}
 			})
 		})
@@ -342,7 +401,7 @@ func (p *explorePage) holding() bool {
 	return v != nil && v.ask != p.ask()
 }
 
-func (p *explorePage) series(on *findings, bare bool, inset func() float32) {
+func (p *explorePage) series(on *findings, bare bool) {
 	in := s.Of()
 	if on.turn > 0 && !on.cascade {
 		in = arriving(on.way, 0, 0)
@@ -369,10 +428,10 @@ func (p *explorePage) series(on *findings, bare bool, inset func() float32) {
 				cell := ui.Box().Style(s.MinWidth(0), move)
 				cell.Children(func() { wall.cell(v, bare, in) })
 				// Tab reveals the button up to the scroll view's edge. Keep the
-				// strip above it visible too, without following manual scrolling.
+				// title bar's fade off it too, without following manual scrolling.
 				ui.Watch(cell.FocusWithin, func(focused, _ bool) {
 					if focused && p.c.KeyDown(ui.KeyTab) {
-						h := inset()
+						const h = barFade
 						cell.Reveal(ui.Rect{Y: -h, H: h})
 					}
 				})
