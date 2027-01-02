@@ -322,32 +322,32 @@ func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 				heroIcon("去确认", iconQuestion, func() { d.open(route{page: pagePending}) })
 			}
 		}
-		heroMenu("更多", iconMore, func(m *ui.Menu) { d.leadMenu(m, v) })
+		d.heroMenu("更多", iconMore, func(m *actionMenu) { d.leadMenu(m, v) })
 	})
 }
 
-func (d *desk) leadMenu(m *ui.Menu, v lead) {
+func (d *desk) leadMenu(m *actionMenu, v lead) {
 	d.collectionMenu(m, d.seriesSubject(v.key.series))
 	resumes := v.resumes(d.prefs.Peek().Resume)
 	switch {
 	case resumes:
-		m.Item("从头播放").Disabled(v.away).OnClick(func() {
+		m.command("从头播放", v.away, func() {
 			r := v.request()
 			r.StartOver = true
 			d.play(r, v.origin())
 		})
 	case v.kind == leadWaiting || v.kind == leadSeen:
-		m.Item("重看").Disabled(v.away).OnClick(func() { d.play(app.PlayRequest{SeriesID: v.key.series, StartOver: true}, v.origin()) })
+		m.command("重看", v.away, func() { d.play(app.PlayRequest{SeriesID: v.key.series, StartOver: true}, v.origin()) })
 	case v.kind == leadAdded:
-		m.Item("全部标记为看过").OnClick(func() { d.watchAll(v.key.series, true) })
+		m.add("全部标记为看过", func() { d.watchAll(v.key.series, true) })
 	}
 	if v.episode != 0 {
-		m.Item("标记为看过").OnClick(func() { d.watched(true, v.episode) })
+		m.add("标记为看过", func() { d.watched(true, v.episode) })
 	}
 	if v.path != "" {
 		if resumes || v.episode != 0 {
-			m.Separator()
+			m.separator()
 		}
-		m.Item("在访达中显示").OnClick(func() { d.Reveal(v.path) })
+		m.add("在访达中显示", func() { d.Reveal(v.path) })
 	}
 }

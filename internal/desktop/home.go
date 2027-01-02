@@ -368,7 +368,9 @@ func (d *desk) leadCard(v lead, chosen *ui.Memo[lead], w, h float32) ui.Element 
 			m.Item("打开番剧页").OnClick(func() { d.openSeries(v.key.series, "") })
 			m.Separator()
 		}
-		d.leadMenu(m, v)
+		var actions actionMenu
+		d.leadMenu(&actions, v)
+		actions.appendTo(m)
 	})
 	card.Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Justify(s.Start), s.Width(w), s.NoShrink(true), s.Radius(12), settle).Children(func() {
 		ui.Box().Style(s.Width(w), s.Height(h), s.NoShrink(true), s.Radius(12), s.Shadow(rest), raise, s.Dynamic(func() s.Attr {

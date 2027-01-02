@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"slices"
+	"testing"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -72,4 +73,29 @@ func (r *rig) choosePopup(label string) {
 	} else {
 		r.Frame()
 	}
+}
+
+func TestNativeActionMenu(t *testing.T) {
+	r := newRig(t, "星海")
+	r.see("开始播放")
+	var actions actionMenu
+	selected := 0
+	actions.submenu("收藏状态", func(m *actionMenu) {
+		m.choice("想看", true, false, func() { selected = 1 })
+		m.choice("在看", false, false, func() { selected = 2 })
+	}).note = "想看"
+	actions.separator()
+	actions.add("弹幕来源…", nil).note = "未关联条目"
+	actions.command("合并到其他番剧…", true, func() { t.Error("disabled command ran") })
+	items := actions.native(r.desk.desk)
+	if len(items) != 4 || items[0].Badge != "想看" || items[1].Type != mygo.MenuItemSeparator ||
+		!items[2].Disabled || items[2].Badge != "未关联条目" || items[2].Click != nil || !items[3].Disabled {
+		t.Fatal("native menu lost its order, annotations or disabled state")
+	}
+	sub := items[0].Submenu
+	if len(sub) != 2 || sub[0].Type != mygo.MenuItemRadio || !sub[0].Checked || sub[1].Checked {
+		t.Fatal("native submenu lost its radio selection")
+	}
+	sub[1].Click(sub[1], nil)
+	r.until("selected action", func() bool { return selected == 2 })
 }

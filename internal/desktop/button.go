@@ -292,17 +292,6 @@ func heroIcon(label string, icon *mark, do func()) ui.Element {
 	return roundButton(label, icon, barHeight, dressing{dress: glassy}, do)
 }
 
-func heroMenu(label string, icon *mark, build func(*ui.Menu)) {
-	if !systemControlsAvailable() {
-		heroIcon(label, icon, nil).Menu(build)
-		return
-	}
-	// AppKit receives the press instead of the MyGo menu anchor.
-	open := ui.NewSignal(false)
-	heroIcon(label, icon, func() { open.Set(!open.Peek()) }).Label(label).
-		PopoverMenuButton(build, ui.PopoverMenuButtonOptions{Open: open})
-}
-
 func heroButton[V ui.StringValue](label V, v *mark, big bool, do func()) ui.Element {
 	z := large44
 	if big {

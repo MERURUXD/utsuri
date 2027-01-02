@@ -157,18 +157,18 @@ func (d *desk) metadataStrip(top float32, room func() float32) {
 	})
 }
 
-func (d *desk) metadataMenu(m *ui.Menu, v *detail, choose func()) {
+func (d *desk) metadataMenu(m *actionMenu, v *detail, choose func()) {
 	if !d.prefs.Peek().Metadata {
 		return
 	}
-	m.Separator()
+	m.separator()
 	label := "选择对应条目…"
 	sub := v.meta.Subject
 	if sub.ID != 0 {
 		label = "更换对应条目…"
 	}
-	m.Item(label).OnClick(choose)
-	m.Item("重新获取资料").Disabled(sub.ID == 0 && v.meta.Origin == domain.OriginManual).OnClick(func() {
+	m.add(label, choose)
+	m.command("重新获取资料", sub.ID == 0 && v.meta.Origin == domain.OriginManual, func() {
 		if !d.prefs.Peek().Metadata {
 			return
 		}
@@ -188,7 +188,7 @@ func (d *desk) metadataMenu(m *ui.Menu, v *detail, choose func()) {
 		})
 	})
 	if sub.ID != 0 {
-		m.Item("在 Bangumi 查看").OnClick(func() {
+		m.add("在 Bangumi 查看", func() {
 			if d.prefs.Peek().Metadata {
 				d.visitSubject(sub.URL)
 			}

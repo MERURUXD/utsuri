@@ -84,11 +84,13 @@ func (d *desk) collectedAs(id int) domain.CollectionType {
 
 func (d *desk) showMenu(v *ui.Store[show]) func(*ui.Menu) {
 	return func(m *ui.Menu) {
-		d.collectionItems(m, func() domain.Subject { return entrySubject(v.Peek().entry) })
+		var actions actionMenu
+		d.collectionItems(&actions, func() domain.Subject { return entrySubject(v.Peek().entry) })
+		actions.appendTo(m)
 	}
 }
 
-func (d *desk) seasonCollectionMenu(m *ui.Menu, v *detail, tab int) {
+func (d *desk) seasonCollectionMenu(m *actionMenu, v *detail, tab int) {
 	if tab < 0 || tab >= len(v.seasons) {
 		d.collectionMenu(m, v.meta.Subject)
 		return
@@ -100,28 +102,28 @@ func (d *desk) seasonCollectionMenu(m *ui.Menu, v *detail, tab int) {
 			d.collectionMenu(m, sub)
 			return
 		}
-		m.Submenu(fmt.Sprintf("第 %d 部分 · %s", i+1, sub.Title), func(m *ui.Menu) {
+		m.submenu(fmt.Sprintf("第 %d 部分 · %s", i+1, sub.Title), func(m *actionMenu) {
 			d.collectionItems(m, func() domain.Subject { return sub })
 		})
 	}
 }
 
-func (d *desk) collectionMenu(m *ui.Menu, sub domain.Subject) {
+func (d *desk) collectionMenu(m *actionMenu, sub domain.Subject) {
 	if sub.ID <= 0 {
 		return
 	}
-	m.Submenu("收藏状态", func(m *ui.Menu) {
+	m.submenu("收藏状态", func(m *actionMenu) {
 		d.collectionItems(m, func() domain.Subject { return sub })
-	}).Trailing(collectionName(d.collectedAs(sub.ID)))
+	}).note = collectionName(d.collectedAs(sub.ID))
 }
 
-func (d *desk) collectionItems(m *ui.Menu, subject func() domain.Subject) {
+func (d *desk) collectionItems(m *actionMenu, subject func() domain.Subject) {
 	id := subject().ID
 	current := d.collectedAs(id)
 	account := d.account.Peek().me.ID
 	for _, kind := range []domain.CollectionType{domain.Wish, domain.Doing, domain.Done, domain.OnHold, domain.Dropped} {
 		label := collectionName(kind)
-		m.Item(label).Radio(current == kind).Disabled(d.savingCollection[id]).OnClick(func() {
+		m.choice(label, current == kind, d.savingCollection[id], func() {
 			// Details can finish loading while the menu is open.
 			sub := subject()
 			if sub.ID == id && d.account.Peek().me.ID == account && !d.savingCollection[id] && kind != current {

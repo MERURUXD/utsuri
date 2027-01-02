@@ -1056,7 +1056,7 @@ func seriesKindWord(k domain.SeriesKind) string {
 
 // The subject ID stays the same for the page. Read its latest title and
 // aliases when the user acts, even if the control predates the response.
-func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth func() s.Length, sources func(*ui.Menu)) {
+func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth func() s.Length, sources func(*actionMenu)) {
 	current := func() domain.Subject { return view.Peek().meta.Subject }
 	open := func() { d.visitSubject(current().URL) }
 	unavailable := func() bool { return !ui.SafeToOpen(view.Get().meta.Subject.URL) }
@@ -1073,9 +1073,9 @@ func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth
 			} else {
 				heroAction("在 Bangumi 查看", iconExternal, true, open).Disabled(unavailable)
 			}
-			heroMenu("更多", iconMore, func(menu *ui.Menu) {
+			d.heroMenu("更多", iconMore, func(menu *actionMenu) {
 				d.collectionItems(menu, current)
-				menu.Separator()
+				menu.separator()
 				sources(menu)
 			})
 		})
@@ -1083,7 +1083,7 @@ func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth
 	})
 }
 
-func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int], dlg *editDialog, choose func(), sources func(*ui.Menu)) {
+func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int], dlg *editDialog, choose func(), sources func(*actionMenu)) {
 	c := v.card
 	sub := v.meta.Subject
 	if sub.ID > 0 {
@@ -1125,21 +1125,21 @@ func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int
 		if all {
 			watchLabel = "全部标记为未看"
 		}
-		heroMenu("更多", iconMore, func(menu *ui.Menu) {
+		d.heroMenu("更多", iconMore, func(menu *actionMenu) {
 			d.seasonCollectionMenu(menu, v, tab.Peek())
-			menu.Item(watchLabel).Disabled(c.Episodes == 0).OnClick(func() { d.watchAll(c.Series.ID, !all) })
-			menu.Item("从第 1 集重看").Disabled(c.Playable == 0).OnClick(func() { d.playFirst(v) })
+			menu.command(watchLabel, c.Episodes == 0, func() { d.watchAll(c.Series.ID, !all) })
+			menu.command("从第 1 集重看", c.Playable == 0, func() { d.playFirst(v) })
 			for _, e := range v.eps {
 				if a := local(e); a != nil {
-					menu.Item("在访达中显示").OnClick(func() { d.Reveal(a.Path) })
+					menu.add("在访达中显示", func() { d.Reveal(a.Path) })
 					break
 				}
 			}
 			sources(menu)
 			d.metadataMenu(menu, v, choose)
-			menu.Separator()
-			menu.Item("重命名…").OnClick(func() { dlg.openRename(c.Series) })
-			menu.Item("合并到其他番剧…").Disabled(d.mergeUnavailable()).OnClick(func() { dlg.openMerge(c) })
+			menu.separator()
+			menu.add("重命名…", func() { dlg.openRename(c.Series) })
+			menu.command("合并到其他番剧…", d.mergeUnavailable(), func() { dlg.openMerge(c) })
 		})
 	})
 }
