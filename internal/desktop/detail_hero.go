@@ -828,7 +828,7 @@ func (d *desk) seriesHeroText(view *ui.Signal[*detail], art *ui.Signal[*domain.A
 
 	// Keep the primary action and any open menu mounted while the synopsis,
 	// cover, episode list and wide picture arrive independently.
-	ui.Themed(func() *ui.Theme { return themeOf(dark(), d.shades.Get()) }).Style(
+	ui.Themed(func() *ui.Theme { return d.pageTheme(dark(), d.shades.Get()) }).Style(
 		s.Background(s.Transparent), s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Gap(16),
 		s.MinHeight(func() s.Length {
 			m := d.heroMetrics()
@@ -1056,26 +1056,26 @@ func seriesKindWord(k domain.SeriesKind) string {
 
 // The subject ID stays the same for the page. Read its latest title and
 // aliases when the user acts, even if the control predates the response.
-func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth func() s.Length, sources func(*ui.Menu)) {
+func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth func() s.Length, sources func(*actionMenu)) {
 	current := func() domain.Subject { return view.Peek().meta.Subject }
 	open := func() { d.visitSubject(current().URL) }
 	unavailable := func() bool { return !ui.SafeToOpen(view.Get().meta.Subject.URL) }
 	ui.Column().Style(s.Gap(12), s.Align(s.Start), s.Width(actionWidth)).Children(func() {
-		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			if d.App.DownloadsAvailable() {
-				heroButton("下载", iconDownload, !compact, func() {
+				heroAction("下载", iconDownload, true, func() {
 					d.showDownloadChoices(view.Peek().downloadPart(current()), 0)
-				}).Style(s.MarginRight(8))
+				})
 				if d.App.FollowsAvailable() {
 					ui.Show(func() bool { return canFollow(view.Get().meta.Subject) }, func() { d.heroFollowButton(current, compact) })
 				}
-				iconButton("在 Bangumi 查看", iconExternal, 44, open).Disabled(unavailable)
+				heroIcon("在 Bangumi 查看", iconExternal, open).Disabled(unavailable)
 			} else {
-				heroButton("在 Bangumi 查看", iconExternal, !compact, open).Disabled(unavailable).Style(s.MarginRight(8))
+				heroAction("在 Bangumi 查看", iconExternal, true, open).Disabled(unavailable)
 			}
-			iconButton("更多", iconMore, barHeight, nil).Menu(func(menu *ui.Menu) {
+			d.heroMenu("更多", iconMore, func(menu *actionMenu) {
 				d.collectionItems(menu, current)
-				menu.Separator()
+				menu.separator()
 				sources(menu)
 			})
 		})
@@ -1083,7 +1083,7 @@ func (d *desk) listedActions(view *ui.Signal[*detail], compact bool, actionWidth
 	})
 }
 
-func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int], dlg *editDialog, choose func(), sources func(*ui.Menu)) {
+func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int], dlg *editDialog, choose func(), sources func(*actionMenu)) {
 	c := v.card
 	sub := v.meta.Subject
 	if sub.ID > 0 {
@@ -1109,10 +1109,10 @@ func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int
 		playLabel = "播放" + episodeName(*next)
 	}
 
-	ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-		heroButton(playLabel, iconPlay, !compact, func() {
+	ui.Row().Style(s.Gap(10), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		heroAction(playLabel, iconPlay, true, func() {
 			d.play(app.PlayRequest{SeriesID: c.Series.ID, StartOver: c.Next == nil}, heroKey{c.Series.ID})
-		}).Style(s.MarginRight(8)).Disabled(c.Playable == 0)
+		}).Disabled(c.Playable == 0)
 		if showFollow {
 			d.heroFollowButton(func() domain.Subject { return sub }, compact)
 		}
@@ -1125,21 +1125,21 @@ func (d *desk) heroButtons(v *detail, resuming, compact bool, tab *ui.Signal[int
 		if all {
 			watchLabel = "全部标记为未看"
 		}
-		iconButton("更多", iconMore, barHeight, nil).Menu(func(menu *ui.Menu) {
+		d.heroMenu("更多", iconMore, func(menu *actionMenu) {
 			d.seasonCollectionMenu(menu, v, tab.Peek())
-			menu.Item(watchLabel).Disabled(c.Episodes == 0).OnClick(func() { d.watchAll(c.Series.ID, !all) })
-			menu.Item("从第 1 集重看").Disabled(c.Playable == 0).OnClick(func() { d.playFirst(v) })
+			menu.command(watchLabel, c.Episodes == 0, func() { d.watchAll(c.Series.ID, !all) })
+			menu.command("从第 1 集重看", c.Playable == 0, func() { d.playFirst(v) })
 			for _, e := range v.eps {
 				if a := local(e); a != nil {
-					menu.Item("在访达中显示").OnClick(func() { d.Reveal(a.Path) })
+					menu.add("在访达中显示", func() { d.Reveal(a.Path) })
 					break
 				}
 			}
 			sources(menu)
 			d.metadataMenu(menu, v, choose)
-			menu.Separator()
-			menu.Item("重命名…").OnClick(func() { dlg.openRename(c.Series) })
-			menu.Item("合并到其他番剧…").Disabled(d.mergeUnavailable()).OnClick(func() { dlg.openMerge(c) })
+			menu.separator()
+			menu.add("重命名…", func() { dlg.openRename(c.Series) })
+			menu.command("合并到其他番剧…", d.mergeUnavailable(), func() { dlg.openMerge(c) })
 		})
 	})
 }
@@ -1155,10 +1155,10 @@ func (d *desk) heroFollowButton(current func() domain.Subject, compact bool) {
 			label, icon = "追更中", iconFollowed
 		}
 		if compact {
-			iconButton(label, icon, 44, func() { d.showFollow(current()) }).Style(s.When(on, s.TextColor(accent)))
+			heroIcon(label, icon, func() { d.showFollow(current()) })
 			return
 		}
-		button(label, dressing{dress: ghost, size: large44, icon: icon}, func() { d.showFollow(current()) }).Style(s.MinWidth(112), s.When(on, s.TextColor(accent))).Label(label)
+		heroAction(label, icon, false, func() { d.showFollow(current()) })
 	})
 }
 

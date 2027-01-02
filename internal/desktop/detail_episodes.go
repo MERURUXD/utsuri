@@ -412,8 +412,9 @@ func (d *desk) seriesEpisodesSection(
 							rs := scrollFor(sn.Number)
 							return rs.MaxX() <= 1 || rs.X() >= rs.MaxX()-1
 						}
-						iconButton("向前", iconChevronLeft, 32, func() { stepRow(-1) }).Disabled(atStart)
-						iconButton("向后", iconChevronRight, 32, func() { stepRow(1) }).Disabled(atEnd)
+						// These scroll behind the search field in the same layer.
+						drawnRoundButton("向前", iconChevronLeft, 32, dressing{dress: ghost}, func() { stepRow(-1) }).Disabled(atStart)
+						drawnRoundButton("向后", iconChevronRight, 32, dressing{dress: ghost}, func() { stepRow(1) }).Disabled(atEnd)
 					})
 				})
 			})

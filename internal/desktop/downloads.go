@@ -311,7 +311,7 @@ func (d *desk) downloadActions(row *ui.Store[domain.Download], title func() stri
 			}
 			d.Reveal(path)
 		}).Description(title)
-		iconButton("删除", iconTrash, 32, func() { d.removeDownload(row.Peek()) }).Description(title).Style(s.Hover(s.TextColor(danger)))
+		iconButton("删除", iconTrash, 32, func() { d.removeDownload(row.Peek()) }).Description(title)
 	})
 }
 
@@ -373,7 +373,7 @@ func (d *desk) removeDownload(dl domain.Download) {
 			if finished {
 				accentButton("仅移除记录", nil, func() { remove(false) }).Disabled(m.busy.Get).Focus()
 			} else {
-				plainButton("删除", nil, func() { remove(false) }).Style(s.TextColor(danger)).Disabled(m.busy.Get)
+				drawnButton("删除", dressing{dress: secondary, size: medium36}, func() { remove(false) }).Style(s.TextColor(danger)).Disabled(m.busy.Get)
 				cancel.Focus()
 			}
 		})

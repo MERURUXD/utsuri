@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"github.com/egoist/mygo/ffi"
+	"github.com/egoist/mygo/plugins/controls"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -40,8 +42,120 @@ type dressing struct {
 
 const linkHeight = 28
 
-// button is a capsule with a label.
+// A player transition and the drop hint paint in the page layer. AppKit
+// draws above that layer, so its actions must yield along with the page.
+var actionCover = ui.NewThemeKey[func() bool]()
+
+func (d *desk) pageCovered() bool { return d.player.Get() != nil || d.drop.Get() }
+
+func (d *desk) pageTheme(dark bool, palette shades) *ui.Theme {
+	return actionCover.With(themeOf(dark, palette), d.pageCovered)
+}
+
+// Tab can focus MyGo's host before AppKit's view takes first responder.
+// Handle activation there too, without repeating a held key.
+func activationKey(do func()) func(ui.KeyEvent) bool {
+	return func(k ui.KeyEvent) bool {
+		if k.Mods != 0 || (k.Key != ui.KeySpace && k.Key != ui.KeyEnter) {
+			return false
+		}
+		if !k.Repeat {
+			do()
+		}
+		return true
+	}
+}
+
+func systemButton[V ui.StringValue](label V, do func(), options ...controls.ButtonOptions) ui.Element {
+	return controls.Button(label, do, options...).OnKey(activationKey(do)).Style(s.NoShrink(true), yieldToOverlay())
+}
+
+func yieldToOverlay() s.Attr {
+	c := ui.Current()
+	return s.When(func() bool {
+		covered, _ := actionCover.Lookup(c.Theme())
+		return covered != nil && covered()
+	}, s.Opacity(0))
+}
+
+// Only use a symbol-only button where the host supplies the module.
+// The portable fallback would put the entire label in the icon's box.
+func systemControlsAvailable() bool {
+	_, err := ffi.New("Systemcontrols", nil).Path()
+	return err == nil
+}
+
+func systemSymbol(icon *mark) string {
+	switch icon {
+	case iconPlay:
+		return "play.fill"
+	case iconChevronLeft:
+		return "chevron.left"
+	case iconChevronRight:
+		return "chevron.right"
+	case iconSidebar:
+		return "sidebar.left"
+	case iconQuestion:
+		return "questionmark.circle"
+	case iconCalendar:
+		return "calendar"
+	case iconRefresh:
+		return "arrow.clockwise"
+	case iconExplore:
+		return "safari"
+	case iconTrash:
+		return "trash"
+	case iconMore:
+		return "ellipsis"
+	case iconHeart:
+		return "heart"
+	case iconHeartFull:
+		return "heart.fill"
+	case iconFollow:
+		return "bookmark"
+	case iconFollowed:
+		return "bookmark.fill"
+	case iconList:
+		return "list.bullet"
+	case iconPlus:
+		return "plus"
+	case iconSearch:
+		return "magnifyingglass"
+	case iconFolder, iconFolders:
+		return "folder"
+	case iconGrid:
+		return "square.grid.2x2"
+	case iconExternal:
+		return "arrow.up.right.square"
+	case iconDownload:
+		return "arrow.down.circle"
+	case iconNext:
+		return "forward.end.fill"
+	case iconClose:
+		return "xmark"
+	}
+	return ""
+}
+
+// Inline links, menu anchors and warning actions need styling or
+// interaction the system button does not expose.
 func button[V ui.StringValue](label V, o dressing, do func()) ui.Element {
+	if do != nil && o.trail == nil && o.dress != link && o.dress != ghost {
+		opt := controls.ButtonOptions{Large: o.size >= large44, Symbol: systemSymbol(o.icon)}
+		switch o.dress {
+		case primary:
+			opt.Look = controls.Prominent
+		case hero:
+			opt.Look = controls.ProminentGlass
+		case glassy:
+			opt.Look = controls.Glass
+		}
+		return systemButton(label, do, opt)
+	}
+	return drawnButton(label, o, do)
+}
+
+func drawnButton[V ui.StringValue](label V, o dressing, do func()) ui.Element {
 	h := o.height()
 	left, right, gap, text, pic := float32(16), float32(16), float32(7), float32(14), float32(16)
 	switch o.size {
@@ -71,7 +185,7 @@ func button[V ui.StringValue](label V, o dressing, do func()) ui.Element {
 		b.OnClick(do)
 	}
 	b.Style(s.Height(h), s.Padding(0, right, 0, left), s.Gap(gap), s.Radius(h/2), s.FontSize(text), s.FontWeight(weight))
-	wear(b, o, over, 0.025)
+	wear(b, o, 0.025)
 	return b.Children(func() {
 		if o.icon != nil {
 			glyph(o.icon, pic, over)
@@ -84,7 +198,7 @@ func button[V ui.StringValue](label V, o dressing, do func()) ui.Element {
 }
 
 // wear gives a button the colors and the answer to a press of its dress.
-func wear(b ui.Element, o dressing, over func() bool, squeeze float32) {
+func wear(b ui.Element, o dressing, squeeze float32) {
 	b.Style(s.NoShrink(true), s.Disabled(s.Opacity(0.45)))
 	fill := func(idle, hover, down, text s.Color) {
 		b.Style(fadeColors, s.TextColor(text), s.Background(idle), s.Hover(s.Background(hover)), s.Pressed(s.Background(down)))
@@ -92,7 +206,7 @@ func wear(b ui.Element, o dressing, over func() bool, squeeze float32) {
 	switch o.dress {
 	case glassy:
 		b.Material(glassFor(glass.Clear, true)).Style(s.TextColor(ink))
-		newElastic(b, over, o.open)
+		b.Style(fadeColors, s.Pressed(s.Background(washDown)))
 	case hero:
 		fill(heroFill, heroOver, heroDown, heroInk)
 		b.Style(squeezed(squeeze))
@@ -117,13 +231,28 @@ func squeezed(by float32) s.Attr {
 // roundButton shows an icon alone, which v gives: a *mark, a func() *mark for
 // one that changes with a state, or a function that draws it. Its label shows as a tooltip.
 func roundButton[V ui.StringValue](label V, v any, side float32, o dressing, do func()) ui.Element {
+	if icon, ok := v.(*mark); ok && do != nil && side >= 32 && o.open == nil {
+		if symbol := systemSymbol(icon); symbol != "" && systemControlsAvailable() {
+			opt := controls.ButtonOptions{Look: controls.Glass, Symbol: symbol, IconOnly: true, Large: side >= 44}
+			return systemButton(label, do, opt).Style(roundFrame(side))
+		}
+	}
+	return drawnRoundButton(label, v, side, o, do)
+}
+
+// NativeViewAbove clips AppKit's rectangular glass bezel only with an explicit radius.
+func roundFrame(side float32) s.Attr {
+	return s.Of(s.Width(side), s.Height(side), s.Radius(side/2))
+}
+
+func drawnRoundButton[V ui.StringValue](label V, v any, side float32, o dressing, do func()) ui.Element {
 	b := ui.ButtonBase().Label(label).Tooltip(label)
 	over := hovering(b)
 	if do != nil {
 		b.OnClick(do)
 	}
-	b.Style(s.Width(side), s.Height(side), s.Radius(side/2))
-	wear(b, o, over, 0.04)
+	b.Style(roundFrame(side))
+	wear(b, o, 0.04)
 	pic := max(16, side*0.46)
 	if side < 32 {
 		pic = 14
@@ -147,6 +276,20 @@ func roundButton[V ui.StringValue](label V, v any, side float32, o dressing, do 
 			}))
 		}
 	})
+}
+
+// Use one size for the whole action row, including its menu triggers.
+func heroAction[V ui.StringValue](label V, icon *mark, primaryAction bool, do func()) ui.Element {
+	look := controls.Glass
+	if primaryAction {
+		look = controls.ProminentGlass
+	}
+	return systemButton(label, do, controls.ButtonOptions{Look: look, Symbol: systemSymbol(icon), Large: true}).
+		Style(s.Height(barHeight), s.Radius(barHeight/2))
+}
+
+func heroIcon(label string, icon *mark, do func()) ui.Element {
+	return roundButton(label, icon, barHeight, dressing{dress: glassy}, do)
 }
 
 func heroButton[V ui.StringValue](label V, v *mark, big bool, do func()) ui.Element {

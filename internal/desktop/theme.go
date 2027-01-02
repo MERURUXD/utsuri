@@ -106,15 +106,15 @@ func glassFor(role glass.Role, interactive bool) glass.Material {
 	m := glass.Material{Role: role, Interactive: interactive, Solid: surface}
 	switch role {
 	case glass.Sidebar:
-		m.Tint = s.LightDark(s.Hex("#FAFBFD36"), s.Hex("#19191944"))
+		m.Tint = s.LightDark(s.Hex("#FAFBFDEC"), s.Hex("#191919EC"))
 	case glass.Panel:
-		m.Tint = s.LightDark(s.Hex("#FFFFFF70"), s.Hex("#1E1E1E80"))
+		m.Tint = s.LightDark(s.Hex("#FFFFFFF0"), s.Hex("#1E1E1EF0"))
 	default:
-		m.Tint = s.LightDark(s.Hex("#FFFFFF4D"), s.Hex("#1C1C1C40"))
+		m.Tint = s.LightDark(s.Hex("#FFFFFFD6"), s.Hex("#1C1C1CD6"))
 	}
 	return m
 }
 
 func onGlass(e ui.Element, role glass.Role) ui.Element {
-	return e.Material(glassFor(role, false)).Style(s.BorderWidth(1), s.BorderColor(s.Transparent)).FocusRing(false)
+	return e.Material(glassFor(role, false)).Style(s.BorderWidth(1), s.BorderColor(s.Transparent), s.Shadow(rest)).FocusRing(false)
 }

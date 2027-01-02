@@ -466,31 +466,33 @@ func (p *wallPage) wallCover(it *ui.Store[wallItem]) {
 // wallTools holds what sets the page up, which is seldom needed.
 func (d *desk) wallTools() {
 	open := ui.NewSignal(false)
-	b := roundButton("海报大小、排序、媒体库文件夹", iconMore, 32, dressing{dress: glassy, open: open.Get}, nil)
-	b.Menu(func(m *ui.Menu) {
-		m.Item("显示搁置和抛弃").Checked(d.showHidden.Peek()).OnClick(func() { d.showHidden.Set(!d.showHidden.Peek()) })
-		m.Item("海报大小…").OnClick(func() { open.Set(true) })
-		m.Separator()
-		m.Item("同一季按").Disabled(true)
-		for _, v := range []struct {
-			name string
-			sort domain.SeriesSort
-		}{{"最近观看", domain.SortRecentWatch}, {"最近添加", domain.SortRecentAdded}, {"番名", domain.SortTitle}} {
-			m.Item(v.name).Radio(d.sort.Peek() == v.sort).OnClick(func() { d.sort.Set(v.sort) })
-		}
-		m.Separator()
-		m.Item("媒体库文件夹").OnClick(func() { d.open(route{page: pageFolders}) })
+	b := d.heroMenu("海报大小、排序、媒体库文件夹", iconMore, func(m *actionMenu) {
+		d.wallActions(m, open)
 	})
 	floating(b, open, ui.Placement{Align: s.End}, 240, func() {
 		heading("海报大小")
 		size := ui.NewSignal(float64(d.prefs.Peek().PosterWidth))
 		ui.Row().Style(s.Height(36), s.NoShrink(true), s.Padding(0, 10), s.Gap(10)).Children(func() {
 			glyph(iconGrid, 13)
-			slider(size, 160, 280, ui.SliderOptions{Step: 10}).Label("海报大小").AutoFocus().Style(s.Grow(1)).OnChange(func() {
-				v := int(size.Peek())
+			steppedSlider(size, 160, 280, 10, "海报大小", func() int { return d.prefs.Peek().PosterWidth }, func(v int) {
 				d.set(func(p *settings.Settings) { p.PosterWidth = v })
-			})
+			}).AutoFocus().Style(s.Grow(1))
 			glyph(iconGrid, 18)
 		})
 	})
+}
+
+func (d *desk) wallActions(m *actionMenu, open *ui.Signal[bool]) {
+	m.checkbox("显示搁置和抛弃", d.showHidden.Peek(), func() { d.showHidden.Set(!d.showHidden.Peek()) })
+	m.add("海报大小…", func() { open.Set(true) })
+	m.separator()
+	m.add("同一季按", nil)
+	for _, v := range []struct {
+		name string
+		sort domain.SeriesSort
+	}{{"最近观看", domain.SortRecentWatch}, {"最近添加", domain.SortRecentAdded}, {"番名", domain.SortTitle}} {
+		m.choice(v.name, d.sort.Peek() == v.sort, false, func() { d.sort.Set(v.sort) })
+	}
+	m.separator()
+	m.add("媒体库文件夹", func() { d.open(route{page: pageFolders}) })
 }

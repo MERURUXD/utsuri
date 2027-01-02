@@ -33,7 +33,7 @@ func danmakuSubjects(v *detail, tab int) []domain.Subject {
 
 // Keep the picker mounted above the changing hero buttons. A split season
 // must never silently change the choice of the other part.
-func (d *desk) seasonDanmakuMenu(view *ui.Signal[*detail], tab *ui.Signal[int]) func(*ui.Menu) {
+func (d *desk) seasonDanmakuMenu(view *ui.Signal[*detail], tab *ui.Signal[int]) func(*actionMenu) {
 	var selected domain.Subject
 	dialog := d.dialog(func(m *editDialog, panel ui.Element) {
 		panel.Label("弹幕来源").Style(s.Width(536))
@@ -76,8 +76,8 @@ func (d *desk) seasonDanmakuMenu(view *ui.Signal[*detail], tab *ui.Signal[int]) 
 			}
 		})
 	})
-	add := func(m *ui.Menu, label string, sub domain.Subject) {
-		m.Item(label).OnClick(func() {
+	add := func(m *actionMenu, label string, sub domain.Subject) {
+		m.add(label, func() {
 			for _, current := range danmakuSubjects(view.Peek(), tab.Peek()) {
 				if current.ID == sub.ID && current.ID > 0 {
 					selected = current
@@ -88,15 +88,15 @@ func (d *desk) seasonDanmakuMenu(view *ui.Signal[*detail], tab *ui.Signal[int]) 
 			}
 		})
 	}
-	return func(m *ui.Menu) {
+	return func(m *actionMenu) {
 		parts := danmakuSubjects(view.Peek(), tab.Peek())
 		switch len(parts) {
 		case 0:
-			m.Item("弹幕来源…").Disabled(true).Trailing("未关联条目")
+			m.add("弹幕来源…", nil).note = "未关联条目"
 		case 1:
 			add(m, "弹幕来源…", parts[0])
 		default:
-			m.Submenu("弹幕来源", func(menu *ui.Menu) {
+			m.submenu("弹幕来源", func(menu *actionMenu) {
 				for i, sub := range parts {
 					add(menu, fmt.Sprintf("第 %d 部分 · %s…", i+1, sub.Title), sub)
 				}
@@ -253,7 +253,7 @@ func (d *desk) seasonDanmakuBody(ctx context.Context, m *editDialog, sub domain.
 	dialogError(message)
 	ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
 		ui.Show(func() bool { v := choice.Get(); return v != nil && v.WorkID > 0 }, func() {
-			button("恢复自动", dressing{dress: ghost}, func() { save(0) }).Disabled(m.busy.Get)
+			button("恢复自动", dressing{dress: secondary}, func() { save(0) }).Disabled(m.busy.Get)
 		})
 		ui.Spacer()
 		cancelLabel := "取消"

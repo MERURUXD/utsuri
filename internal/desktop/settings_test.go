@@ -257,3 +257,65 @@ func TestCompactPreferenceMenus(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsControlSaveAndRetry(t *testing.T) {
+	r := newRig(t)
+	w := ui.NewTester(r.desk.SettingsView, 560, 620)
+	defer w.Close()
+	w.SetReduceMotion(true)
+	click := func(label string) {
+		t.Helper()
+		if err := w.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("弹幕")
+	path := filepath.Join(r.dir, "settings.json")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	click("显示弹幕")
+	click("75%")
+	if !r.prefs.Get().Danmaku || r.prefs.Get().DanmakuArea != 50 {
+		t.Fatal("failed write changed settings")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	click("75%")
+	click("显示弹幕")
+	if r.prefs.Get().Danmaku || r.prefs.Get().DanmakuArea != 75 {
+		t.Fatal("controls did not retry after rollback")
+	}
+	click("字幕和音轨")
+	for range 6 {
+		w.Key(0, ui.KeyTab)
+		if slider, ok := w.AccessByRole(ui.RoleSlider, "字幕大小"); ok && slider.Focused {
+			break
+		}
+	}
+	w.Key(0, ui.KeyRight)
+	if got := r.prefs.Get().SubtitleScale; got != 105 {
+		t.Fatalf("subtitle scale = %d, want 105", got)
+	}
+}
+
+func TestSettingsActivationKeys(t *testing.T) {
+	on := ui.NewSignal(false)
+	saved, presses := false, 0
+	w := ui.NewTester(func() {
+		switchRow(on, "开关", "", func() bool { return saved }, func() { saved = on.Peek() })
+		systemButton("操作", func() { presses++ })
+	}, 320, 140)
+	defer w.Close()
+	w.Key(0, ui.KeyTab)
+	w.Key(0, ui.KeySpace)
+	if !saved {
+		t.Fatal("space did not toggle the switch")
+	}
+	w.Key(0, ui.KeyTab)
+	w.Key(0, ui.KeyEnter)
+	if presses != 1 {
+		t.Fatalf("button activated %d times", presses)
+	}
+}

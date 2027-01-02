@@ -263,6 +263,10 @@ func paintScene(p *ui.Painter, r ui.Rect, m heroMetrics, wash s.Color, pictured,
 // sceneText is the title, the episode and the buttons over the picture.
 func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 	id := v.key.series
+	gap, font := float32(20), float32(16)
+	if small {
+		gap, font = 16, 15
+	}
 	// A late wordmark replaces the title. Let the old lettering clear
 	// before the new one appears in the same space.
 	ui.DynamicOn(func() *chosenLogo {
@@ -275,10 +279,7 @@ func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 			w, h, _ := logoDisplaySize(logo.w, logo.h, small)
 			// A vertical wordmark shares the space above the playback
 			// controls with the optional consent prompt.
-			controls := float32(12 + 24 + 20 + 52)
-			if small {
-				controls = 12 + 24 + 16 + 44
-			}
+			controls := 12 + 24 + gap + barHeight
 			room := func() float32 { return min(h, sizes.Get().bottom-pageTop-d.stripSpace()-controls-8) }
 			ui.Image(logo.bitmap).Fit(ui.Contain).Role(ui.RoleHeading).Label(v.title).Style(
 				s.Width(func() s.Length { return s.Px(w * room() / h) }), s.Height(func() s.Length { return s.Px(room()) }),
@@ -294,10 +295,6 @@ func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 		}
 		ui.Text(v.title).Role(ui.RoleHeading).Style(s.FontSize(size), s.FontWeight(s.Bold), s.TextColor(heroFill), s.LineHeight(1.22), s.MaxLines(2), s.LetterSpacing(-.6), clearing).TooltipTruncated()
 	})
-	gap, font, z, icon := float32(20), float32(16), huge52, float32(44)
-	if small {
-		gap, font, z, icon = 16, 15, large44, 40
-	}
 	ui.Row().Style(s.MarginTop(12), s.Gap(10), s.FontSize(font), s.FontFeatures("tnum"), s.FixedLineHeight(24), s.Width(s.Fill)).Children(func() {
 		ui.Text(v.name).Style(s.FontWeight(s.Semibold), s.TextColor(heroFill), s.NoShrink(true))
 		sub := v.sub
@@ -309,45 +306,48 @@ func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 			ui.Text(sub).Style(s.TextColor(soft), cut, s.MinWidth(0)).TooltipTruncated()
 		}
 	})
-	ui.Row().Style(s.Gap(10), s.MarginTop(gap), s.NoShrink(true)).Children(func() {
+	scroll := d.scroll("home")
+	ui.Row().Style(s.Gap(10), s.MarginTop(gap), s.NoShrink(true), s.Invisible(func() bool {
+		return sizes.Get().bottom-barHeight-scroll.Y() < barTop+barHeight
+	})).Children(func() {
 		page := func() { d.openSeries(id, "") }
 		if v.kind >= leadWaiting {
-			button("番剧页", dressing{dress: secondary, size: z, icon: iconList}, page).Style(s.Background(washDown), s.Hover(s.Background(wash)))
+			heroAction("番剧页", iconList, false, page)
 		} else {
 			label := func() string { return v.playLabel(d.prefs.Get().Resume) }
-			heroButton(label, iconPlay, !small, func() { d.play(v.request(), v.origin()) }).Disabled(!v.plays())
+			heroAction(label, iconPlay, true, func() { d.play(v.request(), v.origin()) }).Disabled(!v.plays())
 			if id != 0 {
-				roundButton("番剧页", iconList, icon, dressing{dress: glassy}, page)
+				heroIcon("番剧页", iconList, page)
 			} else {
-				roundButton("去确认", iconQuestion, icon, dressing{dress: glassy}, func() { d.open(route{page: pagePending}) })
+				heroIcon("去确认", iconQuestion, func() { d.open(route{page: pagePending}) })
 			}
 		}
-		roundButton("更多", iconMore, barHeight, dressing{dress: glassy}, nil).Menu(func(m *ui.Menu) { d.leadMenu(m, v) })
+		d.heroMenu("更多", iconMore, func(m *actionMenu) { d.leadMenu(m, v) })
 	})
 }
 
-func (d *desk) leadMenu(m *ui.Menu, v lead) {
+func (d *desk) leadMenu(m *actionMenu, v lead) {
 	d.collectionMenu(m, d.seriesSubject(v.key.series))
 	resumes := v.resumes(d.prefs.Peek().Resume)
 	switch {
 	case resumes:
-		m.Item("从头播放").Disabled(v.away).OnClick(func() {
+		m.command("从头播放", v.away, func() {
 			r := v.request()
 			r.StartOver = true
 			d.play(r, v.origin())
 		})
 	case v.kind == leadWaiting || v.kind == leadSeen:
-		m.Item("重看").Disabled(v.away).OnClick(func() { d.play(app.PlayRequest{SeriesID: v.key.series, StartOver: true}, v.origin()) })
+		m.command("重看", v.away, func() { d.play(app.PlayRequest{SeriesID: v.key.series, StartOver: true}, v.origin()) })
 	case v.kind == leadAdded:
-		m.Item("全部标记为看过").OnClick(func() { d.watchAll(v.key.series, true) })
+		m.add("全部标记为看过", func() { d.watchAll(v.key.series, true) })
 	}
 	if v.episode != 0 {
-		m.Item("标记为看过").OnClick(func() { d.watched(true, v.episode) })
+		m.add("标记为看过", func() { d.watched(true, v.episode) })
 	}
 	if v.path != "" {
 		if resumes || v.episode != 0 {
-			m.Separator()
+			m.separator()
 		}
-		m.Item("在访达中显示").OnClick(func() { d.Reveal(v.path) })
+		m.add("在访达中显示", func() { d.Reveal(v.path) })
 	}
 }

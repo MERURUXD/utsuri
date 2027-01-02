@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/plugins/controls"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -31,7 +32,7 @@ func (d *desk) episodeDownloadPanel(m *editDialog, sub domain.Subject, p *episod
 		})
 	})
 	ui.Row().Style(s.Gap(8), s.NoShrink(true), s.BorderWidth(1, 0, 0, 0), s.BorderColor(hairline), s.PaddingTop(16)).Children(func() {
-		ui.Checkbox(p.remember, "本季记住这个版本").Style(s.TextColor(muted), s.FontSize(13)).Disabled(func() bool { return m.busy.Get() || p.view.Get().available == 0 })
+		controls.Switch(p.remember, "本季记住这个版本").OnKey(activationKey(func() { p.remember.Set(!p.remember.Peek()) })).Style(s.TextColor(muted), s.FontSize(13)).Disabled(func() bool { return m.busy.Get() || p.view.Get().available == 0 })
 		ui.Spacer()
 		d.releaseCancel(m, submit)
 		label := func() string { return downloadLabel(p.view.Get().items, "集") }

@@ -339,7 +339,7 @@ func (d *desk) mergeBody(panel ui.Element, m *editDialog, from domain.SeriesCard
 			ui.Row().Style(s.Gap(8), s.Justify(s.End), s.MarginTop(4)).Children(func() {
 				cancel := plainButton("取消", nil, m.close).Disabled(m.busy.Get)
 				cancel.Focus()
-				plainButton("合并", nil, func() { doMerge(*target) }).Style(s.TextColor(danger)).Disabled(m.busy.Get)
+				drawnButton("合并", dressing{dress: secondary, size: medium36}, func() { doMerge(*target) }).Style(s.TextColor(danger)).Disabled(m.busy.Get)
 			})
 			return
 		}

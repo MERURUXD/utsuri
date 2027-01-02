@@ -162,7 +162,9 @@ func (d *desk) titleMenu(t app.Title, dlg *editDialog) func(m *ui.Menu) {
 		if owned && sub.ID == 0 {
 			sub = d.seriesSubject(c.Series.ID)
 		}
-		d.collectionMenu(m, sub)
+		var actions actionMenu
+		d.collectionMenu(&actions, sub)
+		actions.appendTo(m)
 		if t.Follow != nil {
 			d.followItems(m, *t.Follow)
 		}

@@ -126,3 +126,109 @@ func valueMenu(selected ui.Reader[string], options func() []string, name func(st
 		}
 	})
 }
+
+// The same actions appear on a card's context menu and its AppKit button.
+// Build a fresh snapshot on each press so both use the current selection.
+type actionMenu []actionEntry
+
+type actionEntry struct {
+	label, note       string
+	run               func()
+	kind              mygo.MenuItemType
+	disabled, checked bool
+	children          actionMenu
+}
+
+func (m *actionMenu) add(label string, run func()) *actionEntry {
+	*m = append(*m, actionEntry{label: label, run: run, disabled: run == nil})
+	return &(*m)[len(*m)-1]
+}
+
+func (m *actionMenu) command(label string, disabled bool, run func()) {
+	m.add(label, run).disabled = disabled
+}
+
+func (m *actionMenu) choice(label string, checked, disabled bool, run func()) {
+	a := m.add(label, run)
+	a.kind, a.checked, a.disabled = mygo.MenuItemRadio, checked, disabled
+}
+
+func (m *actionMenu) checkbox(label string, checked bool, run func()) {
+	a := m.add(label, run)
+	a.kind, a.checked = mygo.MenuItemCheckbox, checked
+}
+
+func (m *actionMenu) separator() { *m = append(*m, actionEntry{}) }
+
+func (m *actionMenu) submenu(label string, build func(*actionMenu)) *actionEntry {
+	a := m.add(label, nil)
+	build(&a.children)
+	a.disabled = len(a.children) == 0
+	return a
+}
+
+func (m actionMenu) appendTo(menu *ui.Menu) {
+	for _, a := range m {
+		if a.label == "" {
+			menu.Separator()
+			continue
+		}
+		if len(a.children) > 0 {
+			menu.Submenu(a.label, a.children.appendTo).Trailing(a.note)
+			continue
+		}
+		item := menu.Item(a.label).Disabled(a.disabled).Trailing(a.note)
+		if a.kind == mygo.MenuItemRadio {
+			item.Radio(a.checked)
+		} else if a.kind == mygo.MenuItemCheckbox {
+			item.Checked(a.checked)
+		}
+		if a.run != nil {
+			item.OnClick(a.run)
+		}
+	}
+}
+
+func (m actionMenu) native(d *desk) []*mygo.MenuItem {
+	items := make([]*mygo.MenuItem, 0, len(m))
+	for _, a := range m {
+		var item *mygo.MenuItem
+		switch {
+		case a.label == "":
+			item = mygo.Separator()
+		case len(a.children) > 0:
+			item = &mygo.MenuItem{Label: a.label, Submenu: a.children.native(d)}
+		case a.kind == mygo.MenuItemRadio:
+			item = d.radioItem(a.label, a.checked, a.run)
+		case a.kind == mygo.MenuItemCheckbox:
+			item = d.menuItem(a.label, a.run)
+			item.Type, item.Checked = mygo.MenuItemCheckbox, a.checked
+		case a.run == nil:
+			item = &mygo.MenuItem{Label: a.label}
+		default:
+			item = d.menuItem(a.label, a.run)
+		}
+		item.Disabled, item.Badge = a.disabled, a.note
+		items = append(items, item)
+	}
+	return items
+}
+
+func (d *desk) heroMenu(label string, icon *mark, build func(*actionMenu)) ui.Element {
+	if d.PopupMenu == nil || !systemControlsAvailable() {
+		return heroIcon(label, icon, nil).Menu(func(menu *ui.Menu) {
+			var actions actionMenu
+			build(&actions)
+			actions.appendTo(menu)
+		})
+	}
+	// AppKit receives the click. Route it through the same anchor as keyboard input.
+	var press func()
+	b := heroIcon(label, icon, func() { press() }).Label(label)
+	_, press = d.popupAt(b, b.Bounds, func(show presentMenu) {
+		var actions actionMenu
+		build(&actions)
+		show(actions.native(d))
+	})
+	return b
+}

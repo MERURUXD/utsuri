@@ -199,7 +199,7 @@ func (d *desk) danmakuSettings(*ui.Context) {
 					if d.Dandanplay.Supplied != nil || d.Dandanplay.ReadKeychain != nil {
 						label := func() string { _, action := d.dandanplayStatus(); return action }
 						ui.Show(func() bool { return label() != "" }, func() {
-							button(label, dressing{dress: secondary, size: small32}, d.changeDandanplay).Description(note)
+							systemButton(label, d.changeDandanplay).Description(note)
 						})
 					}
 				})
@@ -221,12 +221,11 @@ func (d *desk) danmakuSettings(*ui.Context) {
 		ui.Show(d.unsavedConsent.Get, func() {
 			ui.Row().Style(s.Gap(contentStep), s.Align(s.Center), s.Padding(0, groupInset)).Children(func() {
 				ui.Text("已停用，但未能保存，重启后会恢复原设置").Role(ui.RoleAlert).Style(small, s.TextColor(danger), s.Grow(1))
-				button("重试", dressing{dress: secondary, size: small32}, func() { d.set(func(*settings.Settings) {}) })
+				systemButton("重试", func() { d.set(func(*settings.Settings) {}) })
 			})
 		})
 	}
-	rows := []func(){d.showDanmaku(), d.whenDanmaku(line("显示区域", "", d.danmakuAreaControl))}
-	rows = append(rows, d.danmakuSliders(170)...)
+	rows := d.danmakuDisplayRows(170)
 	rows = append(rows, d.whenDanmaku(d.flag("显示固定弹幕", "", func(v *settings.Settings) *bool { return &v.DanmakuFixed })))
 	group("显示", rows...)
 	group("过滤",

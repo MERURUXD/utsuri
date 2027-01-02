@@ -435,7 +435,7 @@ func (d *calendar) standing(v *ui.Store[show], day int, w weekly) {
 			button("播放", dressing{dress: secondary, icon: iconPlay}, func() { d.play(app.PlayRequest{EpisodeID: w.episode}, v.Peek().key()) }).
 				Label(func() string { return "播放《" + v.Get().entry.Title + "》" }).Style(s.TextColor(accent))
 		case airOffered:
-			button("待选择", dressing{dress: secondary, trail: iconChevronRight}, func() { d.choose(v.Peek(), d.table.Peek().date(day)) }).
+			button("待选择", dressing{dress: secondary}, func() { d.choose(v.Peek(), d.table.Peek().date(day)) }).
 				Description(func() string { return v.Get().entry.Title }).Style(s.TextColor(accent))
 		case airSeen:
 			note(iconChecked, "看过")

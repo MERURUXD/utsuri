@@ -905,7 +905,7 @@ func (p *player) trouble() {
 			ui.Show(p.follows, func() {
 				button("播放下一集", dressing{dress: secondary, size: large44, icon: iconNext}, p.advance)
 			})
-			button("返回", dressing{dress: ghost, size: large44}, p.back)
+			button("返回", dressing{dress: secondary, size: large44}, p.back)
 		})
 	})
 }
