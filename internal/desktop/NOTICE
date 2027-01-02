@@ -1,8 +1,8 @@
-elastic.go, segments.go, slider.go, toggle.go and toast.go are adapted from
+segments.go, slider.go and toast.go are adapted from
 Sukimi Desktop (https://github.com/MERURUXD/sukimi-desktop), Copyright 2026
 MERURUXD, licensed under the Apache License, Version 2.0 (see glass/LICENSE).
 mainHue in accent.go comes from its reading of covers.
 The sizes and states of the buttons in button.go follow it.
 
-Changes: rewritten for MyGo signals and Utsuri's colors; menus do not grow out
-of their buttons, and the older renderings of the lenses are left out.
+Changes: rewritten for MyGo signals and Utsuri's colors; the portable controls
+use solid thumbs and omit lens distortion.

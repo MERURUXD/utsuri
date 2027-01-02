@@ -185,7 +185,7 @@ func drawnButton[V ui.StringValue](label V, o dressing, do func()) ui.Element {
 		b.OnClick(do)
 	}
 	b.Style(s.Height(h), s.Padding(0, right, 0, left), s.Gap(gap), s.Radius(h/2), s.FontSize(text), s.FontWeight(weight))
-	wear(b, o, over, 0.025)
+	wear(b, o, 0.025)
 	return b.Children(func() {
 		if o.icon != nil {
 			glyph(o.icon, pic, over)
@@ -198,7 +198,7 @@ func drawnButton[V ui.StringValue](label V, o dressing, do func()) ui.Element {
 }
 
 // wear gives a button the colors and the answer to a press of its dress.
-func wear(b ui.Element, o dressing, over func() bool, squeeze float32) {
+func wear(b ui.Element, o dressing, squeeze float32) {
 	b.Style(s.NoShrink(true), s.Disabled(s.Opacity(0.45)))
 	fill := func(idle, hover, down, text s.Color) {
 		b.Style(fadeColors, s.TextColor(text), s.Background(idle), s.Hover(s.Background(hover)), s.Pressed(s.Background(down)))
@@ -206,7 +206,7 @@ func wear(b ui.Element, o dressing, over func() bool, squeeze float32) {
 	switch o.dress {
 	case glassy:
 		b.Material(glassFor(glass.Clear, true)).Style(s.TextColor(ink))
-		newElastic(b, over, o.open)
+		b.Style(fadeColors, s.Pressed(s.Background(washDown)))
 	case hero:
 		fill(heroFill, heroOver, heroDown, heroInk)
 		b.Style(squeezed(squeeze))
@@ -252,7 +252,7 @@ func drawnRoundButton[V ui.StringValue](label V, v any, side float32, o dressing
 		b.OnClick(do)
 	}
 	b.Style(roundFrame(side))
-	wear(b, o, over, 0.04)
+	wear(b, o, 0.04)
 	pic := max(16, side*0.46)
 	if side < 32 {
 		pic = 14
