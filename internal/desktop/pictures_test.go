@@ -26,18 +26,27 @@ func TestQuarters(t *testing.T) {
 func TestArtForPages(t *testing.T) {
 	r := newRig(t, "海雾与口琴")
 	r.see("最近添加")
-	r.desk.requests.Wait()
+	// Home can appear during the launch scan, whose reload reads the pictures
+	// again while calls are being replaced below.
+	drainDownloads(r)
 	id := r.desk.shelf.Peek().cards[0].Series.ID
 	var fetched atomic.Int32
+	var still atomic.Bool
+	kept := domain.Still{File: "still", Veiled: "veiled"}
 	r.desk.calls.artwork = func(context.Context, domain.SeriesID) (domain.Artwork, error) {
 		if fetched.Load() == 0 {
 			return domain.Artwork{Logos: []string{"logo"}}, nil
 		}
-		return domain.Artwork{Logos: []string{"logo"}, Backdrop: "wide"}, nil
+		a := domain.Artwork{Logos: []string{"logo"}, Backdrop: "wide"}
+		if still.Load() { // like the real one, a reading has what was fetched
+			a.Stills = map[domain.EpisodeID]domain.Still{5: kept}
+		}
+		return a, nil
 	}
 	r.desk.calls.fetchArtwork = func(context.Context, domain.SeriesID) (bool, error) { fetched.Add(1); return true, nil }
 	r.desk.calls.fetchStill = func(_ context.Context, _ domain.SeriesID, ep domain.EpisodeID) (domain.Still, error) {
-		return domain.Still{File: "still", Veiled: "veiled"}, nil
+		still.Store(true)
+		return kept, nil
 	}
 	art := func() *domain.Artwork { return r.desk.picturesOf(id).Peek() }
 	needs := []artNeed{{series: id, episode: 5}, {series: id}, {series: listed(7)}}
@@ -49,5 +58,14 @@ func TestArtForPages(t *testing.T) {
 		t.Fatal("fetched without consent")
 	}
 	r.desk.findArt(t.Context(), t.Context(), needs)
-	r.until("the rest", func() bool { return art().Backdrop == "wide" && art().Stills[5].File == "still" })
+	rest := func() bool { return art().Backdrop == "wide" && art().Stills[5].File == "still" }
+	r.until("the rest", rest)
+	r.desk.requests.Wait()
+
+	// A later reload of the library reads the pictures again and keeps them.
+	r.desk.reload()
+	drainDownloads(r)
+	if !rest() {
+		t.Fatalf("a reload lost pictures: %+v", *art())
+	}
 }
