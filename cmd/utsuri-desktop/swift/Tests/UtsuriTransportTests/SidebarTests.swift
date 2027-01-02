@@ -1,8 +1,29 @@
-import Foundation
+import AppKit
 import Testing
 @testable import UtsuriTransport
 
 struct SidebarTests {
+    @Test @MainActor func focusedListHighlightsOnlyTheSelectedRow() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 260),
+                              styleMask: .titled, backing: .buffered, defer: true)
+        let handle = sidebarCreate(Unmanaged.passUnretained(window).toOpaque()) { _, _ in }
+        let host = Unmanaged<NSView>.fromOpaque(handle).takeUnretainedValue()
+        window.contentView = host
+        sidebarDisplay(handle, 0, 0, 1, false, 0x007aff)
+        let table = try #require(host.subviews.compactMap { $0 as? NSTableView }.first)
+        #expect(window.makeFirstResponder(table))
+        #expect(window.firstResponder === table)
+        #expect(table.focusRingType == .none)
+        #expect(table.selectedRow == 0)
+        let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: [.function, .numericPad], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: down, charactersIgnoringModifiers: down, isARepeat: false, keyCode: 125))
+        table.keyDown(with: event)
+        #expect(table.selectedRow == 1)
+    }
+
     @Test func sourceListPaddingDoesNotShiftOrClipRows() {
         let host = NSRect(x: 0, y: 58, width: 200, height: 260)
         for inset: CGFloat in [0, 10, 12] {

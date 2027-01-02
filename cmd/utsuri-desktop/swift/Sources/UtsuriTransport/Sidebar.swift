@@ -198,6 +198,8 @@ private final class Sidebar: NSTableView, NSTableViewDelegate, NSTableViewDataSo
         self.send = send
         super.init(frame: NSRect(x: 0, y: 0, width: 200, height: 260))
         style = .sourceList
+        // The selected row already indicates keyboard focus.
+        focusRingType = .none
         headerView = nil
         backgroundColor = .clear
         intercellSpacing = .zero
