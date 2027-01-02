@@ -253,7 +253,7 @@ func (d *desk) seasonDanmakuBody(ctx context.Context, m *editDialog, sub domain.
 	dialogError(message)
 	ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
 		ui.Show(func() bool { v := choice.Get(); return v != nil && v.WorkID > 0 }, func() {
-			button("恢复自动", dressing{dress: ghost}, func() { save(0) }).Disabled(m.busy.Get)
+			button("恢复自动", dressing{dress: secondary}, func() { save(0) }).Disabled(m.busy.Get)
 		})
 		ui.Spacer()
 		cancelLabel := "取消"

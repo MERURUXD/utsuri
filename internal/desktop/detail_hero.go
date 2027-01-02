@@ -828,7 +828,7 @@ func (d *desk) seriesHeroText(view *ui.Signal[*detail], art *ui.Signal[*domain.A
 
 	// Keep the primary action and any open menu mounted while the synopsis,
 	// cover, episode list and wide picture arrive independently.
-	ui.Themed(func() *ui.Theme { return themeOf(dark(), d.shades.Get()) }).Style(
+	ui.Themed(func() *ui.Theme { return d.pageTheme(dark(), d.shades.Get()) }).Style(
 		s.Background(s.Transparent), s.Width(s.Fill), s.Direction(s.Vertical), s.Align(s.Start), s.Gap(16),
 		s.MinHeight(func() s.Length {
 			m := d.heroMetrics()

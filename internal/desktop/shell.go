@@ -21,6 +21,10 @@ func (d *desk) themes(c *ui.Context) {
 	}
 	ui.Watch(func() look { return look{d.prefs.Get().Appearance, d.shades.Get()} }, func(v, _ look) {
 		light, dark := themeOf(false, v.shades), themeOf(true, v.shades)
+		if c == d.c {
+			light = actionCover.With(light, d.pageCovered)
+			dark = actionCover.With(dark, d.pageCovered)
+		}
 		switch v.appearance {
 		case "light":
 			c.SetTheme(light)
@@ -93,7 +97,7 @@ func (d *Desk) View() {
 			// During the entrance the page still paints behind the picture,
 			// but its play button must release Space and Tab immediately.
 			covered := func() bool { return d.player.Get() != nil }
-			ui.Box().IgnoreInput(covered).AccessHidden(covered).Style(cover).Children(func() {
+			ui.Box().Disabled(d.pageCovered).DimDisabled(false).IgnoreInput(covered).AccessHidden(covered).Style(cover).Children(func() {
 				ui.DynamicOn(d.place, func(r route) {
 					ui.Box().Style(cover, d.turn).Children(func() { d.page(r) })
 				})
@@ -381,7 +385,7 @@ func (d *desk) barTheme() *ui.Theme {
 	r := d.at.Get()
 	night := r.page == pageHome && d.front.night.Get() || r.page == pageSeries && d.darkHero.Get() == r.series
 	if !d.c.Theme().Dark && night && d.veil() < .5 {
-		return themeOf(true, d.shades.Get())
+		return d.pageTheme(true, d.shades.Get())
 	}
 	return d.c.Theme()
 }
@@ -514,7 +518,7 @@ func (d *desk) filterChoice() {
 			return ""
 		}})
 	}
-	segments(chosen, "显示哪些番剧", items...)
+	wallSegments(chosen, "显示哪些番剧", nil, items...)
 	ui.Watch(func() domain.SeriesFilter { return d.at.Get().filter }, func(f, _ domain.SeriesFilter) {
 		if d.at.Peek().page == pageLibrary {
 			chosen.Set(slices.Index(filters, f))

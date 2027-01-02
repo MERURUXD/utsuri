@@ -16,12 +16,6 @@ const (
 	sliderStretch = 7 // how far a pull past an end stretches the track
 )
 
-// slider follows value between lo and hi. Its thumb turns into a lens while it
-// is held, and the track gives a little at its ends.
-func slider(value *ui.Signal[float64], lo, hi float64, options ...ui.SliderOptions) ui.Element {
-	return paintSlider(ui.SliderBase(value, lo, hi, options...), value, func() (float64, float64) { return lo, hi }, accent, border)
-}
-
 func paintSlider(e ui.Element, value *ui.Signal[float64], span func() (lo, hi float64), front, back s.Color) ui.Element {
 	return drawSlider(e, value, span, func(p *ui.Painter, t ui.Rect, x float32) {
 		p.Fill(t, back, t.H/2)

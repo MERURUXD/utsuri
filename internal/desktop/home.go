@@ -73,7 +73,7 @@ func (d *desk) firstScan() {
 func (d *desk) allGone() {
 	d.blankPage(blank{duo(duoDrive, 48), "硬盘未连接", "连接后重新扫描", func() {
 		accentButton("重新扫描", nil, d.rescan).Disabled(func() bool { return d.scan.Get() != nil })
-		button("添加文件夹", dressing{dress: ghost, size: medium36}, func() { d.addFolder(d.PickFolder()) })
+		button("添加文件夹", dressing{dress: secondary, size: medium36}, func() { d.addFolder(d.PickFolder()) })
 	}})
 }
 
@@ -208,7 +208,7 @@ func (d *desk) sceneWords(leads *ui.Memo[[]lead], chosen *ui.Memo[lead], sizes *
 			come = from(way, 0)
 		}
 		last = at
-		ui.Themed(func() *ui.Theme { return themeOf(c.Theme().Dark || d.nightly(chosen.Get()), d.shades.Get()) }).Style(
+		ui.Themed(func() *ui.Theme { return d.pageTheme(c.Theme().Dark || d.nightly(chosen.Get()), d.shades.Get()) }).Style(
 			s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(d.edge()) }), s.Top(0), s.Background(s.Transparent),
 			s.Width(func() s.Length {
 				z := sizes.Get()
@@ -260,10 +260,13 @@ func leadShelf(list []lead) string {
 // Looking further along the row never changes what is playing or selected.
 func (d *desk) leadHeading(leads *ui.Memo[[]lead], sizes *ui.Memo[sceneSizes]) {
 	rs, c := d.scroll("home/leads"), ui.Current()
+	vertical := d.scroll("home")
+	// Native chevrons otherwise float over the search field as the heading scrolls.
+	behindBar := func() bool { return sizes.Get().row-34-vertical.Y() < barTop+barHeight }
 	ui.Themed(func() *ui.Theme {
-		return themeOf(c.Theme().Dark || d.front.night.Get(), d.shades.Get())
+		return d.pageTheme(c.Theme().Dark || d.front.night.Get(), d.shades.Get())
 	}).Style(s.Background(s.Transparent), s.Direction(s.Horizontal), s.Align(s.Center),
-		s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(d.edge()) }), s.Right(edge-6), s.Top(func() s.Length { return s.Px(sizes.Get().row - 34) }), s.Height(32), s.Gap(4)).Children(func() {
+		s.Position(s.Absolute), s.Left(func() s.Length { return s.Px(d.edge()) }), s.Right(edge-6), s.Top(func() s.Length { return s.Px(sizes.Get().row - 34) }), s.Height(32), s.Gap(4), s.Invisible(behindBar)).Children(func() {
 		ui.Text(func() string { return leadShelf(leads.Get()) }).Role(ui.RoleHeading).Style(h2, s.Grow(1))
 		ui.Show(func() bool { return rs.MaxX() > 1 }, func() {
 			step := func(dir float32) {

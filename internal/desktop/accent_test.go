@@ -61,7 +61,7 @@ func TestAccentsStayReadable(t *testing.T) {
 func TestDarkThemeIsNeutral(t *testing.T) {
 	for name, c := range map[string]s.Color{
 		"ground": ground, "surface": surface, "border": border, "raised": raised, "raisedUp": raisedUp, "ink": ink, "muted": muted,
-		"soft": soft, "field": field, "heroInk": heroInk, "toggleOff": toggleOff, "quiet": quiet,
+		"soft": soft, "field": field, "heroInk": heroInk, "quiet": quiet,
 	} {
 		if _, v, _ := c.Pair(); v.R != v.G || v.G != v.B {
 			t.Errorf("%s is %v in the dark", name, v)

@@ -295,7 +295,10 @@ func (p *explorePage) choices(g exploreSizes, in s.Attr) {
 			group(sourceTags, len(tagNames))
 		})
 		by := ui.NewSignal(int(p.rank.Peek()))
-		segments(by, "排序", segment{name: "热度"}, segment{name: "评分"}).OnChange(func() { p.rank.Set(ranking(by.Peek())) })
+		// The title scrim is painted in this same layer, below native views.
+		covered := func() bool { return g.top+g.strip+g.tags-p.scroll(scrollExplore).Y() < barFade }
+		wallSegments(by, "排序", covered, segment{name: "热度"}, segment{name: "评分"})
+		ui.Watch(by.Get, func(v, _ int) { p.rank.Set(ranking(v)) })
 		ui.Watch(p.rank.Get, func(v, _ ranking) { by.Set(int(v)) })
 	})
 }

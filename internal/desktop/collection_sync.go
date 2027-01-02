@@ -146,7 +146,7 @@ func (d *desk) collectionSettings() {
 		flag := func(label, note string, on, disabled bool, change func(*domain.SyncOptions, bool)) func() {
 			return line(label, note, func() {
 				checked := ui.NewSignal(on)
-				settingsControls.switchRow(checked, label, note, func() bool { return on }, func() {
+				switchRow(checked, label, note, func() bool { return on }, func() {
 					next := o
 					change(&next, checked.Peek())
 					d.saveSyncChange(func(ctx context.Context) error {
@@ -182,7 +182,7 @@ func (d *desk) syncError(title, message string, locked func() bool) {
 		ui.Row().Style(s.Padding(12, rowInset), s.Gap(contentStep)).Children(func() {
 			glyph(iconAlert, 16).Style(s.TextColor(danger))
 			ui.Text(message).Role(ui.RoleAlert).Style(s.TextColor(danger), s.Grow(1))
-			retry := settingsButton("重试", d.refreshSyncSettings)
+			retry := systemButton("重试", d.refreshSyncSettings)
 			if locked != nil {
 				retry.Disabled(locked)
 			}
@@ -227,8 +227,8 @@ func (d *desk) importChoice(p domain.ImportPreview, disabled func() bool, proble
 			})
 			ui.Row().Style(s.MarginTop(8), s.Gap(contentStep)).Children(func() {
 				notice := ui.Box().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() { dialogError(problem) })
-				settingsButton("保留在本机", choose(false)).DescribedBy(summary).DescribedBy(notice).Disabled(disabled)
-				settingsButton("合并", choose(true), controls.ButtonOptions{Look: controls.Prominent}).DescribedBy(summary).DescribedBy(notice).Disabled(disabled)
+				systemButton("保留在本机", choose(false)).DescribedBy(summary).DescribedBy(notice).Disabled(disabled)
+				systemButton("合并", choose(true), controls.ButtonOptions{Look: controls.Prominent}).DescribedBy(summary).DescribedBy(notice).Disabled(disabled)
 			})
 		})
 	})

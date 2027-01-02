@@ -17,8 +17,10 @@ const columnW = 860
 
 // column is a page that is read from top to bottom.
 func (d *desk) column(name string, fn func()) {
-	ui.ScrollView().TrackScroll(d.scroll(name)).Style(cover).Children(func() {
-		ui.Column().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(pageTop), s.PaddingBottom(48)).Children(func() {
+	// Clip native row actions at the same edge as the search field.
+	const top = barTop + barHeight + 4
+	ui.ScrollView().TrackScroll(d.scroll(name)).Style(cover, s.Top(top)).Children(func() {
+		ui.Column().Style(s.PaddingLeft(d.edge), s.PaddingRight(edge), s.PaddingTop(pageTop-top), s.PaddingBottom(48)).Children(func() {
 			ui.Column().Style(s.MaxWidth(columnW), s.Width(s.Fill)).Children(func() {
 				fn()
 			})
@@ -146,7 +148,7 @@ func (d *desk) confirm(a pendingFile) {
 		ui.Row().Style(s.Gap(12), s.Align(s.End), s.Width(s.Fill)).Children(func() {
 			d.assignTitleField(form, send)
 			ui.Row().Style(s.Gap(12), s.NoShrink(true)).Children(func() { assignDetailFields(form, send) })
-			accentButton("确认", nil, send).Style(s.NoShrink(true)).Disabled(busy.Get)
+			accentButton("确认", nil, send).Style(s.Height(medium36.height())).Disabled(busy.Get)
 		})
 	})
 }

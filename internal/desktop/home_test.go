@@ -692,8 +692,14 @@ func TestDeskMenuCommandsAndDragDrop(t *testing.T) {
 		t.Fatal("window did not accept file drag")
 	}
 	r.see("松开以添加文件夹")
+	if a, ok := r.AccessByRole(ui.RoleButton, "添加文件夹"); !ok || !a.Disabled {
+		t.Fatal("page button is active behind the drop hint")
+	}
 	r.DragFilesOut()
 	r.until("drop hint hidden", func() bool { return !r.HasText("松开以添加文件夹") })
+	if a, ok := r.AccessByRole(ui.RoleButton, "添加文件夹"); !ok || a.Disabled {
+		t.Fatal("page button stayed disabled after leaving")
+	}
 
 	// Dropping a real folder adds and scans it.
 	dropDir := filepath.Join(r.dir, "dropped")
@@ -943,6 +949,18 @@ func TestHomeRevealsBothAxesBeforePlaying(t *testing.T) {
 	r.see("当季热门")
 	r.rest()
 	x, y := r.desk.scroll("home/leads"), r.desk.scroll("home")
+	// The page and its native chevrons scroll below the fixed search field.
+	pager := r.at("向后")
+	y.ScrollTo(0, pager.Y-barTop)
+	r.rest()
+	if _, ok := r.AccessNamed("向后"); ok {
+		t.Fatal("pager still active behind search")
+	}
+	y.ScrollTo(0, 0)
+	r.rest()
+	if _, ok := r.AccessNamed("向后"); !ok {
+		t.Fatal("pager did not return")
+	}
 	x.ScrollTo(0, 0)
 	r.rest()
 	for _, a := range r.AccessAll() {

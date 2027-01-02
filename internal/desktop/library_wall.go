@@ -486,10 +486,9 @@ func (d *desk) wallTools() {
 		size := ui.NewSignal(float64(d.prefs.Peek().PosterWidth))
 		ui.Row().Style(s.Height(36), s.NoShrink(true), s.Padding(0, 10), s.Gap(10)).Children(func() {
 			glyph(iconGrid, 13)
-			slider(size, 160, 280, ui.SliderOptions{Step: 10}).Label("海报大小").AutoFocus().Style(s.Grow(1)).OnChange(func() {
-				v := int(size.Peek())
+			steppedSlider(size, 160, 280, 10, "海报大小", func() int { return d.prefs.Peek().PosterWidth }, func(v int) {
 				d.set(func(p *settings.Settings) { p.PosterWidth = v })
-			})
+			}).AutoFocus().Style(s.Grow(1))
 			glyph(iconGrid, 18)
 		})
 	})

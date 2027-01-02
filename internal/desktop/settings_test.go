@@ -304,8 +304,8 @@ func TestSettingsActivationKeys(t *testing.T) {
 	on := ui.NewSignal(false)
 	saved, presses := false, 0
 	w := ui.NewTester(func() {
-		settingsControls.switchRow(on, "开关", "", func() bool { return saved }, func() { saved = on.Peek() })
-		settingsButton("操作", func() { presses++ })
+		switchRow(on, "开关", "", func() bool { return saved }, func() { saved = on.Peek() })
+		systemButton("操作", func() { presses++ })
 	}, 320, 140)
 	defer w.Close()
 	w.Key(0, ui.KeyTab)

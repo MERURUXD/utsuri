@@ -509,11 +509,11 @@ func (d *desk) showFollow(sub domain.Subject) {
 					ui.Row().Style(row).Children(func() {
 						ui.Text("自动下载").Style(body, s.Grow(1))
 						ui.Show(off, func() { ui.Text("只提醒").Style(small) })
-						toggle(auto, "自动下载").Disabled(m.busy.Get)
+						controlSwitch(auto, "自动下载").Disabled(m.busy.Get)
 					})
 					ui.Row().Style(row).Children(func() {
 						ui.Text("补齐已看缺集").Style(body, s.Grow(1), s.When(off, s.Opacity(0.5)))
-						toggle(collect, "补齐已看缺集").Disabled(func() bool { return m.busy.Get() || off() })
+						controlSwitch(collect, "补齐已看缺集").Disabled(func() bool { return m.busy.Get() || off() })
 					})
 				})
 			}
@@ -783,7 +783,7 @@ func (d *desk) showFollowOffer(f domain.Follow, offer followOffer) {
 		}).Style(s.Gap(4), s.MaxHeight(6*64+5*4), s.MinHeight(0), s.Shrink(1), s.Overflow(s.Scroll))
 		ui.Row().Style(s.Gap(8), s.NoShrink(true)).Children(func() {
 			if offer.episode > 0 && !offer.corrected {
-				button("跳过这一集", dressing{dress: ghost}, skip).Disabled(m.busy.Get)
+				button("跳过这一集", dressing{dress: secondary}, skip).Disabled(m.busy.Get)
 			}
 			downloadFeedback(msg)
 			plainButton("取消", nil, m.close).Disabled(m.busy.Get)

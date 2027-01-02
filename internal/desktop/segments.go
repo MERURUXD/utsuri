@@ -2,8 +2,10 @@ package desktop
 
 import (
 	"math"
+	"slices"
 	"time"
 
+	"github.com/egoist/mygo/plugins/controls"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -49,9 +51,53 @@ type segment struct {
 
 type span struct{ x, w float32 }
 
+// The plugin's ui.Segmented fallback only handles clicks. Keep the
+// draggable bar when the system controls module is absent.
+func wallSegments(chosen *ui.Signal[int], label string, covered func() bool, items ...segment) {
+	if !systemControlsAvailable() {
+		segments(chosen, label, false, items...)
+		return
+	}
+	systemWallSegments(chosen, label, covered, items...)
+}
+
+// AppKit takes the labels once. Keep selection outside the view and
+// replace it only when the counts or occlusion actually change.
+func systemWallSegments(chosen *ui.Signal[int], label string, covered func() bool, items ...segment) {
+	row := ui.Row().Style(yieldToOverlay(), s.Height(medium36.height()), s.NoShrink(true), s.Align(s.Center))
+	var refocus bool
+	labels := func() []string {
+		refocus = ui.Untrack(row.FocusWithin)
+		if covered != nil && covered() {
+			return nil
+		}
+		names := make([]string, len(items))
+		for i, item := range items {
+			names[i] = item.name
+			if item.count != nil {
+				names[i] += spaceBefore(item.count())
+			}
+		}
+		return names
+	}
+	row.Children(func() {
+		ui.DynamicOnFunc(labels, func(names []string) {
+			if names == nil {
+				segments(chosen, label, refocus, items...)
+				return
+			}
+			bar := controls.Segmented(chosen, names...).Label(label).Style(s.NoShrink(true)).
+				OnKey(rangeKeys(chosen, 0, len(names)-1, 1, ui.KeyDown))
+			if refocus {
+				bar.AutoFocus(ui.FocusOptions{PreventScroll: true})
+			}
+		}, slices.Equal[[]string])
+	})
+}
+
 // segments chooses one of a few with a thumb that a click sends over and a
 // drag takes along. Held or on its way, the thumb is a lens over the labels.
-func segments(chosen *ui.Signal[int], label string, items ...segment) ui.Element {
+func segments(chosen *ui.Signal[int], label string, refocus bool, items ...segment) ui.Element {
 	c := ui.Current()
 	still := func() bool { return ui.Untrack(c.Preferences).ReduceMotion }
 	parts := ui.SegmentedBase(chosen)
@@ -179,6 +225,9 @@ func segments(chosen *ui.Signal[int], label string, items ...segment) ui.Element
 			e := parts.Segment().Label(func() string { return v.name + spaceBefore(count(i)) }).
 				Style(s.Padding(0, segPad), s.Gap(segCount), s.Radius((medium36.height()-2*segInset)/2), center, s.NoShrink(true))
 			els[i] = e
+			if refocus && i == chosen.Peek() {
+				e.AutoFocus(ui.FocusOptions{PreventScroll: true})
+			}
 			e.OnHover(func(in bool) { hover[i].Set(number01(in)) }).OnPointer(func(ev ui.PointerEvent) {
 				ev.X += e.LayoutBounds().X - bar.LayoutBounds().X
 				pointer(ev)

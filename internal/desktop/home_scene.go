@@ -309,7 +309,10 @@ func (d *desk) sceneText(v lead, small bool, sizes *ui.Memo[sceneSizes]) {
 			ui.Text(sub).Style(s.TextColor(soft), cut, s.MinWidth(0)).TooltipTruncated()
 		}
 	})
-	ui.Row().Style(s.Gap(10), s.MarginTop(gap), s.NoShrink(true)).Children(func() {
+	scroll := d.scroll("home")
+	ui.Row().Style(s.Gap(10), s.MarginTop(gap), s.NoShrink(true), s.Invisible(func() bool {
+		return sizes.Get().bottom-z.height()-scroll.Y() < barTop+barHeight
+	})).Children(func() {
 		page := func() { d.openSeries(id, "") }
 		if v.kind >= leadWaiting {
 			button("番剧页", dressing{dress: secondary, size: z, icon: iconList}, page).Style(s.Background(washDown), s.Hover(s.Background(wash)))
