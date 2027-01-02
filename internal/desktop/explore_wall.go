@@ -94,9 +94,8 @@ func (d *desk) exploreTop() {
 func (p *explorePage) topButton() {
 	away := ui.NewMemo(func() bool { return p.scroll(scrollExplore).Y() > p.c.Size().Get().Height })
 	ui.Show(away.Get, func() {
-		up := func(size float32, _ func() bool) ui.Element { return glyph(iconChevronDown, size).Style(s.Rotate(180)) }
 		ui.Box().Style(s.Position(s.Absolute), s.Right(edge), s.Bottom(edge), fade).Children(func() {
-			roundButton("回到顶部", up, 44, dressing{dress: glassy}, p.exploreTop)
+			toolbarTop(p.exploreTop)
 		})
 	})
 }
@@ -478,45 +477,19 @@ func (p *explorePage) facts(v show) string {
 
 func (p *explorePage) shape() { p.wallShape(3) }
 
-// exploreTools is the button that asks anew, with its icon turning once.
 func (d *desk) exploreTools() {
 	x := d.explore
-	turn := ui.NewAnimated(0, ui.Animation{Duration: openTime, Ease: glide})
-	icon := func(size float32, _ func() bool) ui.Element {
-		return glyph(iconRefresh, size).Style(ui.LivePose(ui.AnimatedPose{Rotate: turn}))
-	}
-	roundButton("刷新", icon, barHeight, dressing{dress: glassy}, func() {
-		turn.Set(turn.Target() + 360)
+	toolbarRefresh(func() {
 		x.again.Set(x.again.Peek() + 1)
 	}).Disabled(func() bool { w := d.week.Get(); return x.busy.Get() || w != nil && w.busy })
 }
 
 // exploreSearch takes the place of the search in the library.
 func (d *desk) exploreSearch() {
-	x := d.explore
-	var in ui.Element
-	searchBox().Style(s.Width(func() s.Length {
+	d.mountSearch(d.explore.text, "在 Bangumi 找番", s.Width(func() s.Length {
 		if d.room() < smallRoom {
 			return s.Px(200)
 		}
 		return s.Px(260)
-	})).Children(func() {
-		glyph(iconSearch, 16).Style(s.TextColor(soft))
-		f := ui.TextInputBase(x.text).Placeholder("在 Bangumi 找番")
-		f.Label("搜索").Ref(&in).FocusRing(false).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13), s.TextColor(ink), s.PlaceholderColor(soft), s.Height(barHeight))
-		f.OnKey(func(e ui.KeyEvent) bool {
-			if e.Key == ui.KeyEscape && x.text.Peek() != "" {
-				x.seek("")
-				return true
-			}
-			return false
-		})
-		ui.Show(func() bool { return x.text.Get() != "" }, func() {
-			iconButton("清除搜索", iconClose, 24, func() {
-				x.seek("")
-				in.Focus()
-			})
-		})
-	})
-	d.find = func() { in.Focus() }
+	}))
 }

@@ -251,7 +251,6 @@ func (d *desk) sidebar() {
 		}
 		return slices.IndexFunc(places, func(v sidePlace) bool { return v.page == r.page })
 	}
-	spot := ui.AnimateTo(func() float32 { return places[max(at(), 0)].y }, slide)
 	row := func(label string, icon *mark, y s.Attr, on func() bool, do func()) {
 		b := ui.ButtonBase().Label(label).Tooltip(func() string {
 			if d.prefs.Get().SidebarHidden {
@@ -312,6 +311,11 @@ func (d *desk) sidebar() {
 	side.Material(glassFor(glass.Sidebar, false)).Style(
 		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(func() s.Length { return s.Px(d.side.Get()) }), s.Overflow(s.Clip),
 	).Children(func() {
+		ui.Show(func() bool { return d.scan.Get() != nil }, func() { d.scanNote(pad, words) })
+		if d.nativeSidebar(at, pad, words) {
+			return
+		}
+		spot := ui.AnimateTo(func() float32 { return places[max(at(), 0)].y }, slide)
 		live(ui.Box().PassThrough(true).Style(cover), func() { spot.Get(); d.side.Get(); width.Get() }, func(p *ui.Painter, r ui.Rect) {
 			w := width.Peek()
 			x := r.X + (r.W-w)/2
@@ -320,17 +324,9 @@ func (d *desk) sidebar() {
 		})
 		for i, v := range places {
 			row(v.label, v.icon, s.Top(v.y), func() bool { return at() == i }, func() {
-				r := route{page: v.page}
-				if v.page == pageLibrary {
-					if d.at.Peek().page == pageLibrary {
-						d.query.Set("")
-					}
-					r.filter = d.filter
-				}
-				d.open(r)
+				d.openSidebar(i)
 			})
 		}
-		ui.Show(func() bool { return d.scan.Get() != nil }, func() { d.scanNote(pad, words) })
 		row("设置", iconGear, s.Bottom(sidePad), nil, d.OpenSettings)
 	})
 }
@@ -452,28 +448,7 @@ func (d *desk) clearSearch() {
 }
 
 func (d *desk) searchField() {
-	var in ui.Element
-	search := func() {
-		if d.query.Peek() != "" && d.at.Peek().page != pageLibrary {
-			d.open(route{page: pageLibrary})
-		}
-	}
-	searchBox().Children(func() {
-		glyph(iconSearch, 16).Style(s.TextColor(soft))
-		f := ui.TextInputBase(d.query).Placeholder("番名、原名、别名").OnChange(search)
-		f.Label("搜索").Ref(&in).FocusRing(false).Style(s.Grow(1), s.MinWidth(0), s.FontSize(13), s.TextColor(ink), s.PlaceholderColor(soft), s.Height(barHeight))
-		f.OnKey(func(e ui.KeyEvent) bool {
-			if e.Key == ui.KeyEscape && d.query.Peek() != "" {
-				d.query.Set("")
-				return true
-			}
-			return false
-		})
-		ui.Show(func() bool { return d.query.Get() != "" }, func() {
-			iconButton("清除搜索", iconClose, 24, d.clearSearch)
-		})
-	})
-	d.find = func() { in.Focus() }
+	d.mountSearch(d.query, "番名、原名、别名", s.Width(232))
 }
 
 // top is where a page's content starts below the bar, and below the choices
@@ -550,16 +525,8 @@ func (d *desk) tools(r route) {
 	}
 }
 
-// refreshButton turns its icon once for each press.
 func (d *desk) refreshButton() {
-	turn := ui.NewAnimated(0, ui.Animation{Duration: openTime, Ease: glide})
-	icon := func(size float32, _ func() bool) ui.Element {
-		return glyph(iconRefresh, size).Style(ui.LivePose(ui.AnimatedPose{Rotate: turn}))
-	}
-	roundButton("刷新", icon, barHeight, dressing{dress: glassy}, func() {
-		turn.Set(turn.Target() + 360)
-		d.loadWeek(true)
-	}).Disabled(func() bool { w := d.week.Get(); return w != nil && w.busy })
+	toolbarRefresh(func() { d.loadWeek(true) }).Disabled(func() bool { w := d.week.Get(); return w != nil && w.busy })
 }
 
 func (d *desk) dropHint() {

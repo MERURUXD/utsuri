@@ -132,10 +132,11 @@ func valueMenu(selected ui.Reader[string], options func() []string, name func(st
 type actionMenu []actionEntry
 
 type actionEntry struct {
-	label, note              string
-	run                      func()
-	disabled, radio, checked bool
-	children                 actionMenu
+	label, note       string
+	run               func()
+	kind              mygo.MenuItemType
+	disabled, checked bool
+	children          actionMenu
 }
 
 func (m *actionMenu) add(label string, run func()) *actionEntry {
@@ -149,7 +150,12 @@ func (m *actionMenu) command(label string, disabled bool, run func()) {
 
 func (m *actionMenu) choice(label string, checked, disabled bool, run func()) {
 	a := m.add(label, run)
-	a.radio, a.checked, a.disabled = true, checked, disabled
+	a.kind, a.checked, a.disabled = mygo.MenuItemRadio, checked, disabled
+}
+
+func (m *actionMenu) checkbox(label string, checked bool, run func()) {
+	a := m.add(label, run)
+	a.kind, a.checked = mygo.MenuItemCheckbox, checked
 }
 
 func (m *actionMenu) separator() { *m = append(*m, actionEntry{}) }
@@ -172,8 +178,10 @@ func (m actionMenu) appendTo(menu *ui.Menu) {
 			continue
 		}
 		item := menu.Item(a.label).Disabled(a.disabled).Trailing(a.note)
-		if a.radio {
+		if a.kind == mygo.MenuItemRadio {
 			item.Radio(a.checked)
+		} else if a.kind == mygo.MenuItemCheckbox {
+			item.Checked(a.checked)
 		}
 		if a.run != nil {
 			item.OnClick(a.run)
@@ -190,8 +198,11 @@ func (m actionMenu) native(d *desk) []*mygo.MenuItem {
 			item = mygo.Separator()
 		case len(a.children) > 0:
 			item = &mygo.MenuItem{Label: a.label, Submenu: a.children.native(d)}
-		case a.radio:
+		case a.kind == mygo.MenuItemRadio:
 			item = d.radioItem(a.label, a.checked, a.run)
+		case a.kind == mygo.MenuItemCheckbox:
+			item = d.menuItem(a.label, a.run)
+			item.Type, item.Checked = mygo.MenuItemCheckbox, a.checked
 		case a.run == nil:
 			item = &mygo.MenuItem{Label: a.label}
 		default:
@@ -203,14 +214,13 @@ func (m actionMenu) native(d *desk) []*mygo.MenuItem {
 	return items
 }
 
-func (d *desk) heroMenu(label string, icon *mark, build func(*actionMenu)) {
+func (d *desk) heroMenu(label string, icon *mark, build func(*actionMenu)) ui.Element {
 	if d.PopupMenu == nil || !systemControlsAvailable() {
-		heroIcon(label, icon, nil).Menu(func(menu *ui.Menu) {
+		return heroIcon(label, icon, nil).Menu(func(menu *ui.Menu) {
 			var actions actionMenu
 			build(&actions)
 			actions.appendTo(menu)
 		})
-		return
 	}
 	// AppKit receives the click. Route it through the same anchor as keyboard input.
 	var press func()
@@ -220,4 +230,5 @@ func (d *desk) heroMenu(label string, icon *mark, build func(*actionMenu)) {
 		build(&actions)
 		show(actions.native(d))
 	})
+	return b
 }
