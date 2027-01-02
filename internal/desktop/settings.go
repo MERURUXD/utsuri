@@ -157,12 +157,16 @@ func (d *desk) flag(label, note string, get func(*settings.Settings) *bool, then
 }
 
 func (d *desk) flagWhen(label, note string, get func(*settings.Settings) *bool, enabled func() bool, then ...func()) func() {
+	return d.flagRow(settingsControls, label, note, get, enabled, then...)
+}
+
+func (d *desk) flagRow(style controlStyle, label, note string, get func(*settings.Settings) *bool, enabled func() bool, then ...func()) func() {
 	control := func() {
 		v := d.prefs.Peek()
 		on := ui.NewSignal(*get(&v))
 		// Another control can change it too.
 		ui.Watch(func() bool { v := d.prefs.Get(); return *get(&v) }, func(v, _ bool) { on.Set(v) })
-		toggle(on, label).Description(note).OnChange(func() {
+		style.switchRow(on, label, note, func() bool { v := d.prefs.Peek(); return *get(&v) }, func() {
 			d.set(func(v *settings.Settings) { *get(v) = on.Peek() })
 			// A failed write may leave the original preference unchanged.
 			saved := d.prefs.Peek()
@@ -369,13 +373,13 @@ func (u *SoftwareUpdates) settings(c *ui.Context) {
 	}))
 	group("软件更新",
 		line("Utsuri "+u.Version, u.Source, func() {
-			button("检查更新…", dressing{dress: secondary, size: small32}, u.Check).Description(u.Source)
+			settingsButton("检查更新…", u.Check).Description(u.Source)
 		}),
 		line("自动检查更新", "", func() {
-			toggle(checks, "自动检查更新").Description(u.Source).OnChange(func() { u.SetAutomaticChecks(checks.Peek()) })
+			settingsControls.switchRow(checks, "自动检查更新", u.Source, u.AutomaticChecks, func() { u.SetAutomaticChecks(checks.Peek()) })
 		}),
 		line("自动下载并安装", "下次启动时生效", func() {
-			toggle(downloads, "自动下载并安装").Description("下次启动时生效").OnChange(func() { u.SetAutomaticDownloads(downloads.Peek()) })
+			settingsControls.switchRow(downloads, "自动下载并安装", "下次启动时生效", u.AutomaticDownloads, func() { u.SetAutomaticDownloads(downloads.Peek()) })
 		}, checks.Get))
 }
 
@@ -423,9 +427,9 @@ func (d *desk) languages(*ui.Context) {
 		line("字幕大小", "下次播放时生效", func() {
 			percent := func() string { return strconv.Itoa(int(size.Get())) + "%" }
 			ui.Text(percent).Style(s.TextColor(muted), s.Width(44), s.TextAlign(s.End), s.FontFeatures("tnum"))
-			slider(size, 50, 200, ui.SliderOptions{Step: 5}).Label("字幕大小").Value(percent).Description("下次播放时生效").Style(s.Width(170)).OnChange(func() {
-				d.set(func(p *settings.Settings) { p.SubtitleScale = int(size.Peek()) })
-			})
+			settingsControls.percentSlider(size, 50, 200, "字幕大小", func() int { return d.prefs.Peek().SubtitleScale }, func(v int) {
+				d.set(func(p *settings.Settings) { p.SubtitleScale = v })
+			}).Value(percent).Description("下次播放时生效").Style(s.Width(170))
 		}))
 	group("音轨", d.pick("首选音轨", func(v settings.Settings) string { return v.AudioLanguage }, []string{"ja", "zh", "en"}, func(v string) string {
 		if v == "zh" {

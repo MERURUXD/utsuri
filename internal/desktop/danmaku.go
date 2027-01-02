@@ -396,8 +396,8 @@ func (p *player) toggleDanmaku() {
 	p.set(func(v *settings.Settings) { v.Danmaku = !v.Danmaku })
 }
 
-func (d *desk) showDanmaku() func() {
-	return d.flag("显示弹幕", "", func(v *settings.Settings) *bool { return &v.Danmaku })
+func (d *desk) showDanmaku(style controlStyle) func() {
+	return d.flagRow(style, "显示弹幕", "", func(v *settings.Settings) *bool { return &v.Danmaku }, nil)
 }
 
 func (d *desk) danmakuOff() bool { return !d.prefs.Get().Danmaku }
@@ -406,16 +406,16 @@ func (d *desk) whenDanmaku(row func()) func() {
 	return func() { ui.Column().Disabled(d.danmakuOff).Children(row) }
 }
 
-func (d *desk) danmakuSliders(width float32) []func() {
+func (d *desk) danmakuSliders(style controlStyle, width float32) []func() {
 	percent := func(label string, lo, hi float64, get func(*settings.Settings) *int) func() {
 		return d.whenDanmaku(line(label, "", func() {
 			v := d.prefs.Peek()
 			n := ui.NewSignal(float64(*get(&v)))
 			ui.Watch(func() int { v := d.prefs.Get(); return *get(&v) }, func(v, _ int) { n.Set(float64(v)) })
 			ui.Text(func() string { return strconv.Itoa(int(n.Get())) + "%" }).Style(s.TextColor(muted), s.Width(44), s.TextAlign(s.End), s.FontFeatures("tnum"))
-			slider(n, lo, hi, ui.SliderOptions{Step: 5}).Label(label).Style(s.Width(width)).OnChange(func() {
-				d.set(func(v *settings.Settings) { *get(v) = int(n.Peek()) })
-			})
+			style.percentSlider(n, lo, hi, label, func() int { v := d.prefs.Peek(); return *get(&v) }, func(value int) {
+				d.set(func(v *settings.Settings) { *get(v) = value })
+			}).Style(s.Width(width))
 		}))
 	}
 	return []func(){
@@ -424,12 +424,14 @@ func (d *desk) danmakuSliders(width float32) []func() {
 	}
 }
 
-func (d *desk) danmakuAreaControl() {
-	i := ui.NewSignal(d.prefs.Peek().DanmakuArea/25 - 1)
-	ui.Watch(func() int { return d.prefs.Get().DanmakuArea }, func(v, _ int) { i.Set(v/25 - 1) })
-	segments(i, "显示区域", segment{name: "25%"}, segment{name: "50%"}, segment{name: "75%"}, segment{name: "100%"}).OnChange(func() {
-		d.set(func(v *settings.Settings) { v.DanmakuArea = (i.Peek() + 1) * 25 })
-	})
+func (d *desk) danmakuAreaControl(style controlStyle) func() {
+	return func() {
+		i := ui.NewSignal(d.prefs.Peek().DanmakuArea/25 - 1)
+		ui.Watch(func() int { return d.prefs.Get().DanmakuArea }, func(v, _ int) { i.Set(v/25 - 1) })
+		style.area(i, func() int { return d.prefs.Peek().DanmakuArea/25 - 1 }, func(index int) {
+			d.set(func(v *settings.Settings) { v.DanmakuArea = (index + 1) * 25 })
+		})
+	}
 }
 
 func (p *player) danmakuMenu() {
@@ -439,9 +441,9 @@ func (p *player) danmakuMenu() {
 
 func (p *player) danmakuPanel(shut func()) {
 	playerMenuGroup().Children(func() { p.danmakuSourceSection(shut) })
-	p.showDanmaku()()
-	p.whenDanmaku(line("显示区域", "", p.danmakuAreaControl))()
-	for _, row := range p.danmakuSliders(168) {
+	p.showDanmaku(playerControls)()
+	p.whenDanmaku(line("显示区域", "", p.danmakuAreaControl(playerControls)))()
+	for _, row := range p.danmakuSliders(playerControls, 168) {
 		row()
 	}
 	if p.OpenSettings != nil {

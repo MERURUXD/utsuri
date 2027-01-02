@@ -88,7 +88,7 @@ func (d *desk) accountGroup() {
 						}
 					}
 				})
-				button(action, dressing{dress: secondary, size: small32}, do).
+				settingsButton(action, do).
 					Description(note).Busy(v.busy).Disabled(func() bool { return d.syncBusy.Get() || v.busy })
 			})
 		})

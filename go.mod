@@ -7,7 +7,7 @@ require (
 	github.com/anacrolix/missinggo v1.3.0
 	github.com/anacrolix/torrent v1.66.2
 	github.com/ebitengine/purego v0.11.3
-	github.com/egoist/mygo v1.0.0-beta.17
+	github.com/egoist/mygo v1.0.0-beta.20.0.20270102013335-c4017a62169e
 	golang.org/x/image v0.46.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.45.0
